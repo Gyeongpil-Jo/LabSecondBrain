@@ -6,16 +6,16 @@ builds ``ProfileInfo``.
 
 The routes call the ``ProfileRegistry`` management functions (01 1.2). Profile
 files live outside the vault, so nothing here goes through ``VaultWriter`` or
-Git. After the registry changes (switch, clone, save, reload) the write policy
-is rebuilt from the new profile union (02 3.4), ``profiles.changed`` is sent and
-the index is rebuilt in the background when its profile fingerprint changed
-(02 8.2); the end of the rebuild is announced with ``status.changed``.
+Git. After the registry changes (switch, clone, save, reload) the routes call
+``AppContext.apply_profile_change()``: the write policy is rebuilt from the new
+profile union (02 3.4), the writer gets it and the attachment folders, the index
+is rebuilt in the background when its profile fingerprint changed (02 8.2),
+``profiles.changed`` is sent and the profile listeners run (03 1.3); the end of
+the rebuild is announced with ``status.changed``.
 """
 
 from __future__ import annotations
 
-import logging
-import threading
 from typing import Annotated, Final
 
 from fastapi import APIRouter, Depends, Query
@@ -25,8 +25,6 @@ from pydantic import Field
 from backend.api.deps import Ctx, RequestModel, optional_if_match
 from backend.api.errors import ApiError, ErrorCode
 from backend.api.system import profile_info, profile_infos
-from backend.app_context import AppContext, ServiceAlreadyRegisteredError, ServiceKey
-from backend.core.guardrails import DEFAULT_RULES_PATH, EffectivePolicy
 from backend.core.profile_model import (
     LocalizedPair,
     PluginFile,
@@ -40,10 +38,7 @@ from backend.core.profile_registry import (
     ProfileRegistry,
     ProfileWriteConflictError,
 )
-from backend.core.vault_indexer import Indexer
 from backend.core.vault_writer import sha256_hex
-
-logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/profiles", tags=["profiles"])
 
@@ -79,93 +74,6 @@ class TrustedFile(RequestModel):
 
 class TrustBody(RequestModel):
     files: list[TrustedFile] = Field(default_factory=list)
-
-
-# --- index rebuild after a profile change (02 8.2) --------------------------------
-
-
-class IndexRebuilds:
-    """Background ``Indexer.on_profiles_changed()`` runs of one application.
-
-    ``AppContext.index_ready`` is cleared while a rebuild runs, so
-    ``ctx.wait_index_ready()`` waits for it. Rebuilds run one at a time.
-    """
-
-    def __init__(self, ctx: AppContext) -> None:
-        self._ctx = ctx
-        self._run_lock = threading.Lock()
-        self._count_lock = threading.Lock()
-        self._running = 0
-
-    def start(self, indexer: Indexer) -> None:
-        with self._count_lock:
-            self._running += 1
-            self._ctx.index_ready.clear()
-        thread = threading.Thread(
-            target=self._run, args=(indexer,), name="index-rebuild", daemon=True
-        )
-        thread.start()
-
-    def _run(self, indexer: Indexer) -> None:
-        try:
-            with self._run_lock:
-                indexer.on_profiles_changed()
-        except Exception:
-            logger.exception("index rebuild after a profile change failed")
-        finally:
-            with self._count_lock:
-                self._running -= 1
-                if self._running == 0:
-                    self._ctx.index_ready.set()
-            _publish_status(self._ctx)
-
-
-INDEX_REBUILDS: Final = ServiceKey("profiles.index_rebuilds", IndexRebuilds)
-
-
-def _rebuilds(ctx: AppContext) -> IndexRebuilds:
-    found = ctx.services.find(INDEX_REBUILDS)
-    if found is not None:
-        return found
-    try:
-        ctx.services.register(INDEX_REBUILDS, IndexRebuilds(ctx))
-    except ServiceAlreadyRegisteredError:
-        pass
-    return ctx.services.get(INDEX_REBUILDS)
-
-
-def start_index_rebuild(ctx: AppContext) -> bool:
-    """Rebuild the index in the background; ``False`` without vault services."""
-    indexer = ctx.indexer
-    if indexer is None:
-        return False
-    _rebuilds(ctx).start(indexer)
-    return True
-
-
-def _publish_status(ctx: AppContext, payload: dict[str, object] | None = None) -> None:
-    try:
-        status = payload if payload is not None else ctx.status_payload()
-    except Exception:
-        logger.exception("status after a profile change could not be read")
-        return
-    if ctx.hub.status_differs(status):
-        ctx.hub.publish_status(status)
-
-
-def refresh_policy(ctx: AppContext) -> None:
-    """Rebuild the write policy from the new profile union (02 3.4)."""
-    policy = EffectivePolicy.load(DEFAULT_RULES_PATH, ctx.registry)
-    ctx.policy = policy
-    if ctx.writer is not None:
-        ctx.writer.set_policy(policy)
-
-
-def after_registry_change(ctx: AppContext) -> None:
-    """Policy, ``profiles.changed`` and the index after clone, save or reload."""
-    refresh_policy(ctx)
-    ctx.hub.publish_profiles_changed(ctx.registry.active_id())
-    start_index_rebuild(ctx)
 
 
 # --- JSON shapes ------------------------------------------------------------------
@@ -222,7 +130,7 @@ def _write_conflict(error: ProfileWriteConflictError) -> ApiError:
             "path": error.path,
             "expected_sha256": error.expected_sha256,
             "actual_sha256": error.actual_sha256,
-            "actual_mtime": None,
+            "actual_mtime": error.actual_mtime,
             "current": current,
         },
     )
@@ -240,7 +148,7 @@ def list_profiles(ctx: Ctx) -> dict[str, object]:
 def reload_profiles(ctx: Ctx) -> dict[str, object]:
     """Re-read both profile roots after the user changed them on the host."""
     ctx.registry.reload()
-    after_registry_change(ctx)
+    ctx.apply_profile_change()
     return _listing(ctx.registry)
 
 
@@ -259,12 +167,16 @@ def set_active_profile(body: ActiveBody, ctx: Ctx) -> dict[str, object]:
             ErrorCode.PLUGIN_TRUST_REQUIRED, details={"files": files}
         ) from error
     active = registry.active_id()
-    ctx.hub.publish_profiles_changed(active)
-    rebuilding = active != previous and start_index_rebuild(ctx)
+    changed = active != previous
+    if changed:
+        ctx.apply_profile_change()
+    else:
+        ctx.hub.publish_profiles_changed(active)
+    rebuilding = changed and ctx.indexer is not None
     status = ctx.status_payload()
     if rebuilding:
         status["index"] = INDEX_BUILDING
-    _publish_status(ctx, status)
+    ctx.publish_status(status)
     return {"active": active, "status": status}
 
 
@@ -282,7 +194,7 @@ def get_profile(profile_id: str, ctx: Ctx) -> dict[str, object]:
 def clone_profile(profile_id: str, body: CloneBody, ctx: Ctx) -> dict[str, object]:
     """Copy a pack byte for byte under ``new_id`` in the user root (01 11)."""
     ctx.registry.clone(profile_id, body.new_id, body.name)
-    after_registry_change(ctx)
+    ctx.apply_profile_change()
     return _info(ctx.registry, body.new_id)
 
 
@@ -317,7 +229,7 @@ def save_file(
         raise _invalid(error) from error
     except ProfileWriteConflictError as error:
         raise _write_conflict(error) from error
-    after_registry_change(ctx)
+    ctx.apply_profile_change()
     sha256 = sha256_hex(body.text.encode("utf-8"))
     payload = {
         "path": path,
@@ -343,10 +255,16 @@ def plugin_trust(profile_id: str, ctx: Ctx) -> dict[str, object]:
 
 @router.post("/{profile_id}/trust")
 def confirm_trust(profile_id: str, body: TrustBody, ctx: Ctx) -> dict[str, object]:
-    """Record the shown plugin files; a changed list is 409 (01 11)."""
+    """Record the shown plugin files; a changed list is 409 (01 11).
+
+    A pack whose ``plugins/`` holds more than plain ``.py`` modules cannot be
+    trusted: 422 ``profile_invalid`` with the report.
+    """
     shown = [PluginFile(path=item.path, sha256=item.sha256) for item in body.files]
     try:
         trust = ctx.registry.confirm_trust(profile_id, shown)
+    except ProfileInvalidError as error:
+        raise _invalid(error) from error
     except PluginFilesChangedError as error:
         files = _files_json(error.files)
         raise ApiError(

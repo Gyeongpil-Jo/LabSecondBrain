@@ -6,13 +6,20 @@ import copy
 import hashlib
 import json
 from collections.abc import Callable, Mapping
+from datetime import datetime
 from pathlib import Path
 from typing import Any, Final
 
 import pytest
 import yaml
 
-from backend.core.knap_runner import KNAP_BIN, KnapRunner
+from backend.core.knap_runner import (
+    KNAP_BIN,
+    KnapDiagnostic,
+    KnapRunner,
+    RenderResult,
+)
+from backend.core.profile_files import sha256_bytes
 from backend.core.profile_loader import (
     BUILTIN_ORDER,
     MAX_PROFILE_BYTES,
@@ -25,6 +32,7 @@ from backend.core.profile_loader import (
     PluginFilesChangedError,
     PluginTrustRequiredError,
     ProfileFileExistsError,
+    ProfileFileNotFoundError,
     ProfileIdTakenError,
     ProfileInvalidError,
     ProfileLoadReport,
@@ -382,6 +390,22 @@ def test_schema_violation_is_schema_error(
 ) -> None:
     codes = stage1_codes(make_registry, user_root, mutated(change))
     assert codes == {"schema_error"}
+
+
+@pytest.mark.parametrize("plugin_id", ["Raman-Spectrum", "raman spectrum", "1raman"])
+def test_plugin_id_outside_origin_detail_grammar_is_schema_error(
+    make_registry: RegistryFactory, user_root: Path, plugin_id: str
+) -> None:
+    profile = mutated(lambda p: p["analysis_plugins"][0].update(id=plugin_id))
+    write_pack(user_root, profile)
+    registry = make_registry()
+
+    report = registry.validate(MINI_ID)
+
+    assert not report.valid
+    assert [(e.code, e.path) for e in report.errors] == [
+        ("schema_error", "analysis_plugins[0].id")
+    ]
 
 
 # --- bad_id ---------------------------------------------------------------------
@@ -1240,3 +1264,221 @@ def test_active_profile_returns_after_broken_pack_is_fixed(
     (pack / "profile.yaml").write_bytes(good)
     registry.reload()
     assert registry.active().id == MINI_ID
+
+
+# --- pack confinement (review api-security-1, api-security-5) -------------------
+
+
+def _link_folder_out(pack: Path, folder: str, outside: Path) -> None:
+    """Move ``pack/folder`` to ``outside`` and leave a symlink in its place."""
+    (pack / folder).rename(outside)
+    (pack / folder).symlink_to(outside, target_is_directory=True)
+
+
+def test_user_pack_with_symlinked_plugins_dir_is_invalid(
+    registry: ProfileRegistry, user_root: Path
+) -> None:
+    registry.clone("evidence-lab", "copy-lab")
+    pack = user_root / "copy-lab"
+    _link_folder_out(pack, "plugins", pack / "lib")
+    registry.reload()
+
+    assert report_for(registry, "copy-lab").valid is False
+    assert registry.validate("copy-lab").valid is False
+    with pytest.raises(ProfileInvalidError):
+        registry.set_active("copy-lab")
+    assert registry.trust_status("copy-lab").trust == "required"
+
+
+def test_user_pack_with_symlinked_folder_under_plugins_is_invalid(
+    registry: ProfileRegistry, user_root: Path, tmp_path: Path
+) -> None:
+    registry.clone("evidence-lab", "copy-lab")
+    helpers = tmp_path / "helpers"
+    helpers.mkdir()
+    (helpers / "util.py").write_text("X = 1\n", encoding="utf-8")
+    (user_root / "copy-lab" / "plugins" / "util").symlink_to(helpers)
+    registry.reload()
+
+    report = report_for(registry, "copy-lab")
+    assert report.valid is False
+    assert any(item.path.startswith("plugins") for item in report.errors)
+    assert registry.trust_status("copy-lab").trust == "required"
+
+
+def test_user_pack_with_non_python_file_under_plugins_is_invalid(
+    registry: ProfileRegistry, user_root: Path
+) -> None:
+    registry.clone("evidence-lab", "copy-lab")
+    (user_root / "copy-lab" / "plugins" / "colorsys.pyc").write_bytes(b"\x00")
+    registry.reload()
+
+    report = report_for(registry, "copy-lab")
+    assert report.valid is False
+    assert "plugins/colorsys.pyc" in {item.path for item in report.errors}
+
+
+def test_pyc_added_under_plugins_invalidates_trust(
+    registry: ProfileRegistry, user_root: Path
+) -> None:
+    registry.clone("evidence-lab", "copy-lab")
+    registry.confirm_trust("copy-lab", registry.trust_status("copy-lab").files)
+    assert registry.trust_status("copy-lab").trust == "confirmed"
+    cache = user_root / "copy-lab" / "plugins" / "__pycache__"
+    cache.mkdir()
+    (cache / "x.cpython-311.pyc").write_bytes(b"\x00")
+
+    assert registry.trust_status("copy-lab").trust == "required"
+    with pytest.raises(ProfileInvalidError):
+        registry.confirm_trust("copy-lab", registry.trust_status("copy-lab").files)
+
+
+def test_builtin_pack_with_pycache_under_plugins_stays_valid(
+    make_registry: RegistryFactory, tmp_path: Path
+) -> None:
+    builtin = tmp_path / "builtin_copy"
+    builtin.mkdir()
+    pack = builtin / "evidence-lab"
+    (pack / "plugins").mkdir(parents=True)
+    for rel in ("profile.yaml", "plugins/raman_spectrum.py"):
+        (pack / rel).write_bytes((PROFILES_DIR / "evidence-lab" / rel).read_bytes())
+    (pack / "templates").mkdir()
+    for template in (PROFILES_DIR / "evidence-lab" / "templates").iterdir():
+        (pack / "templates" / template.name).write_bytes(template.read_bytes())
+    cache = pack / "plugins" / "__pycache__"
+    cache.mkdir()
+    (cache / "raman_spectrum.cpython-311.pyc").write_bytes(b"\x00")
+
+    registry = make_registry(builtin_root=builtin)
+
+    assert report_for(registry, "evidence-lab").valid is True
+    trust = registry.trust_status("evidence-lab")
+    assert trust.trust == "not_required"
+    assert [item.path for item in trust.files] == ["plugins/raman_spectrum.py"]
+
+
+def test_read_file_through_symlinked_templates_dir_is_not_found(
+    registry: ProfileRegistry, user_root: Path, tmp_path: Path
+) -> None:
+    registry.clone("evidence-lab", "copy-lab")
+    outside = tmp_path / "outside"
+    _link_folder_out(user_root / "copy-lab", "templates", outside)
+    registry.reload()
+
+    with pytest.raises(ProfileFileNotFoundError):
+        registry.read_file("copy-lab", "templates/sample.knap.md")
+    assert report_for(registry, "copy-lab").valid is False
+
+
+def test_save_file_through_symlinked_templates_dir_is_refused(
+    registry: ProfileRegistry, user_root: Path, tmp_path: Path
+) -> None:
+    registry.clone("evidence-lab", "copy-lab")
+    outside = tmp_path / "outside"
+    _link_folder_out(user_root / "copy-lab", "templates", outside)
+    registry.reload()
+    body = "---\ntype: note\n---\n# {{ note_name }}\n"
+    existing = (outside / "sample.knap.md").read_bytes()
+
+    with pytest.raises(FileNotEditableError):
+        registry.save_file("copy-lab", "templates/x.knap.md", body, if_match=None)
+    with pytest.raises(FileNotEditableError):
+        registry.save_file(
+            "copy-lab",
+            "templates/sample.knap.md",
+            body,
+            if_match=sha256_bytes(existing),
+        )
+    assert not (outside / "x.knap.md").exists()
+    assert (outside / "sample.knap.md").read_bytes() == existing
+
+
+def test_save_file_symlinked_profile_yaml_is_refused(
+    registry: ProfileRegistry, user_root: Path, tmp_path: Path
+) -> None:
+    registry.clone("evidence-lab", "copy-lab")
+    yaml_path = user_root / "copy-lab" / "profile.yaml"
+    outside = tmp_path / "profile.yaml"
+    yaml_path.rename(outside)
+    yaml_path.symlink_to(outside)
+    before = outside.read_bytes()
+
+    with pytest.raises(FileNotEditableError):
+        registry.save_file(
+            "copy-lab", "profile.yaml", "x: 1\n", if_match=sha256_bytes(before)
+        )
+    assert outside.read_bytes() == before
+
+
+def test_write_conflict_carries_actual_mtime(registry: ProfileRegistry) -> None:
+    registry.clone("evidence-lab", "copy-lab")
+    text, _digest = registry.read_file("copy-lab", "profile.yaml")
+
+    with pytest.raises(ProfileWriteConflictError) as raised:
+        registry.save_file("copy-lab", "profile.yaml", text, if_match="0" * 64)
+
+    mtime = raised.value.actual_mtime
+    assert mtime is not None
+    assert datetime.fromisoformat(mtime).utcoffset() is not None
+
+
+def test_write_conflict_on_missing_file_has_no_mtime(
+    registry: ProfileRegistry,
+) -> None:
+    registry.clone("evidence-lab", "copy-lab")
+
+    with pytest.raises(ProfileWriteConflictError) as raised:
+        registry.save_file(
+            "copy-lab", "templates/new.knap.md", "x\n", if_match="0" * 64
+        )
+
+    assert raised.value.actual_mtime is None
+
+
+def test_report_json_names_pack_dir_without_server_path(
+    registry: ProfileRegistry, user_root: Path
+) -> None:
+    registry.clone("evidence-lab", "copy-lab")
+
+    loaded = report_for(registry, "copy-lab")
+    validated = registry.validate("copy-lab")
+
+    assert Path(loaded.dir) == user_root / "copy-lab"
+    for report in (loaded, validated):
+        dumped = report.model_dump(mode="json")
+        assert dumped["dir"] == "copy-lab"
+        assert str(user_root) not in json.dumps(dumped)
+
+
+class _PathEchoingKnap:
+    """A knap stand-in whose diagnostics name the template file it was given."""
+
+    def validate(self, template_path: Path) -> list[KnapDiagnostic]:
+        message = f"cannot read {template_path}"
+        return [KnapDiagnostic("error", "IO_ERROR", message, 1, 1)]
+
+    def render(self, template_path: Path, variables: Mapping[str, Any]) -> RenderResult:
+        raise AssertionError("validate fails first")
+
+
+def test_validate_messages_name_no_server_path(
+    user_root: Path, state_dir: Path
+) -> None:
+    registry = ProfileRegistry(
+        PROFILES_DIR, user_root, state_dir, knap=_PathEchoingKnap()
+    )
+    registry.clone("evidence-lab", "copy-lab")
+    draft = (PROFILES_DIR / "evidence-lab" / "templates" / "idea.knap.md").read_text(
+        encoding="utf-8"
+    )
+
+    report = registry.validate("copy-lab", {"templates/idea.knap.md": draft})
+
+    messages = [item.message for item in report.errors]
+    assert any(
+        text.endswith("cannot read templates/sample.knap.md") for text in messages
+    )
+    assert any(text.endswith("cannot read idea.knap.md") for text in messages)
+    assert not any(
+        str(user_root) in text or str(state_dir) in text for text in messages
+    )

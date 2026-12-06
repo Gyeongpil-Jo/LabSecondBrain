@@ -131,8 +131,14 @@ def get_capabilities(ctx: Ctx) -> dict[str, object]:
 
 
 def _adoption_error(error: VaultAdoptionError) -> ApiError:
-    details = {"paths": list(error.paths)} if error.paths else None
-    return ApiError(error.code, details=details)
+    """409 with ``details.paths`` (dirty worktree) or ``details.keys`` (unsafe
+    repository configuration)."""
+    details: dict[str, object] = {}
+    if error.paths:
+        details["paths"] = list(error.paths)
+    if error.keys:
+        details["keys"] = list(error.keys)
+    return ApiError(error.code, details=details or None)
 
 
 @router.get("/vault/adoption")

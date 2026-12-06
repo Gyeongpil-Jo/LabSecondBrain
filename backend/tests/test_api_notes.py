@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING, Final
 import pytest
 
 from backend.core.vault_indexer import Indexer
+from backend.core.vault_writer import WriteBatch, WriteResult
 from backend.tests.conftest import ApiTestClient
 
 if TYPE_CHECKING:
@@ -947,6 +948,29 @@ def test_trash_same_name_twice_reports_the_second_name(client: ApiTestClient) ->
     assert (_vault(client) / trashed_to).read_bytes() == b"2\n"
 
 
+def test_trash_reports_writer_destination_when_trash_gains_other_files(
+    client: ApiTestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    data = _disk(client, SAMPLE)
+    original = WriteBatch.trash
+
+    def trash_with_a_concurrent_arrival(
+        batch: WriteBatch, path: str, *, if_match: str
+    ) -> WriteResult:
+        result = original(batch, path, if_match=if_match)
+        (_vault(client) / ".trash" / "A concurrent copy.md").write_bytes(data)
+        return result
+
+    monkeypatch.setattr(WriteBatch, "trash", trash_with_a_concurrent_arrival)
+
+    response = client.post(
+        "/api/notes/trash", json={"path": SAMPLE}, headers=_etag(_sha(data))
+    )
+
+    assert response.status_code == 200, response.text
+    assert response.json()["trashed_to"] == ".trash/S-261006-01.md"
+
+
 def test_trash_canvas_is_allowed(client: ApiTestClient) -> None:
     data = _disk(client, CANVAS)
 
@@ -1022,7 +1046,13 @@ def test_search_filters_by_type_and_folder(client: ApiTestClient) -> None:
 
 @pytest.mark.parametrize(
     "params",
-    [{"q": ""}, {"q": "x" * 201}, {"q": "a", "limit": 101}, {"q": "a", "mode": "x"}],
+    [
+        {"q": ""},
+        {"q": "x" * 201},
+        {"q": "a", "limit": 101},
+        {"q": "a", "mode": "x"},
+        {"q": "a", "offset": 1_000_001},
+    ],
 )
 def test_search_with_bad_query_returns_422(
     client: ApiTestClient, params: dict[str, object]
@@ -1031,6 +1061,24 @@ def test_search_with_bad_query_returns_422(
 
     assert response.status_code == 422
     assert _code(response) == "validation_error"
+
+
+@pytest.mark.parametrize("query", ["abc", "ab"])
+def test_search_huge_offset_is_422(client: ApiTestClient, query: str) -> None:
+    response = client.get("/api/search", params={"q": query, "offset": 10**19})
+
+    assert response.status_code == 422
+    assert _code(response) == "validation_error"
+
+
+def test_search_offset_at_upper_bound_returns_empty_page(
+    client: ApiTestClient,
+) -> None:
+    response = client.get("/api/search", params={"q": "Raman", "offset": 1_000_000})
+
+    assert response.status_code == 200
+    assert response.json()["items"] == []
+    assert response.json()["offset"] == 1_000_000
 
 
 def test_names_returns_name_hits(client: ApiTestClient) -> None:
@@ -1120,13 +1168,119 @@ def test_notes_resolve_returns_path_null_or_ambiguous(client: ApiTestClient) -> 
 # --- related slides, lineage, pending -----------------------------------------------
 
 
-def test_related_slides_returns_empty_items_until_importer_exists(
+RELATED_SLIDE_KEYS: Final = {
+    "import_path",
+    "deck",
+    "slide_number",
+    "image_path",
+    "link_method",
+    "evidence_sentence",
+    "candidate_path",
+}
+DECK_IMPORT: Final = "30_Analysis/PPT_Imports/TBG/S-261006-01/meeting.import.md"
+DECK_IMAGE: Final = "_attachments/PPT_Imports/" + "c" * 64 + "/slide-01.png"
+RAMAN_CONCEPT: Final = "50_Concepts/Raman 2D band.md"
+
+
+def _slide_hash(text: str) -> str:
+    from backend.core.link_verification import normalize_evidence
+
+    return _sha(normalize_evidence(f"{text}\n").encode("utf-8"))[:16]
+
+
+def _write_deck(client: ApiTestClient, texts: list[str], *, target: str) -> None:
+    """An import note as the PPT watcher writes it (03 4.5)."""
+    from backend.core.guardrails import WriteOrigin
+    from backend.core.ppt_format import (
+        ImportFrontmatter,
+        ImportNote,
+        SlideSection,
+        build_import_note,
+    )
+
+    slides = tuple(
+        SlideSection(number, text, image=DECK_IMAGE if number == 1 else None)
+        for number, text in enumerate(texts, start=1)
+    )
+    frontmatter = ImportFrontmatter(
+        title="meeting",
+        project="TBG",
+        target=target,
+        source_path="TBG/S-261006-01/meeting.pptx",
+        source_sha256="1" * 64,
+        content_hash="c" * 64,
+        slide_hashes=tuple(_slide_hash(text) for text in texts),
+        slides_rendered=True,
+    )
+    note = ImportNote(frontmatter=frontmatter, deck_name="meeting", slides=slides)
+    writer = client.ctx.writer
+    assert writer is not None
+    with writer.batch(WriteOrigin.AGENT, "worker:ppt_watcher", "import") as batch:
+        batch.write_generated(DECK_IMPORT, build_import_note(note))
+
+
+def test_related_slides_without_decks_returns_empty_items(
     client: ApiTestClient,
 ) -> None:
     response = client.get("/api/notes/related-slides", params={"path": SAMPLE})
 
     assert response.status_code == 200
     assert response.json() == {"items": []}
+
+
+def test_related_slides_lists_every_slide_of_deck_targeting_note(
+    client: ApiTestClient,
+) -> None:
+    _write_deck(client, ["Overview of the device.", "Raman map."], target="S-261006-01")
+
+    response = client.get("/api/notes/related-slides", params={"path": SAMPLE})
+
+    assert response.status_code == 200
+    items = response.json()["items"]
+    assert all(set(item) == RELATED_SLIDE_KEYS for item in items)
+    assert [(i["slide_number"], i["image_path"]) for i in items] == [
+        (1, DECK_IMAGE),
+        (2, None),
+    ]
+    assert {i["import_path"] for i in items} == {DECK_IMPORT}
+    assert {i["deck"] for i in items} == {"meeting"}
+    assert all(
+        i["link_method"] is None
+        and i["evidence_sentence"] is None
+        and i["candidate_path"] is None
+        for i in items
+    )
+
+
+def test_related_slides_lists_auto_link_from_knowledge_note(
+    client: ApiTestClient,
+) -> None:
+    from backend.workers.knowledge_linker import KnowledgeLinker
+
+    _write_deck(client, ["Our [[Raman 2D band]] fits."], target="")
+    KnowledgeLinker(client.ctx, follow_index=False).sync()
+
+    response = client.get("/api/notes/related-slides", params={"path": RAMAN_CONCEPT})
+
+    assert response.status_code == 200
+    assert response.json()["items"] == [
+        {
+            "import_path": DECK_IMPORT,
+            "deck": "meeting",
+            "slide_number": 1,
+            "image_path": DECK_IMAGE,
+            "link_method": "explicit_link",
+            "evidence_sentence": "Our [[Raman 2D band]] fits.",
+            "candidate_path": None,
+        }
+    ]
+
+
+def test_related_slides_of_missing_note_returns_404(client: ApiTestClient) -> None:
+    response = client.get("/api/notes/related-slides", params={"path": "no/such.md"})
+
+    assert response.status_code == 404
+    assert _code(response) == "path_not_found"
 
 
 def test_lineage_summary_lists_parent_of_measurement(client: ApiTestClient) -> None:

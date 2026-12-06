@@ -2,7 +2,9 @@
 
 The single-note flow lives in ``backend.core.note_creation`` (03 2.2); these
 routes shape its requests and results. The batch import routes of 05 3.4
-(``/batch/preview``, ``/batch``) belong to a Step 3 card and are not here.
+(``/batch/preview``, ``/batch``) call ``backend.core.batch_import`` (03 2.3);
+their previews live in one ``BatchPreviewStore`` per application, registered in
+``ctx.services`` on first use.
 
 ``main.py`` registers ``router`` behind ``require_vault_ready``.
 """
@@ -10,11 +12,13 @@ routes shape its requests and results. The batch import routes of 05 3.4
 from __future__ import annotations
 
 import dataclasses
+import json
 from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
+from pathlib import Path
 from typing import Annotated, Final, Literal
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, File, Form, Query, UploadFile
 from fastapi.responses import JSONResponse
 from pydantic import Field
 
@@ -29,7 +33,15 @@ from backend.api.deps import (
     write_source,
 )
 from backend.api.errors import ApiError, ErrorCode
-from backend.app_context import AppContext
+from backend.app_context import AppContext, ServiceAlreadyRegisteredError, ServiceKey
+from backend.core.batch_import import (
+    MAX_UPLOAD_BYTES,
+    BatchImportError,
+    BatchImportService,
+    BatchPreviewStore,
+    ImportFormat,
+)
+from backend.core.batch_import import ORIGIN_DETAIL as BATCH_ORIGIN_DETAIL
 from backend.core.filter_expr import FilterError, parse_filter
 from backend.core.guardrails import WriteOrigin
 from backend.core.knap_runner import KnapDiagnostic, KnapError, KnapOutputError
@@ -57,6 +69,14 @@ from backend.plugin_api import JsonValue
 router = APIRouter(prefix="/api/templates", tags=["templates"])
 
 RENDER_SOURCE: Final = write_source(WriteOrigin.HUMAN_EDIT, ORIGIN_DETAIL)
+BATCH_SOURCE: Final = write_source(WriteOrigin.HUMAN_TRIGGERED, BATCH_ORIGIN_DETAIL)
+BATCH_PREVIEWS: Final = ServiceKey("batch_previews", BatchPreviewStore)
+FORMAT_BY_SUFFIX: Final[Mapping[str, ImportFormat]] = {
+    ".csv": "csv",
+    ".json": "json",
+    ".bib": "bibtex",
+}
+IMPORT_FORMATS: Final[frozenset[str]] = frozenset({"csv", "json", "bibtex", "csl_json"})
 DEFAULT_OPTIONS_LIMIT: Final = 50
 MAX_OPTIONS_LIMIT: Final = 500
 ERROR_SEVERITY: Final = "error"
@@ -109,6 +129,11 @@ class RenderBody(RequestModel):
 
 class ValidateBody(RequestModel):
     text: str
+
+
+class BatchCommitBody(RequestModel):
+    job_id: str
+    skip_invalid: bool = False
 
 
 # --- JSON shapes ------------------------------------------------------------------
@@ -308,6 +333,15 @@ def _translated(writer: VaultWriter | None = None) -> Iterator[None]:
         raise _conflict_error(error, writer) from error
 
 
+@contextmanager
+def _batch_errors() -> Iterator[None]:
+    """Batch import errors carry their 05 1.2 code and details."""
+    try:
+        yield
+    except BatchImportError as error:
+        raise ApiError(error.code, details=error.details) from error
+
+
 # --- dependencies -----------------------------------------------------------------
 
 
@@ -405,3 +439,117 @@ def validate(body: ValidateBody, ctx: KnapCtx) -> dict[str, object]:
         "valid": not any(d.severity == ERROR_SEVERITY for d in diagnostics),
         "diagnostics": [_diagnostic(item) for item in diagnostics],
     }
+
+
+# --- batch import (03 2.3) ----------------------------------------------------------
+
+
+def batch_previews(ctx: AppContext) -> BatchPreviewStore:
+    """The application's preview store, registered on first use."""
+    store = ctx.services.find(BATCH_PREVIEWS)
+    if store is not None:
+        return store
+    try:
+        ctx.services.register(
+            BATCH_PREVIEWS, BatchPreviewStore.for_state(ctx.settings.state_path)
+        )
+    except ServiceAlreadyRegisteredError:
+        pass
+    return ctx.services.get(BATCH_PREVIEWS)
+
+
+def batch_service(
+    ctx: AppContext, indexer: Indexer, writer: VaultWriter | None = None
+) -> BatchImportService:
+    writer = writer or ctx.writer
+    if writer is None:
+        raise ApiError(ErrorCode.VAULT_NOT_READY, details={"vault": "unavailable"})
+    return BatchImportService(
+        registry=ctx.registry,
+        knap=ctx.knap,
+        indexer=indexer,
+        writer=writer,
+        store=batch_previews(ctx),
+        raw_root=ctx.settings.raw_data_path,
+    )
+
+
+def _param_invalid(field: str, message: str) -> ApiError:
+    return ApiError(ErrorCode.PARAM_INVALID, message, details={"field": field})
+
+
+def _import_format(requested: str | None, filename: str | None) -> ImportFormat:
+    """The form's ``format``, else the one of the file name's extension."""
+    if requested:
+        if requested not in IMPORT_FORMATS:
+            raise _param_invalid("format", f"unknown format {requested!r}")
+        return requested  # type: ignore[return-value]
+    suffix = Path(filename or "").suffix.lower()
+    found = FORMAT_BY_SUFFIX.get(suffix)
+    if found is None:
+        raise _param_invalid("format", "give a format or a .csv, .json or .bib file")
+    return found
+
+
+def _column_map(text: str | None) -> dict[str, str | None] | None:
+    """``column_map`` is a JSON object of column name to field key or null."""
+    if text is None or not text.strip():
+        return None
+    try:
+        data = json.loads(text)
+    except json.JSONDecodeError as error:
+        raise _param_invalid("column_map", "column_map is not JSON") from error
+    valid = isinstance(data, dict) and all(
+        isinstance(value, str | None) for value in data.values()
+    )
+    if not valid:
+        raise _param_invalid("column_map", "column_map maps columns to keys or null")
+    return {str(key): value for key, value in data.items()}
+
+
+def _read_upload(file: UploadFile) -> bytes:
+    """At most one byte more than the limit, so the service can refuse it."""
+    return file.file.read(MAX_UPLOAD_BYTES + 1)
+
+
+@router.post("/batch/preview")
+def batch_preview(
+    ctx: KnapCtx,
+    _: ActiveProfile,
+    indexer: IndexerDep,
+    file: Annotated[UploadFile, File()],
+    entity: Annotated[str | None, Form()] = None,
+    format: Annotated[str | None, Form()] = None,
+    column_map: Annotated[str | None, Form()] = None,
+) -> dict[str, object]:
+    """Steps 1-7 of 03 2.3: check, map, convert, name and stage; nothing is written."""
+    upload_format = _import_format(format, file.filename)
+    mapping = _column_map(column_map)
+    service = batch_service(ctx, indexer)
+    upload = _read_upload(file)
+    with _batch_errors(), _translated():
+        preview = service.preview(
+            entity, upload, format=upload_format, column_map=mapping
+        )
+    return preview.to_dict()
+
+
+@router.post("/batch", dependencies=[Depends(BATCH_SOURCE)])
+def batch_commit(
+    body: BatchCommitBody,
+    ctx: KnapCtx,
+    _: ActiveProfile,
+    indexer: IndexerDep,
+    writer: WriterDep,
+) -> dict[str, object]:
+    """Create the ``ok`` rows of a preview in one batch and one commit (200).
+
+    The batch is written as ``human_triggered`` / ``api:templates.batch``. A
+    preview commits once: a second or concurrent commit answers 404
+    ``import_expired``; a commit that stops after creating some rows answers 409
+    ``batch_partially_committed`` with ``{batch_id, created, cause}``.
+    """
+    service = batch_service(ctx, indexer, writer)
+    with _batch_errors(), _translated(writer):
+        result = service.commit(body.job_id, skip_invalid=body.skip_invalid)
+    return result.to_dict()

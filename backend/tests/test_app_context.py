@@ -2,13 +2,18 @@
 
 from __future__ import annotations
 
+import logging
 import subprocess
+import threading
+import time
 from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Final
 
 import pytest
 
+from backend import app_context, services
 from backend.app_context import (
     NOTIFICATIONS,
     WORKERS,
@@ -21,11 +26,15 @@ from backend.app_context import (
     build_context,
     probe_tools,
 )
+from backend.core.guardrails import WriteOrigin
 from backend.core.knap_runner import KNAP_BIN, KnapRunner
+from backend.core.proc import KILL_GRACE_S
 from backend.core.profile_registry import ProfileNotFoundError
+from backend.core.vault_indexer import Indexer
 from backend.core.vault_state import InstanceLockedError, VaultAdoptionError
 from backend.settings import Settings, build_settings
 from backend.tests.conftest import INDEX_READY_TIMEOUT_S, app_environ
+from backend.workers.supervisor import STOP_GRACE_S
 
 
 @dataclass
@@ -133,6 +142,22 @@ def test_service_registry_lifecycle_order_is_registration_order() -> None:
     registry.register(CLIPPER, _Clipper("plain"))
 
     assert registry.lifecycles() == [first, second]
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "ServiceKey",
+        "ServiceRegistry",
+        "ServiceNotRegisteredError",
+        "ServiceAlreadyRegisteredError",
+        "ManagedService",
+    ],
+)
+def test_service_registry_names_are_reexported_from_services_module(
+    name: str,
+) -> None:
+    assert getattr(app_context, name) is getattr(services, name)
 
 
 @dataclass
@@ -268,6 +293,167 @@ def test_close_commits_human_edits(tmp_path: Path) -> None:
     assert _git(vault, "status", "--porcelain") == ""
 
 
+# --- the final [human] commit when a job was abandoned (02 7.3, 03 1.3) --------------
+
+SHORT_WAIT_S: Final = 0.2
+JOIN_TIMEOUT_S: Final = 5.0
+COMPOSE_STOP_GRACE_S: Final = 30.0
+"""``stop_grace_period`` of docker-compose.yml (07 4.2, D-25)."""
+EDITED_NOTE: Final = "Edited in Obsidian.md"
+
+
+@dataclass
+class _AbandonedJob:
+    """An agent batch that keeps the writer's batch mutex until released."""
+
+    holding: threading.Event
+    release: threading.Event
+    thread: threading.Thread
+
+    def end(self) -> None:
+        self.release.set()
+        self.thread.join(JOIN_TIMEOUT_S)
+
+
+def _abandoned_job(ctx: AppContext) -> _AbandonedJob:
+    writer = ctx.writer
+    assert writer is not None
+    holding, release = threading.Event(), threading.Event()
+
+    def run() -> None:
+        with writer.batch(WriteOrigin.AGENT, "worker:ppt_watcher", "abandoned job"):
+            holding.set()
+            release.wait(JOIN_TIMEOUT_S)
+
+    thread = threading.Thread(target=run, daemon=True)
+    thread.start()
+    assert holding.wait(JOIN_TIMEOUT_S)
+    return _AbandonedJob(holding, release, thread)
+
+
+def _close_while_job_holds_mutex(
+    settings: Settings, caplog: pytest.LogCaptureFixture
+) -> float:
+    """Edit a file, close with the mutex held; returns how long close() took."""
+    ctx = build_context(settings)
+    (ctx.vault_state.vault_path / EDITED_NOTE).write_text("# edit\n", encoding="utf-8")
+    job = _abandoned_job(ctx)
+    try:
+        started = time.monotonic()
+        with caplog.at_level(logging.WARNING):
+            ctx.close()
+        return time.monotonic() - started
+    finally:
+        job.end()
+
+
+def test_close_with_batch_mutex_held_gives_up_after_bounded_wait_and_keeps_edits(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    monkeypatch.setattr(app_context, "FINAL_HUMAN_COMMIT_WAIT_S", SHORT_WAIT_S)
+    settings = _settings(tmp_path)
+
+    took = _close_while_job_holds_mutex(settings, caplog)
+
+    assert SHORT_WAIT_S <= took < JOIN_TIMEOUT_S
+    warnings = [r for r in caplog.records if r.levelno == logging.WARNING]
+    assert len(warnings) == 1
+    assert "[human]" in warnings[0].getMessage()
+    vault = settings.vault_path
+    assert not _git(vault, "log", "-1", "--format=%s").startswith("[human]")
+    status = _git(vault, "status", "--porcelain", "--untracked-files=all")
+    assert EDITED_NOTE in status
+
+
+def test_next_start_commits_edits_left_by_abandoned_final_commit(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    monkeypatch.setattr(app_context, "FINAL_HUMAN_COMMIT_WAIT_S", SHORT_WAIT_S)
+    settings = _settings(tmp_path)
+    _close_while_job_holds_mutex(settings, caplog)
+
+    restarted = build_context(settings)
+    try:
+        assert restarted.status().vault == "initialized"
+        assert restarted.status().git == "ok"
+        restarted.arm_human_commit_timer()
+        assert restarted.git.human_edits_pending
+        # The idle timer's action (02 7.3: tests call it instead of waiting).
+        restarted.commit_human_edits()
+    finally:
+        restarted.close()
+
+    vault = settings.vault_path
+    subject = _git(vault, "log", "-1", "--format=%s")
+    assert subject.startswith("[human] edits")
+    assert EDITED_NOTE in _git(vault, "show", "--name-only", "--format=", "HEAD")
+    assert _git(vault, "status", "--porcelain") == ""
+
+
+def test_final_human_commit_wait_fits_into_compose_stop_grace() -> None:
+    worst_case = STOP_GRACE_S + KILL_GRACE_S + app_context.FINAL_HUMAN_COMMIT_WAIT_S
+
+    assert 0 < app_context.FINAL_HUMAN_COMMIT_WAIT_S
+    assert worst_case < COMPOSE_STOP_GRACE_S
+
+
+# --- the start-up index build (docs 02 9.5) -------------------------------------------
+
+
+def _failing_subtree_work(
+    monkeypatch: pytest.MonkeyPatch, failures: int | None
+) -> list[str]:
+    """Make the indexer's vault walk fail ``failures`` times (``None``: always)."""
+    calls: list[str] = []
+    real = Indexer._subtree_work
+
+    def flaky(self: Indexer, *args: object) -> object:
+        calls.append("walk")
+        if failures is None or len(calls) <= failures:
+            raise OSError("vault folder briefly unavailable")
+        return real(self, *args)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(Indexer, "_subtree_work", flaky)
+    return calls
+
+
+def test_start_index_build_failure_is_retried_and_index_gets_ready(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ctx = build_context(_settings(tmp_path))
+    try:
+        calls = _failing_subtree_work(monkeypatch, failures=1)
+        ctx.start_index()
+
+        assert ctx.wait_index_ready(INDEX_READY_TIMEOUT_S)
+        assert len(calls) == 2
+        assert ctx.indexer is not None
+        assert ctx.indexer.watch_mode == "poll"
+    finally:
+        ctx.close()
+
+
+def test_start_index_build_that_keeps_failing_still_starts_watcher(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ctx = build_context(_settings(tmp_path))
+    try:
+        _failing_subtree_work(monkeypatch, failures=None)
+        ctx.start_index()
+
+        assert not ctx.wait_index_ready(INDEX_READY_TIMEOUT_S)
+        assert ctx.index_ready.is_set()
+        assert ctx.status().index == "building"
+        assert ctx.indexer is not None
+        assert ctx.indexer.watch_mode == "poll"
+    finally:
+        ctx.close()
+
+
 # --- status (docs 05 3.1) -------------------------------------------------------------
 
 
@@ -337,5 +523,142 @@ def test_build_context_uses_the_given_tool_probe(tmp_path: Path) -> None:
     ctx = build_context(_settings(tmp_path), tool_probe=lambda runner: fixed)
     try:
         assert ctx.tools is fixed
+    finally:
+        ctx.close()
+
+
+# --- profile changes (docs 03 1.3, 05 3.12) -------------------------------------------
+
+
+CLONE_ID = "my-lab"
+CLONE_ATTACHMENTS = "_media"
+
+
+def _record_profiles_changed(
+    ctx: AppContext, monkeypatch: pytest.MonkeyPatch
+) -> list[str | None]:
+    published: list[str | None] = []
+    monkeypatch.setattr(ctx.hub, "publish_profiles_changed", published.append)
+    return published
+
+
+def _clone_with_attachments(ctx: AppContext, folder: str) -> None:
+    """A user clone of ``evidence-lab`` whose ``attachments`` role is ``folder``."""
+    ctx.registry.clone("evidence-lab", CLONE_ID)
+    profile_yaml = ctx.settings.user_profiles_path / CLONE_ID / "profile.yaml"
+    text = profile_yaml.read_text(encoding="utf-8")
+    profile_yaml.write_text(
+        text.replace("attachments: _attachments\n", f"attachments: {folder}\n"),
+        encoding="utf-8",
+    )
+    ctx.registry.reload()
+
+
+def test_apply_profile_change_calls_every_listener_in_order(
+    app_ctx: AppContext,
+) -> None:
+    calls: list[str] = []
+    app_ctx.add_profile_listener(lambda: calls.append("first"))
+    app_ctx.add_profile_listener(lambda: calls.append("second"))
+
+    app_ctx.apply_profile_change()
+
+    assert calls == ["first", "second"]
+    assert app_ctx.wait_index_ready(INDEX_READY_TIMEOUT_S)
+
+
+def test_apply_profile_change_failing_listener_is_logged_and_others_run(
+    app_ctx: AppContext, caplog: pytest.LogCaptureFixture
+) -> None:
+    calls: list[str] = []
+
+    def broken() -> None:
+        raise RuntimeError("listener broke")
+
+    app_ctx.add_profile_listener(broken)
+    app_ctx.add_profile_listener(lambda: calls.append("after"))
+
+    with caplog.at_level(logging.ERROR, logger="backend.app_context"):
+        app_ctx.apply_profile_change()
+
+    assert calls == ["after"]
+    assert any("listener broke" in (r.exc_text or "") for r in caplog.records)
+    assert app_ctx.wait_index_ready(INDEX_READY_TIMEOUT_S)
+
+
+def test_apply_profile_change_rebuilds_policy_and_hands_it_to_writer(
+    app_ctx: AppContext,
+) -> None:
+    previous = app_ctx.policy
+
+    app_ctx.apply_profile_change()
+
+    assert app_ctx.policy is not previous
+    assert app_ctx.writer is not None
+    assert app_ctx.writer.policy is app_ctx.policy
+    assert app_ctx.wait_index_ready(INDEX_READY_TIMEOUT_S)
+
+
+def test_apply_profile_change_refreshes_writer_attachment_folders(
+    app_ctx: AppContext,
+) -> None:
+    _clone_with_attachments(app_ctx, CLONE_ATTACHMENTS)
+    assert app_ctx.writer is not None
+    assert CLONE_ATTACHMENTS not in app_ctx.writer.paths.attachment_dirs
+
+    app_ctx.apply_profile_change()
+
+    assert CLONE_ATTACHMENTS in app_ctx.writer.paths.attachment_dirs
+    assert app_ctx.wait_index_ready(INDEX_READY_TIMEOUT_S)
+
+
+def test_apply_profile_change_rebuilds_index_and_publishes_profiles_changed(
+    app_ctx: AppContext, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    published = _record_profiles_changed(app_ctx, monkeypatch)
+    rebuilt: list[str | None] = []
+    assert app_ctx.indexer is not None
+    original = app_ctx.indexer.on_profiles_changed
+
+    def spy() -> bool:
+        rebuilt.append(app_ctx.registry.active_id())
+        return original()
+
+    monkeypatch.setattr(app_ctx.indexer, "on_profiles_changed", spy)
+
+    app_ctx.apply_profile_change()
+
+    assert app_ctx.wait_index_ready(INDEX_READY_TIMEOUT_S)
+    assert rebuilt == ["evidence-lab"]
+    assert published == ["evidence-lab"]
+
+
+def test_apply_profile_change_listeners_run_after_profiles_changed_event(
+    app_ctx: AppContext, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    published = _record_profiles_changed(app_ctx, monkeypatch)
+    seen_by_listener: list[int] = []
+    app_ctx.add_profile_listener(lambda: seen_by_listener.append(len(published)))
+
+    app_ctx.apply_profile_change()
+
+    assert seen_by_listener == [1]
+    assert app_ctx.wait_index_ready(INDEX_READY_TIMEOUT_S)
+
+
+def test_apply_profile_change_without_vault_services_updates_policy_and_listeners(
+    tmp_path: Path,
+) -> None:
+    ctx = build_context(_settings(tmp_path, vault_exists=False))
+    calls: list[str] = []
+    try:
+        previous = ctx.policy
+        ctx.add_profile_listener(lambda: calls.append("called"))
+
+        ctx.apply_profile_change()
+
+        assert ctx.policy is not previous
+        assert ctx.writer is None
+        assert calls == ["called"]
     finally:
         ctx.close()

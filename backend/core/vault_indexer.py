@@ -83,8 +83,12 @@ HASHED_EXTS: Final = frozenset({MARKDOWN_EXT, CANVAS_EXT})
 MARKDOWN_SUFFIX: Final = ".md"
 SEPARATOR: Final = "/"
 NFC: Final = "NFC"
-MTIME_FORMAT: Final = "%Y-%m-%dT%H:%M:%S"
+MTIME_TIMESPEC: Final = "seconds"
 NS_PER_SECOND: Final = 1_000_000_000
+META_MTIME_FORMAT: Final = "mtime_format"
+MTIME_FORMAT_VERSION: Final = "iso8601_offset"
+"""``idx_files.mtime`` is local ISO 8601 with its UTC offset (05 1.1); an index
+whose meta lacks this value holds offset-less times and is rebuilt."""
 
 # 9.5: refresh, watching and exclusions. (검토 필요) values are the defaults.
 DEBOUNCE_S: Final = 0.5
@@ -131,6 +135,12 @@ TREE_KINDS: Final = frozenset({"md", "canvas", "attachment"})
 DEFAULT_TREE_KINDS: Final = ("md", "canvas")
 
 SQLITE_RECURSIVE: Final = getattr(sqlite3, "SQLITE_RECURSIVE", 33)
+RAW_PROPERTIES_CHUNK: Final = 500
+"""Paths per ``IN (...)`` query of ``raw_properties_of`` (SQLite variable limit)."""
+ITEM_SAVEPOINT: Final = "index_item"
+"""One file's rows inside a chunk: a file that fails is rolled back alone."""
+PRESET_MAX_VALUE_BYTES: Final = 1_000_000
+"""SQLITE_LIMIT_LENGTH of a preset connection: no string or blob may be larger."""
 
 
 # --- errors -----------------------------------------------------------------------
@@ -169,7 +179,9 @@ _CALLOUT = re.compile(r"^>\s*\[!([^\]\n]+)\]([+-])?(?:[ \t]+(.*?))?[ \t]*$")
 _TAG = re.compile(r"(?<![^\s])#([\w/-]+)")
 _BLOCK_ID = re.compile(r"(?:^|\s)\^([A-Za-z0-9-]+)$")
 _EMBED_SIZE = re.compile(r"(\d+)(?:x(\d+))?")
-_HEADING_ONE = re.compile(r"^#[ \t]+(.+?)[ \t]*\r?$", re.M)
+_HEADING_ONE = re.compile(r"^#[ \t]+([^\n]*)$", re.M)
+HEADING_END_BLANKS: Final = " \t\r"
+_CONTROL_CHARS = re.compile(r"[\x00-\x1f\x7f]")
 _QUERY_TERM = re.compile(r'"([^"]*)"|(\S+)')
 _PRESET_START = re.compile(r"(?:select|with)\b", re.I)
 
@@ -354,8 +366,10 @@ def _parent(path: str) -> str:
 
 
 def _local_mtime(mtime_ns: int) -> str:
+    """Local ISO 8601 with the UTC offset, e.g. ``2026-10-06T09:00:00+09:00``."""
     seconds = mtime_ns // NS_PER_SECOND
-    return datetime.fromtimestamp(seconds, tz=clock.local_zone()).strftime(MTIME_FORMAT)
+    local = datetime.fromtimestamp(seconds, tz=clock.local_zone())
+    return local.isoformat(timespec=MTIME_TIMESPEC)
 
 
 def _now_seconds() -> float:
@@ -492,6 +506,22 @@ class UnresolvedLink:
     field: str | None
     line: int | None
     ambiguous: bool
+
+
+@dataclass(frozen=True)
+class PropertyRaw:
+    """The source text and issue of one property row (02 9.2).
+
+    ``idx`` is ``None`` for a scalar and the item position for a list item.
+    ``raw`` is the text as written in the file (a scalar keeps its quotes; a list
+    item is the item's value). ``issue`` is ``uncertain`` for ``⟦?⟧`` (on every
+    item of a list that holds one) or a parse issue such as ``multiline``.
+    """
+
+    key: str
+    idx: int | None
+    raw: str
+    issue: str | None
 
 
 @dataclass(frozen=True)
@@ -706,8 +736,12 @@ def _nfc_or_none(text: str | None) -> str | None:
 
 
 def _first_heading(body: str) -> str | None:
-    match = _HEADING_ONE.search(strip_code(body))
-    return _nfc(match.group(1)) if match else None
+    """The first ``# `` heading outside code with text (linear time)."""
+    for match in _HEADING_ONE.finditer(strip_code(body)):
+        text = match.group(1).rstrip(HEADING_END_BLANKS)
+        if text:
+            return _nfc(text)
+    return None
 
 
 def _fts_props(props: Sequence[NoteProperty]) -> str:
@@ -744,7 +778,7 @@ def _fts_phrase(term: str) -> str:
 
 def _query_terms(query: str) -> list[str]:
     terms: list[str] = []
-    for match in _QUERY_TERM.finditer(_nfc(query)):
+    for match in _QUERY_TERM.finditer(_CONTROL_CHARS.sub(" ", _nfc(query))):
         quoted, plain = match.groups()
         term = (quoted if quoted is not None else plain).strip()
         if term:
@@ -879,6 +913,7 @@ class Indexer:
         self._subscribers: list[Callable[[IndexChange], None]] = []
         self._reconcile_requested = False
         self._last_reconcile: datetime | None = None
+        self._build_failed = False
         self._observer: BaseObserver | None = None
         self._effective_mode: WatchMode | None = None
         self._stop = threading.Event()
@@ -918,6 +953,7 @@ class Indexer:
             META_SCHEMA_VERSION: SCHEMA_VERSION,
             META_VAULT_ID: self._vault_id,
             META_PROFILE_FINGERPRINT: self._fingerprint,
+            META_MTIME_FORMAT: MTIME_FORMAT_VERSION,
         }
 
     def _stored_meta(self) -> dict[str, str] | None:
@@ -973,8 +1009,17 @@ class Indexer:
                 self._writer = None
 
     def build(self) -> int:
-        """The full reconcile at start; the index is ``ready`` afterwards."""
-        changed = self.reconcile()
+        """The full reconcile at start; the index is ``ready`` afterwards.
+
+        If it fails the status stays ``building`` and ``tick()`` tries the build
+        again at the next reconcile time.
+        """
+        try:
+            changed = self.reconcile()
+        except BaseException:
+            self._build_failed = True
+            raise
+        self._build_failed = False
         self._status = "ready"
         return changed
 
@@ -1119,7 +1164,10 @@ class Indexer:
                     continue
                 if exclusions.excludes_file(path):
                     continue
-                info = entry.stat(follow_symlinks=False)
+                try:
+                    info = entry.stat(follow_symlinks=False)
+                except OSError:
+                    continue  # removed after the listing; its row goes too
                 found[path] = _DiskEntry(disk_rel, info.st_size, info.st_mtime_ns)
         return found
 
@@ -1407,6 +1455,26 @@ class Indexer:
     def _apply_one(
         self, connection: sqlite3.Connection, item: _Work, exclusions: _Exclusions
     ) -> tuple[IndexChange | None, set[str]]:
+        """Apply one item; a file whose content cannot be indexed keeps its old rows
+        (or none) and does not roll back the other files of the chunk."""
+        connection.execute(f"SAVEPOINT {ITEM_SAVEPOINT}")
+        try:
+            result = self._apply_item(connection, item, exclusions)
+        except sqlite3.Error:
+            raise
+        except Exception:
+            connection.execute(f"ROLLBACK TO {ITEM_SAVEPOINT}")
+            connection.execute(f"RELEASE {ITEM_SAVEPOINT}")
+            logger.exception(
+                "indexing %s failed; its rows were left as they were", item.path
+            )
+            return None, set()
+        connection.execute(f"RELEASE {ITEM_SAVEPOINT}")
+        return result
+
+    def _apply_item(
+        self, connection: sqlite3.Connection, item: _Work, exclusions: _Exclusions
+    ) -> tuple[IndexChange | None, set[str]]:
         if item.disk_rel is not None and self._indexable(item.disk_rel, exclusions):
             return self._upsert(connection, item.path, item.disk_rel)
         row = connection.execute(
@@ -1441,9 +1509,10 @@ class Indexer:
     def reconcile(self) -> int:
         """Compare the whole vault with the index; return the number of changes."""
         self._reconcile_requested = False
-        changed = self._apply_work(self._subtree_work("", "", self._exclusions()))
-        self._last_reconcile = clock.now_local()
-        return changed
+        try:
+            return self._apply_work(self._subtree_work("", "", self._exclusions()))
+        finally:
+            self._last_reconcile = clock.now_local()  # a failure waits one interval
 
     def request_reconcile(self) -> None:
         """Ask for a full reconcile at the next tick (rollback, rescan, lost events)."""
@@ -1498,7 +1567,9 @@ class Indexer:
         """Index a write ``VaultWriter`` just made (``data=None``: it removed it).
 
         Called inside the writer's path lock, so a later event for the same file
-        finds equal stat and hash and does nothing (9.5).
+        finds equal stat and hash and does nothing (9.5). When the file no longer
+        holds ``data`` (an outside save landed first), the disk content is indexed
+        instead and the change is reported as made outside (no origin, no batch).
         """
         path = _nfc(_clean_rel(rel))
         exclusions = self._exclusions()
@@ -1511,12 +1582,30 @@ class Indexer:
             spelling = disk_rel or (row[0] if row is not None else _clean_rel(rel))
             if data is None and not self._indexable(spelling, exclusions):
                 change, keys = self._remove_row(connection, path)
+                own = True
             else:
-                change, keys = self._upsert(connection, path, spelling, data)
+                own = data is None or self._disk_holds(path, spelling, data)
+                change, keys = self._upsert(
+                    connection, path, spelling, data if own else None
+                )
             self._reresolve(connection, keys)
-        if change is not None:
-            own = IndexChange(path, change.change, origin, batch_id, change.sha256)
-            self._notify([own])
+        if change is None:
+            return
+        if own:
+            change = IndexChange(path, change.change, origin, batch_id, change.sha256)
+        self._notify([change])
+
+    def _disk_holds(self, path: str, disk_rel: str, data: bytes) -> bool:
+        """Whether the file still holds ``data`` (only hashed files are compared)."""
+        if _extension(path.rpartition(SEPARATOR)[2]) not in HASHED_EXTS:
+            return True
+        target = self._abs(disk_rel)
+        try:
+            if os.lstat(target).st_size != len(data):
+                return False
+            return target.read_bytes() == data
+        except OSError:
+            return False
 
     # --- watching (9.5) ---------------------------------------------------------------
 
@@ -1579,7 +1668,11 @@ class Indexer:
         interval_passed = (
             last is None or clock.now_local() - last >= self._reconcile_interval
         )
-        if self._reconcile_requested or interval_passed:
+        if not (self._reconcile_requested or interval_passed):
+            return
+        if self._build_failed:
+            self.build()
+        else:
             self.reconcile()
 
     def _start_observer(self) -> tuple[BaseObserver, WatchMode]:
@@ -1852,6 +1945,41 @@ class Indexer:
             ).fetchall()
         return [path for (path,) in rows]
 
+    def raw_properties(self, path: str) -> list[PropertyRaw]:
+        """Raw text and issue of one note's properties, in file order."""
+        rel = _nfc(_clean_rel(path))
+        return self.raw_properties_of([rel]).get(rel, [])
+
+    def raw_properties_of(self, paths: Iterable[str]) -> dict[str, list[PropertyRaw]]:
+        """``raw_properties`` for many notes; paths not in the index are absent."""
+        wanted = sorted({_nfc(_clean_rel(path)) for path in paths})
+        found: dict[str, list[PropertyRaw]] = {}
+        with self._reader() as connection:
+            for start in range(0, len(wanted), RAW_PROPERTIES_CHUNK):
+                chunk = wanted[start : start + RAW_PROPERTIES_CHUNK]
+                self._read_raw_properties(connection, chunk, found)
+        return found
+
+    @staticmethod
+    def _read_raw_properties(
+        connection: sqlite3.Connection,
+        paths: Sequence[str],
+        found: dict[str, list[PropertyRaw]],
+    ) -> None:
+        marks = ", ".join("?" for _ in paths)
+        for (path,) in connection.execute(
+            f"SELECT path FROM idx_files WHERE path IN ({marks})", paths
+        ):
+            found[path] = []
+        rows = connection.execute(
+            "SELECT f.path, p.key, p.idx, p.raw, p.issue FROM idx_props p"
+            f" JOIN idx_files f ON f.id = p.file_id WHERE f.path IN ({marks})"
+            " ORDER BY f.path, p.rowid",
+            paths,
+        )
+        for path, key, idx, raw, issue in rows:
+            found[path].append(PropertyRaw(key, idx, raw, issue))
+
     def unresolved_links(self) -> list[UnresolvedLink]:
         """Broken (``ambiguous`` false) and ambiguous links, for the audit worker."""
         with self._reader() as connection:
@@ -1877,6 +2005,7 @@ class Indexer:
         self._require_ready()
         connection = sqlite3.connect(self._read_uri(), uri=True)
         connection.execute("PRAGMA query_only = ON")
+        connection.setlimit(sqlite3.SQLITE_LIMIT_LENGTH, PRESET_MAX_VALUE_BYTES)
         connection.set_authorizer(_authorize_preset)
         deadline = _now_seconds() + time_limit_s
         connection.set_progress_handler(

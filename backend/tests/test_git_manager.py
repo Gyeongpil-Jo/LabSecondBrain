@@ -998,3 +998,149 @@ def test_excluded_folder_match_ignores_case_and_unicode_form(
     assert manager.is_git_excluded("_첨부/플롯/x.png") is True
     assert manager.is_git_excluded("_attachments/Other/x.png") is False
     assert manager.is_git_excluded(".trash/old.md") is True
+
+
+# --- review fixes (Step 2 review: writer-rollback-2, paths-policy-1/3, api-security-3)
+
+
+def add_filter_driver(vault: Path, marker: Path) -> None:
+    """A repository-local clean filter that leaves ``marker`` behind if it runs."""
+    run_git(vault, "config", "--local", "filter.x.clean", f"touch '{marker}'; cat")
+    attributes = vault / ".git" / "info" / "attributes"
+    attributes.parent.mkdir(parents=True, exist_ok=True)
+    attributes.write_text("* filter=x\n", encoding="utf-8")
+
+
+def test_snapshot_with_local_filter_driver_does_not_run_it(
+    repo: GitSnapshotManager, vault_dir: Path, tmp_path: Path
+) -> None:
+    marker = tmp_path / "filter-ran"
+    add_filter_driver(vault_dir, marker)
+    write(vault_dir, NOTE, "edited in Obsidian\n")
+    before = head_sha(vault_dir)
+
+    with pytest.raises(SnapshotFailedError) as caught:
+        repo.snapshot("analyze")
+
+    assert caught.value.reason == "unsafe_config"
+    assert not marker.exists()
+    assert head_sha(vault_dir) == before
+
+
+def test_status_with_local_filter_driver_is_unsafe_config_without_running_it(
+    repo: GitSnapshotManager, vault_dir: Path, tmp_path: Path
+) -> None:
+    marker = tmp_path / "filter-ran"
+    add_filter_driver(vault_dir, marker)
+    write(vault_dir, NOTE, "edited in Obsidian\n")
+
+    status = repo.status()
+
+    assert status.state == "unsafe_config"
+    assert repo.unsafe_config_keys() == ["filter.x.clean"]
+    assert not marker.exists()
+
+
+@pytest.mark.parametrize(
+    ("key", "value"),
+    [
+        ("diff.x.textconv", "cat"),
+        ("diff.external", "cat"),
+        ("include.path", "other.config"),
+        ("includeIf.gitdir:/x/.path", "other.config"),
+        ("core.attributesFile", "/tmp/attributes"),
+        ("core.sshCommand", "ssh"),
+    ],
+)
+def test_unsafe_config_keys_name_command_running_local_settings(
+    repo: GitSnapshotManager, vault_dir: Path, key: str, value: str
+) -> None:
+    run_git(vault_dir, "config", "--local", key, value)
+
+    keys = repo.unsafe_config_keys()
+
+    assert len(keys) == 1 and keys[0].lower() == key.lower()
+    assert repo.status().state == "unsafe_config"
+
+
+def test_safe_local_config_keeps_state_ok(
+    repo: GitSnapshotManager, vault_dir: Path
+) -> None:
+    run_git(vault_dir, "config", "--local", "core.hooksPath", ".husky")
+    run_git(vault_dir, "config", "--local", "core.fsmonitor", "true")
+
+    assert repo.unsafe_config_keys() == []
+    assert repo.status().state == "ok"
+
+
+def test_adopt_repo_with_local_filter_driver_is_refused_with_keys(
+    manager: GitSnapshotManager, vault_dir: Path, tmp_path: Path
+) -> None:
+    make_user_repo(vault_dir)
+    marker = tmp_path / "filter-ran"
+    add_filter_driver(vault_dir, marker)
+    write(vault_dir, "a.md", "touched on the host\n")
+    exclude_before = read_exclude(vault_dir)
+
+    with pytest.raises(GitAdoptionError) as check:
+        manager.check_adoption()
+    with pytest.raises(GitAdoptionError) as adopt:
+        manager.adopt_repository()
+
+    assert check.value.code == adopt.value.code == "adoption_unsafe_git_config"
+    assert check.value.keys == ["filter.x.clean"]
+    assert not marker.exists()
+    assert read_exclude(vault_dir) == exclude_before
+
+
+def test_batch_commit_with_user_gitignored_path_commits_the_rest(
+    repo: GitSnapshotManager, vault_dir: Path
+) -> None:
+    write(vault_dir, ".gitignore", "Weekly_Audit_*.md\n")
+    run_git(vault_dir, "add", "-A", "--", ".")
+    run_git(vault_dir, "commit", "-q", "-m", "user ignore rules")
+    audit_note = "90_Dashboards/Weekly_Audit_2026-W49.md"
+    write(vault_dir, NOTE, "---\ntype: measurement\nstatus: processed\n---\nbody\n")
+    write(vault_dir, audit_note, "audit\n")
+
+    result = commit_agent_batch(repo, [NOTE, audit_note])
+
+    assert result.commit == head_sha(vault_dir)
+    assert committed_paths(vault_dir) == {NOTE}
+    assert result.git_excluded == [audit_note]
+    assert "Lsb-Excluded: 0" in commit_message(vault_dir)
+    assert run_git(vault_dir, "diff", "--cached", "--name-only") == ""
+
+
+def test_snapshot_paths_commits_only_given_paths_that_differ_from_head(
+    repo: GitSnapshotManager, vault_dir: Path
+) -> None:
+    write(vault_dir, NOTE, "saved by a person\n")
+    write(vault_dir, "00_Inbox/idea.md", "untouched by the snapshot\n")
+    write(vault_dir, "same.md", "")
+    before = commit_count(vault_dir)
+
+    info = repo.snapshot_paths([NOTE, PLOT], "analyze Raman")
+
+    assert info is not None and info.subject == "[agent-snapshot] analyze Raman"
+    assert committed_paths(vault_dir) == {NOTE}
+    assert commit_count(vault_dir) == before + 1
+    assert repo.snapshot_paths([NOTE], "analyze Raman") is None
+    assert commit_count(vault_dir) == before + 1
+
+
+def test_hold_matches_other_case_and_unicode_form(
+    repo: GitSnapshotManager,
+) -> None:
+    nfd = unicodedata.normalize("NFD", "30_Analysis/PPT_Knowledge/발표.md")
+    repo.holds.add([NOTE, nfd], "b-1")
+
+    assert repo.is_held(NOTE.lower()) is True
+    assert repo.is_held("30_ANALYSIS/ppt_knowledge/발표.md") is True
+    assert [hold.path for hold in repo.holds.list()][1] == unicodedata.normalize(
+        "NFC", nfd
+    )
+    repo.holds.add([NOTE.upper()], "b-2")
+    assert len(repo.holds.list()) == 2
+    assert repo.release_hold(NOTE.lower()) is True
+    assert repo.is_held(NOTE) is False

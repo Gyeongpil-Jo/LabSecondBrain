@@ -26,6 +26,7 @@ locks, the index refresh and the audit records.
 from __future__ import annotations
 
 import contextlib
+import dataclasses
 import errno
 import functools
 import hashlib
@@ -42,7 +43,9 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
-from typing import Final, Literal, Protocol
+from typing import Final, Literal, Protocol, runtime_checkable
+
+import yaml
 
 from backend.core.audit_log import (
     AuditEntry,
@@ -59,6 +62,7 @@ from backend.core.git_manager import (
     SnapshotFailedError,
     SnapshotInfo,
     clean_action,
+    move_to_trash,
     new_batch_id,
 )
 from backend.core.guardrails import (
@@ -76,11 +80,13 @@ from backend.core.guardrails import (
 )
 from backend.core.note_file import (
     BODY_SHA256_KEY,
+    DELETE,
     GENERATED_BY_KEY,
     LIST_FIELD_TYPES,
     UNSUPPORTED_TYPE,
     FrontmatterPatchError,
     NoteEncodingError,
+    NoteProperty,
     ParsedNote,
     PatchValue,
     body_sha256,
@@ -88,8 +94,10 @@ from backend.core.note_file import (
     fill_required,
     is_body_sha256,
     is_empty_value,
+    join_note,
     parse_note,
     patch_frontmatter,
+    split_note,
 )
 from backend.core.paths import (
     PathPurpose,
@@ -113,8 +121,8 @@ TEMP_TOKEN_BYTES: Final = 8
 NEW_FILE_MODE: Final = 0o644
 NEW_DIR_MODE: Final = 0o755
 TRASH_DIRNAME: Final = ".trash"
-TRASH_TIME_FORMAT: Final = "%Y%m%d-%H%M%S"
 PPT_IMPORTS_FOLDER: Final = "PPT_Imports"
+ATTACHMENTS_ROLE: Final = "attachments"
 ROLLBACK_DETAIL: Final = "system:rollback"
 ROLLBACK_ACTION_PREFIX: Final = "rollback "
 SEQUENCE_GROUP: Final = "seq"
@@ -122,11 +130,14 @@ SEQUENCE_ATTEMPTS: Final = 5
 ALL_NOTES_LIMIT: Final = 1_000_000_000
 PATH_LOCK_PREFIX: Final = "path:"
 NAME_LOCK_PREFIX: Final = "name:"
+FOLDER_LOCK_PREFIX: Final = "dir:"
 BOM_BYTES: Final = b"\xef\xbb\xbf"
 BOM_TEXT: Final = "﻿"
 CRLF_BYTES: Final = b"\r\n"
 LF_BYTES: Final = b"\n"
 _LONE_LF: Final = re.compile(r"(?<!\r)\n")
+YAML_LINE_ENDS: Final = ("\n", "\r")
+YAML_LOADER: Final = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
 NO_LINK_ERRNOS: Final = frozenset(
     {errno.EPERM, errno.ENOTSUP, errno.EOPNOTSUPP, errno.EXDEV, errno.EMLINK}
 )
@@ -145,7 +156,11 @@ Envelope = Literal["keep", "as_is"]
 
 @dataclass(frozen=True)
 class WriteResult:
-    """One write (02 6.1). ``filled_keys``: required keys filled with ``⟦?⟧``."""
+    """One write (02 6.1). ``filled_keys``: required keys filled with ``⟦?⟧``.
+
+    ``trashed_to`` is the NFC vault path ``trash()`` moved the file to
+    (``.trash/<name>``); ``None`` for every other operation.
+    """
 
     path: str
     op: WriteOp
@@ -153,6 +168,7 @@ class WriteResult:
     before_sha256: str | None
     after_sha256: str | None
     filled_keys: tuple[str, ...] = ()
+    trashed_to: str | None = None
 
 
 @dataclass(frozen=True)
@@ -258,6 +274,7 @@ class BatchClosedError(RuntimeError):
 # --- collaborators -----------------------------------------------------------------
 
 
+@runtime_checkable
 class Notifier(Protocol):
     """``NotificationService.notify`` (03 8.1), the only call the writer makes."""
 
@@ -497,6 +514,19 @@ class VaultWriter:
         """Swap in the policy rebuilt after ``ProfileRegistry.reload()`` (3.4)."""
         self._policy = policy
 
+    def set_notifier(self, notifier: Notifier | None) -> None:
+        """Send later notifications to ``notifier``; ``None`` drops them (03 8.1)."""
+        self._notifier = notifier
+
+    def refresh_attachment_dirs(self) -> None:
+        """Take the ``{attachments}`` role folders the registry has now (02 3.4).
+
+        Called after the installed or active profiles changed, so a folder added
+        by a new profile is writable without a restart.
+        """
+        folders = tuple(self.profiles.role_paths(ATTACHMENTS_ROLE))
+        self.paths = dataclasses.replace(self.paths, attachment_dirs=folders)
+
     @property
     def root(self) -> Path:
         return self.paths.root
@@ -608,10 +638,28 @@ class VaultWriter:
         """Has a rollback put a hold on ``path`` (02 7.4)?"""
         return self.git.is_held(_nfc(path))
 
-    def commit_human_edits(self) -> SnapshotInfo | None:
-        """The ``[human]`` commit, inside the batch mutex (7.3; idle timer, exit)."""
-        with self._batch_mutex:
+    def commit_human_edits(self, *, wait_s: float | None = None) -> SnapshotInfo | None:
+        """The ``[human]`` commit, inside the batch mutex (7.3; idle timer, exit).
+
+        ``wait_s`` bounds the wait for the mutex (the final commit at exit: a job
+        abandoned after the supervisor's grace period may still hold it, 03 1.3).
+        When the wait runs out, one warning is logged, nothing is committed and
+        the edits stay in the working tree for the next start; ``None`` waits
+        without limit.
+        """
+        mutex = self._batch_mutex
+        acquired = mutex.acquire() if wait_s is None else mutex.acquire(timeout=wait_s)
+        if not acquired:
+            logger.warning(
+                "[human] commit skipped: a batch still held the writer after "
+                "%.1f s; the edits stay in the working tree for a later commit",
+                wait_s,
+            )
+            return None
+        try:
             return self.git.commit_human_edits()
+        finally:
+            self._batch_mutex.release()
 
     def peek_sequence(self, scope: SequenceScope) -> int:
         """The number ``create_with_sequence`` would try first; writes nothing."""
@@ -826,9 +874,16 @@ class WriteBatch:
             self._check_if_match(decision, resolved.rel, if_match, current)
             if not current.exists:
                 raise WriteConflictError(resolved.rel, if_match, None, None)
-            self._move_to_trash(resolved)
+            destination = self._move_to_trash(resolved)
             self._after_write(resolved, decision, current, None)
-        return WriteResult(resolved.rel, WriteOp.TRASH, True, current.sha256, None)
+        return WriteResult(
+            resolved.rel,
+            WriteOp.TRASH,
+            True,
+            current.sha256,
+            None,
+            trashed_to=f"{TRASH_DIRNAME}/{_nfc(destination.name)}",
+        )
 
     def write_attachment(self, path: str, data: bytes) -> WriteResult:
         """A generated PNG: exclusive under ``PPT_Imports``, replaced elsewhere."""
@@ -880,14 +935,16 @@ class WriteBatch:
                 *(issue.path for issue in preview.conflicts),
             )
         )
+        # Every path of the batch is authorized before git is touched, so a
+        # suspended batch is refused even when nothing would be reverted (6.2).
         decisions = {
-            path: self._authorize(WriteOp.RESTORE, _nfc(path), rollback_paths=scope)
-            for path in preview.reverted
+            path: self._authorize(WriteOp.RESTORE, path, rollback_paths=scope)
+            for path in sorted(scope)
         }
         with writer.locks.hold(_path_key(path) for path in scope):
-            result = self._run_rollback(batch_id, preview.reverted)
+            result = self._run_rollback(batch_id, preview.reverted, decisions)
             for path in result.reverted:
-                self._record_restore(path, decisions.get(path))
+                self._record_restore(path, decisions.get(_nfc(path)))
             writer.record(
                 self.entry(
                     "rollback",
@@ -904,10 +961,17 @@ class WriteBatch:
             self._changed = True
         return result
 
-    def _run_rollback(self, batch_id: str, planned: Sequence[str]) -> RollbackResult:
+    def _run_rollback(
+        self,
+        batch_id: str,
+        planned: Sequence[str],
+        authorized: Mapping[str, PolicyDecision],
+    ) -> RollbackResult:
         writer = self._writer
         try:
-            return writer.git.rollback(batch_id, rollback_batch_id=self.id)
+            return writer.git.rollback(
+                batch_id, rollback_batch_id=self.id, restorable=frozenset(authorized)
+            )
         except SnapshotFailedError as error:
             self._report_snapshot_failure(error)
             raise
@@ -979,10 +1043,15 @@ class WriteBatch:
         resolved = self._resolve(path, purpose, op)  # step 1
         decision = self._authorize(op, resolved.rel)  # step 2
         name_lock = exclusive_create and _is_note(resolved.rel)
-        keys = [_path_key(resolved.rel)]
+        new_folders = self._new_folder_keys(resolved)
+        keys = [_path_key(resolved.rel), *new_folders]
         if name_lock:
             keys.append(NAME_LOCK_PREFIX + fold(_note_name(resolved.rel)))
         with self._writer.locks.hold(keys):  # step 3
+            if new_folders:
+                # A folder made by another write since step 1 (perhaps in another
+                # case) is judged again now that no app write can create it.
+                resolved = self._resolve(path, purpose, op)
             current = _read_current(resolved.abs_path)  # step 4
             if exclusive_create:
                 self._check_new_target(resolved, current, check_name=name_lock)
@@ -1003,7 +1072,8 @@ class WriteBatch:
                     current.sha256,
                     plan.filled_keys,
                 )
-            self._ensure_snapshot()  # step 7
+            if not self._ensure_snapshot():  # step 7
+                self._keep_foreign_change_out(resolved, current)
             try:
                 store_atomically(
                     resolved.abs_path, plan.data, current.mode, plan.exclusive
@@ -1015,6 +1085,23 @@ class WriteBatch:
         return WriteResult(
             resolved.rel, op, True, current.sha256, after, plan.filled_keys
         )
+
+    def _new_folder_keys(self, resolved: ResolvedPath) -> list[str]:
+        """Lock keys of the folders this write would create (NFC + casefold).
+
+        Two writes that create folders differing only in case share a key, so
+        the second one sees the first one's folder when it resolves again.
+        """
+        if resolved.exists:
+            return []
+        root = self._writer.root
+        rel_parts = resolved.rel.split("/")[:-1]
+        disk_parts = resolved.disk_rel.split("/")[:-1]
+        keys: list[str] = []
+        for depth in range(1, len(rel_parts) + 1):
+            if not os.path.lexists(root.joinpath(*disk_parts[:depth])):
+                keys.append(FOLDER_LOCK_PREFIX + fold("/".join(rel_parts[:depth])))
+        return keys
 
     def _resolve(self, path: str, purpose: PathPurpose, op: WriteOp) -> ResolvedPath:
         try:
@@ -1135,10 +1222,13 @@ class WriteBatch:
             )
         return blocked
 
-    def _ensure_snapshot(self) -> None:
-        """``[agent-snapshot]`` before the first effective non-human write (6.2)."""
+    def _ensure_snapshot(self) -> bool:
+        """``[agent-snapshot]`` before the first effective non-human write (6.2).
+
+        ``True`` when this call took the snapshot: the whole tree is committed.
+        """
         if self.is_human or self._snapshot_taken:
-            return
+            return False
         try:
             info = self._writer.git.snapshot(self.action)
         except SnapshotFailedError as error:
@@ -1146,6 +1236,35 @@ class WriteBatch:
             raise
         self._snapshot_taken = True
         self.snapshot_sha = info.sha if info is not None else None
+        return True
+
+    def _keep_foreign_change_out(
+        self, resolved: ResolvedPath, current: _Current
+    ) -> None:
+        """Keep a change made since the snapshot out of the ``[agent]`` commit (7.3).
+
+        Human saves do not wait for a non-human batch (6.2). When one lands on a
+        path this batch has not written yet, that path alone is committed as
+        ``[agent-snapshot]`` first, so the ``[agent]`` commit holds only the
+        batch's own change and its rollback restores the person's bytes. A path
+        changed after this batch wrote it is refused (``write_conflict``):
+        rewriting it would mix the person's edit into the batch's change.
+        """
+        if self.is_human:
+            return
+        with self._state_lock:
+            written = self._written.get(resolved.rel)
+        if written is not None:
+            if current.sha256 != written.sha256:
+                raise WriteConflictError(
+                    resolved.rel, written.sha256, current.sha256, current.mtime_text
+                )
+            return
+        try:
+            self._writer.git.snapshot_paths([resolved.disk_rel], self.action)
+        except SnapshotFailedError as error:
+            self._report_snapshot_failure(error)
+            raise
 
     def _report_snapshot_failure(self, error: SnapshotFailedError) -> None:
         writer = self._writer
@@ -1261,24 +1380,26 @@ class WriteBatch:
         return fill_required(text, required, list_keys=list_keys)
 
     def _carry_human_keys(self, target: _Target, text: str) -> str:
-        """Copy the human-owned keys of the file on disk into the new text (4)."""
+        """Copy the human-owned keys of the file on disk into the new text (4).
+
+        A human-owned key missing on disk is removed from the new text too: the
+        person's removal wins. A value the line patcher cannot write (a
+        multi-line string, for one) is copied as the entry's lines on disk.
+        """
         decision = target.decision
         existing = _parse_existing(target.current)
         if existing is None or existing.fm_state != "ok" or decision.path_class is None:
             return text
         owned = self._writer.policy.human_owned_keys(decision.path_class)
-        changes: dict[str, PatchValue] = {}
-        for key in sorted(owned):
-            prop = existing.get(key)
-            if prop is not None and prop.type != UNSUPPORTED_TYPE:
-                changes[key] = prop.value  # type: ignore[assignment]
-        if not changes:
-            return text
         note_type = parse_note(text).note_type
         types = self._declared_types(note_type) if note_type is not None else {}
-        return patch_frontmatter(
-            text, changes, types={k: v for k, v in types.items() if k in changes}
-        )
+        for key in sorted(owned):
+            prop = existing.get(key)
+            if prop is None:
+                text = patch_frontmatter(text, {key: DELETE}, types={})
+            elif prop.type != UNSUPPORTED_TYPE:
+                text = _carry_value(text, existing, prop, types)
+        return text
 
     def _stamp(self, text: str) -> str:
         """``generated_by`` and ``body_sha256`` of the new text (02 chapter 4)."""
@@ -1374,21 +1495,68 @@ class WriteBatch:
     # --- trash ------------------------------------------------------------------------
 
     def _move_to_trash(self, resolved: ResolvedPath) -> Path:
-        """``.trash/<basename>``, or ``<stem> <YYYYMMDD-HHMMSS><ext>`` if taken."""
-        trash = self._writer.root / TRASH_DIRNAME
-        os.makedirs(trash, mode=NEW_DIR_MODE, exist_ok=True)
+        """``.trash/<basename>``, or ``<stem> <YYYYMMDD-HHMMSS><ext>`` if taken.
+
+        The name is chosen and the file moved under the lock the rollback uses
+        too, so a concurrent trash of the same basename never replaces it.
+        """
         source = resolved.abs_path
-        destination = trash / source.name
-        if os.path.lexists(destination):
-            base = f"{source.stem} {now_local().strftime(TRASH_TIME_FORMAT)}"
-            destination = trash / f"{base}{source.suffix}"
-            counter = 2
-            while os.path.lexists(destination):
-                destination = trash / f"{base} {counter}{source.suffix}"
-                counter += 1
-        os.rename(source, destination)
+        destination = move_to_trash(self._writer.root, source)
         _fsync_directory(source.parent)
         return destination
+
+
+def _carry_value(
+    text: str, existing: ParsedNote, prop: NoteProperty, types: Mapping[str, str]
+) -> str:
+    """Write ``prop`` into ``text`` with the patcher, or copy its lines from disk."""
+    declared = {prop.key: types[prop.key]} if prop.key in types else {}
+    try:
+        return patch_frontmatter(
+            text, {prop.key: prop.value}, types=declared  # type: ignore[dict-item]
+        )
+    except FrontmatterPatchError:
+        return _copy_entry_lines(text, existing, prop)
+
+
+def _copy_entry_lines(text: str, existing: ParsedNote, prop: NoteProperty) -> str:
+    """Replace ``prop.key`` in ``text`` with its frontmatter lines from ``existing``.
+
+    The result must read back the same value from the same raw text, otherwise
+    ``FrontmatterPatchError("verification_failed")``.
+    """
+    lines = _entry_lines(existing.parts.yaml_text or "", prop.key)
+    parts = split_note(patch_frontmatter(text, {prop.key: DELETE}, types={}))
+    if lines is None or parts.yaml_text is None:
+        raise FrontmatterPatchError("verification_failed", prop.key)
+    yaml_text = parts.yaml_text
+    if yaml_text and not yaml_text.endswith(YAML_LINE_ENDS):
+        yaml_text += "\n"
+    if not lines.endswith(YAML_LINE_ENDS):
+        lines += "\n"
+    result = join_note(dataclasses.replace(parts, yaml_text=yaml_text + lines))
+    carried = parse_note(result).get(prop.key)
+    if carried is None or (carried.raw, carried.value) != (prop.raw, prop.value):
+        raise FrontmatterPatchError("verification_failed", prop.key)
+    return result
+
+
+def _entry_lines(yaml_text: str, key: str) -> str | None:
+    """The lines of top-level ``key``: from its key line to the next key's line.
+
+    Keys of the (already validated) block mapping start at column 0, so the
+    start of a key node is the start of its line.
+    """
+    root = yaml.compose(yaml_text, Loader=YAML_LOADER)
+    if not isinstance(root, yaml.MappingNode):
+        return None
+    starts = [key_node.start_mark.index for key_node, _ in root.value]
+    for index, (key_node, _) in enumerate(root.value):
+        if _nfc(str(key_node.value)) != key or key_node.start_mark.column != 0:
+            continue
+        end = starts[index + 1] if index + 1 < len(starts) else len(yaml_text)
+        return yaml_text[starts[index] : end]
+    return None
 
 
 def _parse_existing(current: _Current) -> ParsedNote | None:

@@ -9,6 +9,7 @@ import sqlite3
 import time
 import unicodedata
 from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import datetime, timedelta
 from pathlib import Path
 
@@ -22,9 +23,10 @@ from backend.core.vault_indexer import (
     Indexer,
     IndexNotReadyError,
     PresetQueryError,
+    PropertyRaw,
     QueryTimeoutError,
 )
-from backend.tests.conftest import FrozenClock
+from backend.tests.conftest import ApiTestClient, FrozenClock
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 SAMPLE_VAULT = REPO_ROOT / "sample_vault"
@@ -201,7 +203,7 @@ def test_notes_view_row_has_type_title_folder_and_local_mtime(
         "SELECT path, name, type, title, mtime FROM notes WHERE name = 'G-JJ-003'",
     )
     assert rows[0][:4] == ("14_Devices/G-JJ-003.md", "G-JJ-003", "device", "G-JJ-003")
-    assert re.fullmatch(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}", str(rows[0][4]))
+    assert re.fullmatch(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\+09:00", str(rows[0][4]))
     title = view(indexer, "SELECT title FROM notes WHERE name = '@seo2025moire.import'")
     assert title == [
         ("Moiré renormalization of the Raman 2D band near the magic angle",)
@@ -758,6 +760,93 @@ def test_read_helpers_raise_while_building(
     index.close()
 
 
+UNCERTAIN_DEVICE = "14_Devices/G-XX-011.md"
+UNCERTAIN_DEVICE_TEXT = (
+    '---\ntype: device\nL: "⟦?⟧"\nstatus: "dead"\nnotes:\n  - "ok"\n' '  - "⟦?⟧"\n---\n'
+)
+
+
+def test_raw_properties_returns_raw_text_and_issue_in_file_order(
+    indexer: Indexer, vault: Path
+) -> None:
+    write(vault, UNCERTAIN_DEVICE, UNCERTAIN_DEVICE_TEXT)
+    indexer.reconcile()
+
+    rows = indexer.raw_properties(UNCERTAIN_DEVICE)
+
+    assert [(row.key, row.idx) for row in rows] == [
+        ("type", None),
+        ("L", None),
+        ("status", None),
+        ("notes", 0),
+        ("notes", 1),
+    ]
+    by_place = {(row.key, row.idx): row for row in rows}
+    assert by_place[("L", None)] == PropertyRaw("L", None, '"⟦?⟧"', "uncertain")
+    assert by_place[("status", None)] == PropertyRaw("status", None, '"dead"', None)
+    assert by_place[("notes", 1)].raw == "⟦?⟧"
+    assert by_place[("notes", 1)].issue == "uncertain"
+
+
+def test_raw_properties_accepts_nfd_path_and_unknown_path_is_empty(
+    indexer: Indexer, vault: Path
+) -> None:
+    write(vault, "00_Inbox/메모.md", '---\ntitle: "⟦?⟧"\n---\n')
+    indexer.reconcile()
+
+    decomposed = unicodedata.normalize("NFD", "00_Inbox/메모.md")
+
+    assert [row.issue for row in indexer.raw_properties(decomposed)] == ["uncertain"]
+    assert indexer.raw_properties("00_Inbox/missing.md") == []
+
+
+def test_raw_properties_of_maps_each_indexed_path(
+    indexer: Indexer, vault: Path
+) -> None:
+    write(vault, UNCERTAIN_DEVICE, UNCERTAIN_DEVICE_TEXT)
+    write(vault, "00_Inbox/plain.md", "# no frontmatter\n")
+    indexer.reconcile()
+
+    found = indexer.raw_properties_of(
+        [UNCERTAIN_DEVICE, "00_Inbox/plain.md", "00_Inbox/missing.md"]
+    )
+
+    assert set(found) == {UNCERTAIN_DEVICE, "00_Inbox/plain.md"}
+    assert found["00_Inbox/plain.md"] == []
+    assert found[UNCERTAIN_DEVICE] == indexer.raw_properties(UNCERTAIN_DEVICE)
+
+
+def test_raw_properties_of_reads_more_paths_than_one_chunk(
+    indexer: Indexer, vault: Path
+) -> None:
+    paths = [
+        f"00_Inbox/bulk-{number:04d}.md"
+        for number in range(vault_indexer.RAW_PROPERTIES_CHUNK + 1)
+    ]
+    for path in paths:
+        write(vault, path, '---\ntitle: "⟦?⟧"\n---\n')
+    indexer.reconcile()
+
+    found = indexer.raw_properties_of(paths)
+
+    assert set(found) == set(paths)
+    assert all(rows[0].issue == "uncertain" for rows in found.values())
+
+
+def test_raw_properties_raise_while_building(
+    vault: Path, state_dir: Path, registry: ProfileRegistry
+) -> None:
+    index = Indexer(vault, state_dir, registry, vault_id=VAULT_ID)
+    index.open()
+    try:
+        with pytest.raises(IndexNotReadyError):
+            index.raw_properties(UNCERTAIN_DEVICE)
+        with pytest.raises(IndexNotReadyError):
+            index.raw_properties_of([UNCERTAIN_DEVICE])
+    finally:
+        index.close()
+
+
 # --- the preset connection (9.2, 01 6) --------------------------------------------
 
 
@@ -784,7 +873,7 @@ def test_preset_connection_refuses_writes_and_internal_tables(
             connection.execute(sql).fetchall()
     finally:
         connection.close()
-    assert internal(indexer, "SELECT COUNT(*) FROM idx_meta")[0][0] == 3
+    assert internal(indexer, "SELECT COUNT(*) FROM idx_meta")[0][0] == 4
 
 
 def test_preset_connection_allows_views_ctes_and_functions(indexer: Indexer) -> None:
@@ -994,3 +1083,263 @@ def test_profile_change_with_new_fingerprint_rebuilds(
     assert indexer.status == "ready"
     meta = dict(internal(indexer, "SELECT key, value FROM idx_meta"))
     assert meta["profile_fingerprint"] == indexer.profile_fingerprint()
+
+
+# --- hostile notes and transient failures (review queries-index) -----------------
+
+LINEAR_TIME_LIMIT_S = 0.5
+HUGE_INTEGER_DIGITS = (400, 5000)
+LONG_BLANK_RUN = 200_000
+
+
+def test_build_note_with_huge_integer_property_still_ready(
+    vault: Path, state_dir: Path, registry: ProfileRegistry
+) -> None:
+    for digits in HUGE_INTEGER_DIGITS:
+        write(
+            vault, f"00_Inbox/heavy-{digits}.md", f"---\nweight: {'9' * digits}\n---\n"
+        )
+    write(vault, "00_Inbox/platypus.md", "platypus lives here\n")
+    index = Indexer(vault, state_dir, registry, vault_id=VAULT_ID)
+    index.open()
+    try:
+        index.build()
+        assert index.status == "ready"
+        for digits in HUGE_INTEGER_DIGITS:
+            name = f"heavy-{digits}"
+            assert view(index, f"SELECT name FROM notes WHERE name = '{name}'") == [
+                (name,)
+            ]
+            assert prop_rows(index, name, "weight") == [
+                ("text", "9" * digits, None, None)
+            ]
+        assert [hit.path for hit in index.search("platypus").hits] == [
+            "00_Inbox/platypus.md"
+        ]
+    finally:
+        index.close()
+
+
+def test_reconcile_failure_does_not_rerun_every_tick(
+    indexer: Indexer, frozen_clock: FrozenClock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    calls: list[str] = []
+
+    def failing_work(*args: object) -> list[object]:
+        calls.append("reconcile")
+        raise OSError("disk hiccup")
+
+    indexer.reconcile()
+    frozen_clock.advance(RECONCILE_INTERVAL)
+    monkeypatch.setattr(indexer, "_subtree_work", failing_work)
+    with pytest.raises(OSError):
+        indexer.tick()
+    indexer.tick()
+    indexer.tick()
+    assert calls == ["reconcile"]
+    frozen_clock.advance(RECONCILE_INTERVAL)
+    with pytest.raises(OSError):
+        indexer.tick()
+    assert calls == ["reconcile", "reconcile"]
+
+
+def test_one_file_that_fails_to_index_does_not_stop_the_others(
+    indexer: Indexer, vault: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    real_note_content = Indexer._note_content
+
+    def poisoned(self: Indexer, name: str, data: bytes) -> object:
+        if name == "poison":
+            raise OverflowError("int too large to convert to float")
+        return real_note_content(self, name, data)
+
+    monkeypatch.setattr(Indexer, "_note_content", poisoned)
+    write(vault, "00_Inbox/poison.md", "poison\n")
+    write(vault, "00_Inbox/wombat.md", "wombat lives here\n")
+    indexer.reconcile()
+    assert indexer.find_by_name("wombat") == ["00_Inbox/wombat.md"]
+    assert indexer.find_by_name("poison") == []
+
+
+def test_build_that_failed_is_retried_at_the_next_reconcile_tick(
+    vault: Path,
+    state_dir: Path,
+    registry: ProfileRegistry,
+    frozen_clock: FrozenClock,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    index = Indexer(vault, state_dir, registry, vault_id=VAULT_ID)
+    index.open()
+    real_work = Indexer._subtree_work
+    failures = ["once"]
+
+    def flaky_work(self: Indexer, *args: object) -> object:
+        if failures:
+            failures.pop()
+            raise OSError("vault folder briefly unavailable")
+        return real_work(self, *args)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(Indexer, "_subtree_work", flaky_work)
+    try:
+        with pytest.raises(OSError):
+            index.build()
+        assert index.status == "building"
+        index.tick()
+        assert index.status == "building"
+        frozen_clock.advance(RECONCILE_INTERVAL)
+        index.tick()
+        assert index.status == "ready"
+        assert index.find_by_name("G-JJ-003") == ["14_Devices/G-JJ-003.md"]
+    finally:
+        index.close()
+
+
+def test_first_heading_long_blank_run_is_linear() -> None:
+    body = "# a" + " " * LONG_BLANK_RUN + "b"
+    started = time.perf_counter()
+    heading = vault_indexer._first_heading(body)
+    elapsed = time.perf_counter() - started
+    assert heading == "a" + " " * LONG_BLANK_RUN + "b"
+    assert elapsed < LINEAR_TIME_LIMIT_S
+
+
+@pytest.mark.parametrize(
+    ("body", "expected"),
+    [
+        ("# Title  \t\r\nText\n", "Title"),
+        ("#\tTabbed title\n", "Tabbed title"),
+        ("text\n#   \n# Real title\n", "Real title"),
+        ("#NoSpace\n## Second level\n", None),
+        ("```\n# in code\n```\n# Outside\n", "Outside"),
+    ],
+)
+def test_first_heading_takes_first_non_blank_level_one_heading(
+    body: str, expected: str | None
+) -> None:
+    assert vault_indexer._first_heading(body) == expected
+
+
+def test_build_file_removed_between_listing_and_stat_still_ready(
+    vault: Path,
+    state_dir: Path,
+    registry: ProfileRegistry,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    victim = write(vault, "00_Inbox/Victim.md", "soon gone\n")
+    real_scandir = os.scandir
+
+    @contextmanager
+    def vanishing_scandir(path: str) -> Iterator[Iterator[os.DirEntry[str]]]:
+        with real_scandir(path) as iterator:
+            entries = list(iterator)
+        if any(entry.name == victim.name for entry in entries):
+            victim.unlink(missing_ok=True)
+        yield iter(entries)
+
+    index = Indexer(vault, state_dir, registry, vault_id=VAULT_ID)
+    index.open()
+    try:
+        monkeypatch.setattr(vault_indexer.os, "scandir", vanishing_scandir)
+        index.build()
+        monkeypatch.undo()
+        assert index.status == "ready"
+        assert index.find_by_name("Victim") == []
+        assert index.find_by_name("G-JJ-003") == ["14_Devices/G-JJ-003.md"]
+    finally:
+        index.close()
+
+
+def test_apply_own_write_after_external_save_indexes_disk_content(
+    indexer: Indexer, vault: Path
+) -> None:
+    changes: list[IndexChange] = []
+    indexer.subscribe(changes.append)
+    rel = "50_Concepts/Raced.md"
+    app_bytes = b"---\ntype: concept\n---\nappword aardvark\n"
+    disk_bytes = b"---\ntype: concept\n---\ndiskword wombat!!\n"
+    (vault / rel).write_bytes(app_bytes)
+    (vault / rel).write_bytes(disk_bytes)
+    bump_mtime(vault / rel)
+
+    indexer.apply_own_write(rel, app_bytes, "agent", "b1")
+
+    assert indexer.search("wombat").total == 1
+    assert indexer.search("aardvark").total == 0
+    assert changes[-1].path == rel
+    assert (changes[-1].origin, changes[-1].batch_id) == (None, None)
+    indexer.reconcile()
+    assert indexer.search("wombat").total == 1
+
+
+def test_apply_own_write_of_same_bytes_keeps_origin_and_batch(
+    indexer: Indexer, vault: Path
+) -> None:
+    changes: list[IndexChange] = []
+    indexer.subscribe(changes.append)
+    rel = "50_Concepts/Mine.md"
+    data = b"---\ntype: concept\n---\nmine\n"
+    (vault / rel).write_bytes(data)
+    indexer.apply_own_write(rel, data, "agent", "b2")
+    assert (changes[-1].origin, changes[-1].batch_id) == ("agent", "b2")
+
+
+def test_run_preset_sql_huge_value_is_bad_preset(indexer: Indexer) -> None:
+    huge = vault_indexer.PRESET_MAX_VALUE_BYTES + 1
+    for sql in (
+        f"SELECT zeroblob({huge}) AS big",
+        f"SELECT replace(printf('%.*c', {huge // 2 + 1}, 'x'), 'x', 'yy') AS big",
+    ):
+        with pytest.raises(PresetQueryError) as caught:
+            indexer.run_preset_sql(sql, {})
+        assert caught.value.code == "bad_preset"
+    # SQLite's printf() stops at the limit and answers NULL instead of failing.
+    capped = indexer.run_preset_sql(f"SELECT printf('%.*c', {huge}, 'x')", {})
+    assert capped.rows == [(None,)]
+    rows = indexer.run_preset_sql("SELECT COUNT(*) FROM notes", {}).rows
+    assert rows == [(sample_markdown_count(),)]
+
+
+def test_search_control_characters_separate_terms(indexer: Indexer) -> None:
+    plain = indexer.search("hBN 스택")
+    with_nul = indexer.search("hBN\x00스택")
+    assert [hit.path for hit in with_nul.hits] == [hit.path for hit in plain.hits]
+    assert indexer.search("abc\x00def\x1f").total == 0
+
+
+def test_search_nul_in_query_returns_200(api_client: ApiTestClient) -> None:
+    response = api_client.get("/api/search", params={"q": "abc\x00def"})
+    assert response.status_code == 200
+    assert response.json()["total"] == 0
+
+
+def test_tree_item_mtime_is_local_time_with_offset(
+    indexer: Indexer, vault: Path
+) -> None:
+    item = next(
+        item for item in indexer.tree().items if item.path == "14_Devices/G-JJ-003.md"
+    )
+    parsed = datetime.fromisoformat(item.mtime)
+    seconds = (vault / item.path).stat().st_mtime_ns // 1_000_000_000
+    assert parsed.utcoffset() == timedelta(hours=9)
+    assert int(parsed.timestamp()) == seconds
+
+
+def test_open_index_with_offsetless_mtimes_recreates_index(
+    vault: Path, state_dir: Path, registry: ProfileRegistry
+) -> None:
+    first = Indexer(vault, state_dir, registry, vault_id=VAULT_ID)
+    first.open()
+    first.build()
+    first.close()
+    connection = sqlite3.connect(state_dir / vault_indexer.INDEX_FILE)
+    try:
+        connection.execute("DELETE FROM idx_meta WHERE key = 'mtime_format'")
+        connection.commit()
+    finally:
+        connection.close()
+    again = Indexer(vault, state_dir, registry, vault_id=VAULT_ID)
+    again.open()
+    try:
+        assert internal(again, "SELECT COUNT(*) FROM idx_files") == [(0,)]
+    finally:
+        again.close()

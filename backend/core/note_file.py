@@ -14,6 +14,7 @@ import hashlib
 import json
 import math
 import re
+import sys
 import unicodedata
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, field, replace
@@ -80,6 +81,8 @@ LF: Final = "\n"
 CRLF: Final = "\r\n"
 NFC: Final = "NFC"
 MAX_KEY_LENGTH: Final = 100
+MAX_INTEGER_DIGITS: Final = len(str(int(sys.float_info.max)))
+"""Digits of the largest integer a float holds (309); longer ones are text."""
 SHA256_HEX_LENGTH: Final = 64
 LIST_ITEM_PREFIX: Final = "  - "
 EMPTY_FLOW_LIST: Final = "[]"
@@ -107,7 +110,9 @@ _DATETIME = re.compile(
 _WIKILINK = re.compile(r"\[\[[^\[\]\r\n]+\]\]")
 _FORBIDDEN_VALUE_CHARS = re.compile("[\r\n\x85  \x7f-\x84\x86-\x9f\ud800-\udfff﻿￾￿]")
 _SHA256_HEX = re.compile(r"[0-9a-f]{64}")
-_TRAILING_BLANKS = re.compile(r"[ \t]+$", re.MULTILINE)
+LINE_END_BLANKS: Final = " \t"
+"""Blanks ``normalize_body`` drops at the end of each line (a linear rstrip, not a
+backtracking regex)."""
 
 _YAML_LOADER: Final = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
 
@@ -416,11 +421,28 @@ class _NotThisType:
 _NOT_THIS_TYPE: Final = _NotThisType()
 
 
+def _fits_float(value: int) -> bool:
+    """Whether an integer has a float value (indexes and tables keep numbers as
+    floats); a larger one is read as text."""
+    try:
+        float(value)
+    except OverflowError:
+        return False
+    return True
+
+
+def _read_integer(text: str) -> int | _NotThisType:
+    if len(text.lstrip("+-")) > MAX_INTEGER_DIGITS:
+        return _NOT_THIS_TYPE
+    value = int(text)
+    return value if _fits_float(value) else _NOT_THIS_TYPE
+
+
 def _read_number(text: str) -> int | float | _NotThisType:
     if _NUMBER.fullmatch(text) is None:
         return _NOT_THIS_TYPE
     if _INTEGER.fullmatch(text) is not None:
-        return int(text)
+        return _read_integer(text)
     number = float(text)
     return number if math.isfinite(number) else _NOT_THIS_TYPE
 
@@ -753,9 +775,11 @@ def _check_new_key(key: str) -> None:
 def _check_scalar(key: str, value: object) -> None:
     if isinstance(value, bool):
         return
+    if isinstance(value, float) and not math.isfinite(value):
+        raise FrontmatterPatchError("invalid_value", key)
+    if isinstance(value, int) and not _fits_float(value):
+        raise FrontmatterPatchError("invalid_value", key)
     if isinstance(value, int | float):
-        if isinstance(value, float) and not math.isfinite(value):
-            raise FrontmatterPatchError("invalid_value", key)
         return
     if not isinstance(value, str) or _FORBIDDEN_VALUE_CHARS.search(value):
         raise FrontmatterPatchError("invalid_value", key)
@@ -959,7 +983,8 @@ def normalize_body(body: str) -> str:
     """CR/CRLF -> LF, NFC, no trailing blanks, no leading or trailing blank lines,
     one final LF when not empty (docs 02 chapter 4)."""
     text = body.replace(CRLF, LF).replace("\r", LF)
-    text = _TRAILING_BLANKS.sub("", _nfc(text))
+    lines = _nfc(text).split(LF)
+    text = LF.join(line.rstrip(LINE_END_BLANKS) for line in lines)
     text = text.strip(LF)
     return text + LF if text else ""
 

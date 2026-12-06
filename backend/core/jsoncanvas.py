@@ -119,6 +119,8 @@ def _parse_json(text: str) -> object:
         )
     except json.JSONDecodeError as exc:
         raise CanvasParseError("not_json", f"canvas is not JSON: {exc}") from exc
+    except RecursionError:
+        raise CanvasParseError("not_json", "canvas nests values too deeply") from None
 
 
 def _object_without_duplicate_keys(pairs: list[tuple[str, Any]]) -> dict[str, Any]:

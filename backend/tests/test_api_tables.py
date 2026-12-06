@@ -7,6 +7,7 @@ from pathlib import Path
 
 import pytest
 
+from backend.core.note_file import UNCERTAIN
 from backend.core.vault_indexer import Indexer, QueryTimeoutError
 from backend.settings import build_settings
 from backend.tests.conftest import (
@@ -90,6 +91,33 @@ def test_query_route_filters_and_returns_table_result(
         "unit": "nm",
         "declared": True,
     }
+
+
+def test_query_route_rows_show_uncertain_marker_and_sort_it_last(
+    device_client: ApiTestClient,
+) -> None:
+    created = device_client.post(
+        "/api/notes",
+        json={
+            "path": "14_Devices/G-UN-001.md",
+            "text": '---\ntype: device\nL: "⟦?⟧"\nstatus: "bonded"\n---\n',
+        },
+    )
+    assert created.status_code in (200, 201), created.json()
+
+    response = device_client.post(
+        "/api/tables/query",
+        json={
+            "type": "device",
+            "columns": ["L"],
+            "sort": [{"field": "L", "direction": "desc"}],
+        },
+    )
+
+    assert response.status_code == 200
+    rows = response.json()["rows"]
+    assert [row["name"] for row in rows][-1] == "G-UN-001"
+    assert rows[-1]["values"] == {"L": UNCERTAIN}
 
 
 def test_query_route_misfitting_operator_is_422_param_invalid(

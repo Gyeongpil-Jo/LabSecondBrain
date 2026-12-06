@@ -42,6 +42,7 @@ DEFAULT_TAIL_LIMIT: Final = 200
 READ_CHUNK_BYTES: Final = 64 * 1024
 FILE_MODE: Final = 0o644
 LINE_END: Final = b"\n"
+JSON_SEPARATORS: Final = (",", ":")
 WRITE_FLAGS: Final = (
     os.O_RDWR
     | os.O_APPEND
@@ -78,6 +79,11 @@ FSYNC_RESULTS: Final = frozenset(
 DetailValue: TypeAlias = str | int | float | bool | None | list[str]
 
 logger = logging.getLogger(__name__)
+
+
+def _type_name(value: object) -> str:
+    """What the log writes for a value JSON cannot encode (never its content)."""
+    return f"<{type(value).__name__}>"
 
 
 def _plain(value: str | Enum | None) -> str | None:
@@ -270,8 +276,23 @@ class AuditLog:
 
     @staticmethod
     def encode(record: AuditRecord) -> bytes:
-        text = json.dumps(record.to_json(), ensure_ascii=False, separators=(",", ":"))
-        return text.encode("utf-8") + LINE_END
+        """One JSON line; text that is not valid UTF-8 is written as ``\\u`` escapes.
+
+        A lone surrogate (a file name decoded with ``surrogateescape``) cannot be
+        encoded as UTF-8, so the record falls back to ASCII-only JSON escapes. A
+        value JSON does not know is written as its type name.
+        """
+        data = record.to_json()
+        text = json.dumps(
+            data, ensure_ascii=False, separators=JSON_SEPARATORS, default=_type_name
+        )
+        try:
+            return text.encode("utf-8") + LINE_END
+        except UnicodeEncodeError:
+            escaped = json.dumps(
+                data, ensure_ascii=True, separators=JSON_SEPARATORS, default=_type_name
+            )
+            return escaped.encode("ascii") + LINE_END
 
     # --- writing ----------------------------------------------------------------
 
@@ -302,6 +323,9 @@ class AuditLog:
                     "audit log write failed (seq %d): %s", record.seq, exc.strerror
                 )
                 return
+            except (TypeError, ValueError):
+                # Retrying would fail the same way and wedge every later record.
+                logger.exception("audit record seq %d cannot be encoded", record.seq)
             self._backlog.pop(0)
 
     def _write(self, record: AuditRecord) -> None:

@@ -4,6 +4,10 @@ Tools run from an argument array (never a shell) in a new session, with an
 environment rebuilt from an allow-list, so secrets such as ``ANTHROPIC_API_KEY``
 never reach a child process (docs 04 chapter 6). On timeout the whole process
 group gets SIGTERM, then SIGKILL after ``KILL_GRACE_S``.
+
+Every running tool's process group is recorded with the thread that started
+it, so shutdown can end the children of a job it abandons (03 1.3):
+``end_tool_process_groups()``.
 """
 
 from __future__ import annotations
@@ -11,12 +15,14 @@ from __future__ import annotations
 import os
 import signal
 import subprocess
+import threading
 import time
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
 KILL_GRACE_S = 2.0
+GROUP_POLL_S = 0.05
 STATE_PATH_ENV = "STATE_PATH"
 LOCAL_STATE_PATH = Path("data/state")
 HOME_DIRNAME = "home"
@@ -26,6 +32,9 @@ UTF8_LOCALE = "C.UTF-8"
 DEFAULT_TIMEZONE = "Asia/Seoul"
 
 _tool_home: Path | None = None
+_groups_lock = threading.Lock()
+_running_groups: dict[int, int] = {}
+"""Process group id -> ident of the thread whose ``run_tool`` started it."""
 
 
 @dataclass(frozen=True)
@@ -121,6 +130,58 @@ def _kill_process_group(process: subprocess.Popen[bytes]) -> tuple[bytes, bytes]
         return _abandon_pipes(process)
 
 
+def _register_group(pgid: int) -> None:
+    with _groups_lock:
+        _running_groups[pgid] = threading.get_ident()
+
+
+def _forget_group(pgid: int) -> None:
+    with _groups_lock:
+        _running_groups.pop(pgid, None)
+
+
+def running_tool_groups() -> frozenset[int]:
+    """Process group ids of the tools ``run_tool`` is running right now."""
+    with _groups_lock:
+        return frozenset(_running_groups)
+
+
+def _group_alive(pgid: int) -> bool:
+    try:
+        os.killpg(pgid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    return True
+
+
+def end_tool_process_groups(
+    *, thread_id: int | None = None, grace_s: float = KILL_GRACE_S
+) -> int:
+    """SIGTERM running tool groups, SIGKILL what is left after ``grace_s``.
+
+    ``thread_id`` limits it to the tools started by that thread (a job thread
+    the supervisor abandons); ``None`` ends all of them. Returns how many
+    groups were signalled. The ``run_tool`` calls return as usual afterwards,
+    with the signal in ``returncode``.
+    """
+    with _groups_lock:
+        groups = [
+            pgid
+            for pgid, owner in _running_groups.items()
+            if thread_id is None or owner == thread_id
+        ]
+    for pgid in groups:
+        _signal_group(pgid, signal.SIGTERM)
+    deadline = time.monotonic() + grace_s
+    while time.monotonic() < deadline and any(_group_alive(g) for g in groups):
+        time.sleep(GROUP_POLL_S)
+    for pgid in groups:
+        _signal_group(pgid, signal.SIGKILL)
+    return len(groups)
+
+
 def _abandon_pipes(process: subprocess.Popen[bytes]) -> tuple[bytes, bytes]:
     for pipe in (process.stdout, process.stderr):
         if pipe is not None:
@@ -165,6 +226,7 @@ def run_tool(
         raise ToolUnavailableError(executable, type(error).__name__) from error
     except OSError as error:
         raise ToolUnavailableError(executable, str(error)) from error
+    _register_group(process.pid)  # start_new_session: the pid is the group id
     try:
         stdout, stderr = process.communicate(input=stdin, timeout=timeout_s)
     except subprocess.TimeoutExpired:
@@ -175,6 +237,8 @@ def run_tool(
     except BaseException:
         _kill_process_group(process)
         raise
+    finally:
+        _forget_group(process.pid)
     return ToolResult(
         returncode=process.returncode,
         stdout=stdout,

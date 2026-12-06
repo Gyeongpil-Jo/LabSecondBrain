@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import hashlib
 import json
+import sys
+import time
 import unicodedata
 from collections.abc import Mapping
 from pathlib import Path
@@ -45,6 +47,12 @@ from backend.tests.note_corpus import (
 )
 
 LF_NOTE: Final = '---\ntype: measurement\nstatus: "raw"\nquality: ok\n---\n# Body\n'
+LINEAR_TIME_LIMIT_S: Final = 0.5
+# Keys the design writes in YAML plain style although the patcher writes strings
+# quoted (03 5.3 `decision: pending`); a set-then-revert cannot restore their bytes.
+PLAIN_STYLE_KEYS: Final[dict[object, tuple[str, ...]]] = {
+    "ppt_link_candidate": ("decision",),
+}
 
 
 def _all_inputs() -> list[tuple[str, bytes]]:
@@ -261,6 +269,31 @@ def test_read_value_undeclared_key_inferred_from_raw(
     assert type(prop["value"]) is type(expected_value)
     assert prop["raw"] == raw
     assert prop["issue"] is None
+
+
+@pytest.mark.parametrize("digits", [400, 5000])
+def test_read_integer_too_large_for_a_float_is_text(digits: int) -> None:
+    raw = "9" * digits
+    inferred = _prop_by_key(f"---\nweight: {raw}\n---\n", "weight")
+    declared = _prop_by_key(
+        f"---\nweight: {raw}\n---\n", "weight", types={"weight": "number"}
+    )
+    assert (inferred["type"], inferred["value"], inferred["issue"]) == (
+        "text",
+        raw,
+        None,
+    )
+    assert (declared["type"], declared["value"], declared["issue"]) == (
+        "text",
+        raw,
+        "type_mismatch",
+    )
+
+
+def test_read_largest_integer_a_float_holds_stays_a_number() -> None:
+    largest = int(sys.float_info.max)
+    prop = _prop_by_key(f"---\nweight: {largest}\n---\n", "weight")
+    assert (prop["type"], prop["value"]) == ("number", largest)
 
 
 @pytest.mark.parametrize(
@@ -490,8 +523,10 @@ def test_patch_set_then_revert_restores_bytes(key: str) -> None:
 def test_patch_set_then_revert_seed_note_restores_bytes(name: str, data: bytes) -> None:
     text = decode_note(data)
     parsed = parse_note(text)
+    type_prop = parsed.get("type")
+    plain_keys = PLAIN_STYLE_KEYS.get(type_prop.value if type_prop else None, ())
     for prop in parsed.properties:
-        if prop.issue is not None or prop.key == "type":
+        if prop.issue is not None or prop.key == "type" or prop.key in plain_keys:
             continue
         changed = patch_frontmatter(text, {prop.key: "changed"}, types={})
         reverted = patch_frontmatter(changed, {prop.key: prop.value}, types={})
@@ -526,6 +561,13 @@ def test_patch_new_value_written_in_template_format(
     assert prop is not None
     if value is not None and not isinstance(value, list | bool):
         assert prop.value == value
+
+
+@pytest.mark.parametrize("value", [10**400, -(10**5000)], ids=["e400", "e5000"])
+def test_patch_integer_too_large_for_a_float_is_invalid_value(value: int) -> None:
+    with pytest.raises(FrontmatterPatchError) as caught:
+        patch_frontmatter("---\nweight: 1\n---\n", {"weight": value}, types={})
+    assert (caught.value.code, caught.value.key) == ("invalid_value", "weight")
 
 
 def test_format_number_fills_mantissa_dot_and_exponent_sign() -> None:
@@ -763,6 +805,16 @@ def test_patch_refusal_table_covers_every_code() -> None:
 )
 def test_normalize_body_rules_applied(body: str, expected: str) -> None:
     assert normalize_body(body) == expected
+
+
+def test_normalize_body_long_blank_run_is_linear() -> None:
+    body = "x" + " " * 200_000 + "b\n"
+    started = time.perf_counter()
+    normalized = normalize_body(body)
+    elapsed = time.perf_counter() - started
+    assert normalized == body
+    assert elapsed < LINEAR_TIME_LIMIT_S
+    assert normalize_body("a \t\nb  \n  \n") == "a\nb\n"
 
 
 def test_body_sha256_ignores_line_endings_and_final_newline() -> None:

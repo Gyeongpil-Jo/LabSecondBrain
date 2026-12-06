@@ -8,11 +8,19 @@ rebuild the index the way the profile switch does.
 from __future__ import annotations
 
 import hashlib
+import json
 import subprocess
+import threading
+import time
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+import pytest
+
+from backend.core.batch_import import MAX_COLUMNS, BatchImportService
 from backend.core.note_file import UNCERTAIN
+from backend.core.vault_indexer import IndexNotReadyError
+from backend.core.vault_writer import VaultWriter
 from backend.tests.conftest import ApiTestClient
 
 if TYPE_CHECKING:
@@ -395,3 +403,125 @@ def test_validate_reports_diagnostics_without_http_error(
     diagnostic = bad.json()["diagnostics"][0]
     assert diagnostic["severity"] == "error"
     assert diagnostic["line"] == 4
+
+
+# --- batch import: limits and one commit per preview (api-jobs-data-1, -2) ----------
+
+PREVIEW_URL = "/api/templates/batch/preview"
+COMMIT_URL = "/api/templates/batch"
+SAMPLE_CSV = b"date,material\n2026-10-06,graphene\n,hBN\n"
+SAMPLE_PATHS = ["10_Samples/S-261006-03.md", "10_Samples/S-261006-04.md"]
+SHORT_ROWS = 2000
+OVERLAP_DELAY_S = 0.3
+DEEP_BODY_LEVELS = 100_000
+
+
+def _batch_preview(client: ApiTestClient, upload: bytes) -> httpx.Response:
+    return client.post(
+        PREVIEW_URL,
+        files={"file": ("rows.csv", upload, "application/octet-stream")},
+        data={"entity": "sample"},
+    )
+
+
+def _sample_notes(client: ApiTestClient) -> list[str]:
+    folder = _vault(client) / "10_Samples"
+    return sorted(f"10_Samples/{path.name}" for path in folder.glob("S-261006-*.md"))
+
+
+def test_batch_preview_csv_with_too_many_columns_raises_size_limit(
+    api_client: ApiTestClient,
+) -> None:
+    upload = ("," * MAX_COLUMNS + "\n" + "x\n" * SHORT_ROWS).encode()
+
+    response = _batch_preview(api_client, upload)
+
+    assert response.status_code == 413
+    assert _code(response) == "size_limit"
+    assert response.json()["error"]["details"]["limit_columns"] == MAX_COLUMNS
+
+
+def test_batch_commit_same_job_twice_creates_rows_once(
+    api_client: ApiTestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    before = _sample_notes(api_client)
+    job_id = _batch_preview(api_client, SAMPLE_CSV).json()["job_id"]
+    create_row = BatchImportService._create_row
+
+    def slow_create_row(self: BatchImportService, *args: object) -> str | None:
+        time.sleep(OVERLAP_DELAY_S)
+        return create_row(self, *args)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(BatchImportService, "_create_row", slow_create_row)
+    responses: list[httpx.Response] = []
+
+    def commit() -> None:
+        responses.append(api_client.post(COMMIT_URL, json={"job_id": job_id}))
+
+    threads = [threading.Thread(target=commit) for _ in range(2)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    responses.append(api_client.post(COMMIT_URL, json={"job_id": job_id}))
+
+    statuses = sorted(response.status_code for response in responses)
+    assert statuses == [200, 404, 404]
+    created = [r.json()["created"] for r in responses if r.status_code == 200]
+    assert created == [SAMPLE_PATHS]
+    refused = [_code(r) for r in responses if r.status_code == 404]
+    assert refused == ["import_expired", "import_expired"]
+    assert _sample_notes(api_client) == sorted([*before, *SAMPLE_PATHS])
+
+
+def test_batch_commit_failure_mid_batch_reports_created_rows_and_forgets_preview(
+    api_client: ApiTestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    before = _sample_notes(api_client)
+    job_id = _batch_preview(api_client, SAMPLE_CSV).json()["job_id"]
+    next_sequence = VaultWriter.next_sequence
+    calls: list[int] = []
+
+    def flaky(self: VaultWriter, *args: object, **kwargs: object) -> int:
+        calls.append(1)
+        if len(calls) == 2:
+            raise IndexNotReadyError("the index is being rebuilt")
+        return next_sequence(self, *args, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(VaultWriter, "next_sequence", flaky)
+
+    failed = api_client.post(COMMIT_URL, json={"job_id": job_id})
+    retried = api_client.post(COMMIT_URL, json={"job_id": job_id})
+
+    assert failed.status_code == 409
+    assert _code(failed) == "batch_partially_committed"
+    details = failed.json()["error"]["details"]
+    assert details["created"] == [SAMPLE_PATHS[0]]
+    assert details["cause"] == "index_not_ready"
+    assert details["batch_id"] in _git(_vault(api_client), "log", "-1", "--format=%s")
+    assert retried.status_code == 404
+    assert _code(retried) == "import_expired"
+    assert _sample_notes(api_client) == sorted([*before, SAMPLE_PATHS[0]])
+
+
+def test_batch_commit_deeply_nested_body_is_validation_error(
+    api_client: ApiTestClient,
+) -> None:
+    body = {"job_id": "x", "skip_invalid": False}
+    text = json.dumps(body)[:-1] + ', "deep": '
+    text += "[" * DEEP_BODY_LEVELS + "]" * DEEP_BODY_LEVELS + "}"
+
+    response = api_client.post(
+        COMMIT_URL,
+        content=text.encode(),
+        headers={"content-type": "application/json"},
+    )
+
+    assert response.status_code == 422
+    assert _code(response) == "validation_error"
+
+
+def _git(vault: Path, *args: str) -> str:
+    return subprocess.run(
+        ["git", *args], cwd=vault, capture_output=True, text=True, check=True
+    ).stdout

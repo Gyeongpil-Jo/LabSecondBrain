@@ -1,22 +1,43 @@
-"""Build the sample lab-meeting deck that the PPT import worker picks up first.
+"""Build the sample lab-meeting deck and the seed link candidate that goes with it.
 
 Run from the repository root:
 
-    .venv/bin/python sample_ppt_watch/make_sample_deck.py
+    .venv/bin/python -m sample_ppt_watch.make_sample_deck
+    .venv/bin/python -m sample_ppt_watch.make_sample_deck --candidate-only
 
-The committed .pptx is the reference (docs 07 section 6.3). Re-run this script
-only when the slide contents below change.
+The committed .pptx is the reference (docs 07 section 6.3). python-pptx stamps
+the ZIP entries with the save time, so a rebuilt deck has other bytes (and so
+another ``source_sha256``) even when every slide is the same. The seed candidate
+is therefore always derived from the deck file on disk: the default run rebuilds
+the deck and then rewrites the candidate from the new file; ``--candidate-only``
+rewrites the candidate from the committed deck and leaves the deck alone. Re-run
+the default only when the slide contents below change.
 """
 
+import argparse
+import hashlib
 import sys
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 
+import yaml
 from pptx import Presentation
 from pptx.presentation import Presentation as PresentationType
 from pptx.slide import Slide
 from pptx.util import Emu, Pt
+
+from backend.core.note_file import (
+    BODY_SHA256_KEY,
+    GENERATED_BY_KEY,
+    body_sha256,
+    parse_note,
+    patch_frontmatter,
+)
+from backend.core.ppt_format import CandidateRecord, candidate_name, serialise_candidate
+from backend.workers.ppt_assign import deck_name
+from backend.workers.ppt_deck import content_hash, extract_slides
 
 # --- Slide contents (imported by tests) -------------------------------------
 
@@ -89,6 +110,8 @@ DECK_DIR = Path(__file__).resolve().parent
 PROJECT_FOLDER = "TBG"
 DECK_FILE_NAME = "LabMeeting-261006.pptx"
 DECK_PATH = DECK_DIR / PROJECT_FOLDER / DECK_FILE_NAME
+DECK_SOURCE_PATH = f"{PROJECT_FOLDER}/{DECK_FILE_NAME}"
+"""The deck's ``source_path``: its path under the PPT watch root (docs 03 4.2)."""
 DECK_TITLE = "Lab meeting 2026-10-06"
 DECK_AUTHOR = "Lab Second Brain sample data"
 # Fixed so that docProps/core.xml does not depend on when the script ran.
@@ -181,10 +204,116 @@ def write_deck(path: Path = DECK_PATH) -> Path:
     return path
 
 
-def main() -> int:
-    """Write the sample deck and report where it went."""
-    path = write_deck()
-    print(f"wrote {path} ({len(SLIDES)} slides)")
+# --- Seed link candidate (docs 07 section 6.3, 03 section 5.3) ---------------------
+
+REPO_ROOT = DECK_DIR.parent
+SAMPLE_VAULT_DIR = REPO_ROOT / "sample_vault"
+REVIEW_PROFILE_FILE = REPO_ROOT / "profiles" / "evidence-lab" / "profile.yaml"
+FOLDERS_KEY = "folders"
+REVIEW_ROLE = "ppt_review"
+NOTE_SUFFIX = ".md"
+
+SEED_CANDIDATE_DECISION = "pending"
+SEED_CANDIDATE_LINK_METHOD = "llm_inferred"
+SEED_CANDIDATE_REASON = (
+    "샘플 데이터: 슬라이드가 말하는 1.1도 근처의 평탄한 띠는 이 개념 노트의 주제다."
+)
+SEED_CANDIDATE_CONFIDENCE = 0.8
+SEED_CANDIDATE_ORIGIN = "llm:track_b"
+"""``generated_by`` of a Track B candidate (docs 03 5.4 step 7)."""
+
+
+def review_folder(profile_file: Path = REVIEW_PROFILE_FILE) -> str:
+    """The ``{ppt_review}`` role folder; the three built-ins share it (01 2.2)."""
+    profile = yaml.safe_load(profile_file.read_text(encoding="utf-8"))
+    return str(profile[FOLDERS_KEY][REVIEW_ROLE]).strip("/")
+
+
+def file_sha256(path: Path) -> str:
+    """SHA-256 of the file's bytes: the ``source_sha256`` of an import (03 4.2)."""
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def sample_deck_name() -> str:
+    """The import note's deck name, as the PPT watcher derives it (03 4.4)."""
+    return deck_name(DECK_SOURCE_PATH, clashes=lambda _name: False)
+
+
+def seed_candidate_record(deck_path: Path = DECK_PATH) -> CandidateRecord:
+    """The pending candidate between the fifth slide and ``Magic angle``.
+
+    Every hash comes from ``deck_path`` with the functions the PPT watcher uses,
+    so importing that file leaves the candidate valid (03 5.5 step 2).
+    """
+    slide = extract_slides(deck_path)[SEED_SLIDE_NUMBER - 1]
+    return CandidateRecord(
+        decision=SEED_CANDIDATE_DECISION,
+        link_method=SEED_CANDIDATE_LINK_METHOD,
+        slide_number=SEED_SLIDE_NUMBER,
+        evidence_sentence=SEED_EVIDENCE_SENTENCE,
+        target_note=SEED_TARGET_NOTE,
+        reason=SEED_CANDIDATE_REASON,
+        confidence=SEED_CANDIDATE_CONFIDENCE,
+        invalidated=False,
+        slide_hash=slide.slide_hash,
+        source_path=DECK_SOURCE_PATH,
+        source_sha256=file_sha256(deck_path),
+        content_hash=content_hash(deck_path),
+    )
+
+
+def seed_candidate_text(record: CandidateRecord) -> str:
+    """The candidate file as Track B leaves it: core format plus writer stamps.
+
+    The stamps are the ones ``VaultWriter.write_generated`` adds (02 chapter 4),
+    so the seed file counts as an unedited generated file.
+    """
+    text = serialise_candidate(record, deck_name=sample_deck_name())
+    stamps = {
+        GENERATED_BY_KEY: SEED_CANDIDATE_ORIGIN,
+        BODY_SHA256_KEY: body_sha256(parse_note(text).body),
+    }
+    return patch_frontmatter(text, stamps, types={})
+
+
+def seed_candidate_path(
+    record: CandidateRecord, vault_root: Path = SAMPLE_VAULT_DIR
+) -> Path:
+    """``{ppt_review}/<deck>/<candidate name>.md`` (03 5.3)."""
+    deck = sample_deck_name()
+    name = candidate_name(record, deck_name=deck)
+    return vault_root / review_folder() / deck / f"{name}{NOTE_SUFFIX}"
+
+
+def write_seed_candidate(
+    deck_path: Path = DECK_PATH, vault_root: Path = SAMPLE_VAULT_DIR
+) -> Path:
+    """Write the seed candidate derived from ``deck_path`` into ``vault_root``."""
+    record = seed_candidate_record(deck_path)
+    path = seed_candidate_path(record, vault_root)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(seed_candidate_text(record).encode("utf-8"))
+    return path
+
+
+def parse_args(argv: Sequence[str]) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument(
+        "--candidate-only",
+        action="store_true",
+        help="rewrite the seed candidate from the committed deck; keep the deck",
+    )
+    return parser.parse_args(argv)
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    """Write the sample deck (unless asked not to) and the seed candidate."""
+    args = parse_args(sys.argv[1:] if argv is None else argv)
+    if not args.candidate_only:
+        deck = write_deck()
+        print(f"wrote {deck} ({len(SLIDES)} slides)")
+    candidate = write_seed_candidate()
+    print(f"wrote {candidate}")
     return 0
 
 

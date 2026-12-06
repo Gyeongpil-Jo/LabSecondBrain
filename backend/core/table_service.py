@@ -3,7 +3,9 @@
 ``TableService.query()`` answers ``POST /api/tables/query`` and MCP's
 ``query_table``: the notes of one type (or all notes), filtered with the shared
 evaluator of ``filter_expr.py`` (01 3.3), sorted with blank values last and cut to
-a page. Values are the 02 2.2 property values (links keep their brackets).
+a page. Values are the 02 2.2 property values (links keep their brackets); a
+property whose issue is ``uncertain`` shows ``⟦?⟧`` in the result rows, while
+filters and sorting treat it as blank (02 9.2).
 
 ``TableService.run()`` runs one preset of the four kinds:
 
@@ -14,7 +16,8 @@ a page. Values are the 02 2.2 property values (links keep their brackets).
 - ``lineage``: the root note's sub-graph from ``LineageService``.
 - ``backlinks``: the notes linking to a target note.
 
-Everything is read through the views ``notes``, ``props`` and ``links``.
+Everything is read through the views ``notes``, ``props`` and ``links``; the
+``uncertain`` marks of the query rows come from ``Indexer.raw_properties_of()``.
 """
 
 from __future__ import annotations
@@ -50,6 +53,7 @@ from backend.core.lineage_service import (
     nfc,
     read_views,
 )
+from backend.core.note_file import UNCERTAIN
 from backend.core.profile_loader import EntityDef, ProfileRegistry, QueryPreset
 from backend.core.profile_model import (
     Aggregate,
@@ -64,6 +68,7 @@ from backend.core.vault_indexer import (
     PRESET_TIME_LIMIT_S,
     Indexer,
     PresetQueryError,
+    PropertyRaw,
 )
 
 FilterOp = Literal["eq", "ne", "lt", "le", "gt", "ge", "contains", "exists"]
@@ -84,6 +89,8 @@ LIST_PROP_TYPES: Final[Mapping[str, str]] = {"link": "link_list", "text": "list"
 INTEGER_TEXT: Final = re.compile(r"[+-]?\d+")
 MARKDOWN_SUFFIX: Final = ".md"
 BYTES_ENCODING: Final = "hex"
+SQLITE_INTEGER_MIN: Final = -(2**63)
+SQLITE_INTEGER_MAX: Final = 2**63 - 1
 
 # 05 3.8: the operators of a table query map onto the filter grammar (01 3.3).
 COMPARISON_BY_OP: Final[Mapping[str, ClauseOp]] = {
@@ -102,6 +109,9 @@ BACKLINK_NOTE_COLUMN: Final = "note"
 BACKLINK_TYPE_COLUMN: Final = "type"
 BACKLINK_LINK_COLUMN: Final = "link"
 LINK_KIND_SEPARATOR: Final = ":"
+
+UNCERTAIN_ISSUE: Final = "uncertain"
+"""``idx_props.issue`` of a ``⟦?⟧`` value (02 9.2)."""
 
 PARAM_INVALID: Final = "param_invalid"
 PRESET_NOT_FOUND: Final = "preset_not_found"
@@ -370,12 +380,22 @@ def _note_value(note: _Note, key: str) -> JsonValue:
     return note.name if key == NAME_COLUMN else note.values.get(key)
 
 
+def _finite_float(value: int | float) -> float | None:
+    """``value`` as a finite float; ``None`` when no float holds it."""
+    try:
+        number = float(value)
+    except OverflowError:
+        return None
+    return number if math.isfinite(number) else None
+
+
 def _literal_text(value: JsonValue, field_key: str) -> str:
     """A filter value as the evaluator's literal; empty and composite values fail."""
     if isinstance(value, bool):
         return "true" if value else "false"
-    if isinstance(value, int | float) and math.isfinite(value):
-        return str(int(value)) if float(value).is_integer() else repr(float(value))
+    number = _finite_float(value) if isinstance(value, int | float) else None
+    if number is not None:
+        return str(int(number)) if number.is_integer() else repr(number)
     if isinstance(value, str) and not _is_blank(value):
         return nfc(value)
     raise ParamInvalidError(
@@ -454,6 +474,48 @@ def _table_column(
         return TableColumn(key, declared.type, label, declared.unit, True)
     kind = field_types.get(key, TEXT_COLUMN_TYPE)
     return TableColumn(key, kind, localized_text(key), None, False)
+
+
+UncertainPlaces = Mapping[str, frozenset[int | None]]
+"""Property key → the uncertain places: ``None`` for the scalar, else item indexes."""
+
+
+def _uncertain_places(rows: Iterable[PropertyRaw]) -> UncertainPlaces:
+    places: dict[str, set[int | None]] = {}
+    for row in rows:
+        if row.issue != UNCERTAIN_ISSUE:
+            continue
+        # A list holding ``⟦?⟧`` marks every item; only the ``⟦?⟧`` item counts.
+        if row.idx is None or nfc(row.raw) == UNCERTAIN:
+            places.setdefault(row.key, set()).add(row.idx)
+    return {key: frozenset(found) for key, found in places.items()}
+
+
+def _shown_value(value: JsonValue, places: frozenset[int | None]) -> JsonValue:
+    """``value`` with ``⟦?⟧`` at its uncertain places (05 3.8 rows)."""
+    if not places:
+        return value
+    if None in places:
+        return UNCERTAIN
+    if isinstance(value, list):
+        return [
+            UNCERTAIN if index in places else item for index, item in enumerate(value)
+        ]
+    return value
+
+
+def _row_values(
+    note: _Note, keys: Sequence[str], places: UncertainPlaces
+) -> dict[str, JsonValue]:
+    no_places: frozenset[int | None] = frozenset()
+    return {
+        key: (
+            note.name
+            if key == NAME_COLUMN
+            else _shown_value(note.values.get(key), places.get(key, no_places))
+        )
+        for key in keys
+    }
 
 
 def _sort_spec(
@@ -535,15 +597,26 @@ def _check_range(param: PresetParam, number: float) -> None:
         raise _invalid_param(param.name, f"{param.name} is above {param.max}")
 
 
+def _fits_sqlite_integer(value: int) -> bool:
+    return SQLITE_INTEGER_MIN <= value <= SQLITE_INTEGER_MAX
+
+
 def _number_param(param: PresetParam, value: object) -> int | float:
+    """A bindable number: an ``integer`` within SQLite's 64 bits, a ``number``
+    that a float holds (an integer past 64 bits is bound as that float)."""
     if isinstance(value, bool) or not isinstance(value, int | float):
         raise _invalid_param(param.name, f"{param.name} must be a number")
-    if not math.isfinite(value):
+    number = _finite_float(value)
+    if number is None:
         raise _invalid_param(param.name, f"{param.name} must be finite")
     if param.type == "integer":
-        if not float(value).is_integer():
+        if not number.is_integer():
             raise _invalid_param(param.name, f"{param.name} must be an integer")
         value = int(value)
+        if not _fits_sqlite_integer(value):
+            raise _invalid_param(param.name, f"{param.name} is out of range")
+    elif isinstance(value, int) and not _fits_sqlite_integer(value):
+        value = number
     _check_range(param, value)
     return value
 
@@ -620,6 +693,7 @@ class TableService:
         else:
             keys = _default_columns(entity, notes)
         page = ordered[query.offset : query.offset + query.limit]
+        places = self._uncertain_places_of(page) if keys else {}
         return TableResult(
             columns=tuple(_table_column(key, entity, field_types) for key in keys),
             rows=tuple(
@@ -627,13 +701,19 @@ class TableService:
                     note.path,
                     note.name,
                     note.type,
-                    {key: _note_value(note, key) for key in keys},
+                    _row_values(note, keys, places.get(note.path, {})),
                 )
                 for note in page
             ),
             total=len(matched),
             truncated=query.offset + len(page) < len(matched),
         )
+
+    def _uncertain_places_of(
+        self, notes: Sequence[_Note]
+    ) -> dict[str, UncertainPlaces]:
+        raws = self._indexer.raw_properties_of(note.path for note in notes)
+        return {path: _uncertain_places(rows) for path, rows in raws.items()}
 
     def _entity(self, note_type: str | None) -> EntityDef | None:
         if note_type is None:

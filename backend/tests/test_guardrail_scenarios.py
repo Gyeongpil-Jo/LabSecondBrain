@@ -25,6 +25,7 @@ from backend.core.guardrails import GuardrailViolationError, WriteOrigin
 from backend.core.jsoncanvas import dumps_canvas, loads_canvas
 from backend.core.knap_runner import KNAP_BIN, KnapRunner, check_rendered
 from backend.core.note_file import body_sha256, parse_note
+from backend.core.vault_writer import WriteConflictError
 from backend.tests.test_vault_state import run_git
 from backend.tests.test_vault_writer import WriterStack, build_stack
 
@@ -386,3 +387,121 @@ def test_rollback_is_refused_while_writes_are_suspended(seeded: WriterStack) -> 
         seeded.writer.rollback(batch_id)
     assert caught.value.code == "writes_suspended"
     assert seeded.read(MEASUREMENT) == changed
+
+
+# --- review fixes: a person's save during an open agent batch (paths-policy-1) -----
+
+HUMAN_LINE: Final = "A note the person wrote while the analyzer ran."
+CANDIDATES: Final = "00_Inbox/PPT_연결검토"
+CANDIDATE_TEXT: Final = (
+    "---\ntype: ppt_candidate\ndecision: pending\ninvalidated: false\n---\nslide 1\n"
+)
+
+
+def human_save_line(stack: WriterStack, rel: str) -> None:
+    current = stack.read(rel)
+    with stack.writer.batch(HE, "api:notes.save", "save") as batch:
+        batch.overwrite(
+            rel, current.decode() + f"\n{HUMAN_LINE}\n", if_match=sha(current)
+        )
+
+
+def test_human_save_during_agent_batch_then_agent_patch_rollback_keeps_human_edit(
+    seeded: WriterStack,
+) -> None:
+    before = parse_note(seeded.read(MEASUREMENT_2).decode()).get("quality")
+    with seeded.writer.batch(AG, PLUGIN, "analyze Raman") as batch:
+        batch.patch_frontmatter(MEASUREMENT, {"quality": "check"})
+        human_save_line(seeded, MEASUREMENT_2)
+        batch.patch_frontmatter(MEASUREMENT_2, {"quality": "check"})
+        batch_id = batch.id
+    patch = run_git(seeded.vault, "show", "--format=", "HEAD", "--", MEASUREMENT_2)
+    changed = [
+        line
+        for line in patch.splitlines()
+        if line.startswith(("+", "-")) and not line.startswith(("+++", "---"))
+    ]
+    assert len(changed) == 2 and all("quality" in line for line in changed)
+
+    result = seeded.writer.rollback(batch_id)
+
+    assert sorted(result.reverted) == sorted([MEASUREMENT, MEASUREMENT_2])
+    restored = parse_note(seeded.read(MEASUREMENT_2).decode())
+    assert HUMAN_LINE in restored.body
+    assert restored.get("quality") == before
+
+
+def test_human_save_during_open_agent_batch_survives_rollback(
+    seeded: WriterStack,
+) -> None:
+    with seeded.writer.batch(AG, PLUGIN, "analyze Raman") as batch:
+        batch.patch_frontmatter(MEASUREMENT, {"quality": "check"})
+        human_save_line(seeded, MEASUREMENT_2)
+        batch.patch_frontmatter(MEASUREMENT_2, {"quality": "check"})
+        batch_id = batch.id
+    parent = run_git(seeded.vault, "show", f"HEAD~1:{MEASUREMENT_2}")
+    assert HUMAN_LINE in parent
+
+    seeded.writer.rollback(batch_id)
+
+    assert HUMAN_LINE in seeded.read(MEASUREMENT_2).decode()
+
+
+def test_human_decision_during_agent_batch_survives_rollback(
+    seeded: WriterStack,
+) -> None:
+    first, second = f"{CANDIDATES}/c1.md", f"{CANDIDATES}/c2.md"
+    with seeded.writer.batch(AG, "worker:ppt_linker", "propose links") as batch:
+        batch.create(first, CANDIDATE_TEXT)
+        batch.create(second, CANDIDATE_TEXT.replace("slide 1", "slide 2"))
+    with seeded.writer.batch(AG, "worker:ppt_linker", "revalidate") as batch:
+        batch.patch_frontmatter(first, {"invalidated": True})
+        current = seeded.read(second)
+        with seeded.writer.batch(HE, "api:notes.properties", "approve") as human:
+            human.patch_frontmatter(
+                second, {"decision": "approved"}, if_match=sha(current)
+            )
+        batch.patch_frontmatter(second, {"invalidated": True})
+        batch_id = batch.id
+
+    seeded.writer.rollback(batch_id)
+
+    note = parse_note(seeded.read(second).decode())
+    assert note.get("decision").value == "approved"  # type: ignore[union-attr]
+    assert note.get("invalidated").value is False  # type: ignore[union-attr]
+
+
+def test_agent_rewrite_of_path_a_person_saved_after_the_batch_wrote_is_a_conflict(
+    seeded: WriterStack,
+) -> None:
+    with seeded.writer.batch(AG, PLUGIN, "analyze Raman") as batch:
+        batch.patch_frontmatter(MEASUREMENT, {"quality": "check"})
+        human_save_line(seeded, MEASUREMENT)
+        with pytest.raises(WriteConflictError):
+            batch.patch_frontmatter(MEASUREMENT, {"quality": "ok"})
+    assert HUMAN_LINE in seeded.read(MEASUREMENT).decode()
+    assert 'quality: "check"' in seeded.read(MEASUREMENT).decode()
+
+
+# --- review fixes: rollback holds ignore case (paths-policy-3) ----------------------
+
+
+def test_hold_on_path_refuses_agent_write_with_other_case_with_rollback_hold(
+    seeded: WriterStack,
+) -> None:
+    other_case = KNOWLEDGE.replace("LabMeeting", "labmeeting")
+    with seeded.writer.batch(AG, "worker:ppt_watcher", "sync") as batch:
+        batch.write_generated(KNOWLEDGE, KNOWLEDGE_TEXT)
+        batch_id = batch.id
+    seeded.writer.rollback(batch_id)
+    assert not (seeded.vault / KNOWLEDGE).exists()
+
+    assert seeded.writer.is_held(other_case) is True
+    with seeded.writer.batch(AG, "worker:ppt_watcher", "sync") as batch:
+        with pytest.raises(GuardrailViolationError) as caught:
+            batch.write_generated(other_case, KNOWLEDGE_TEXT)
+    assert caught.value.code == "rollback_hold"
+
+    with seeded.writer.batch(HT, "worker:ppt_watcher", "rescan") as batch:
+        batch.write_generated(other_case, KNOWLEDGE_TEXT)
+    assert seeded.writer.is_held(KNOWLEDGE) is False

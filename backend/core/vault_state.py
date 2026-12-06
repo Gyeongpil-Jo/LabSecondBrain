@@ -28,11 +28,11 @@ import stat
 import threading
 import unicodedata
 import uuid
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 from types import TracebackType
-from typing import IO, Final, Literal, get_args
+from typing import IO, Final, Literal, Protocol, get_args
 
 import yaml
 
@@ -58,6 +58,10 @@ PolicyState = Literal["ok", "error"]
 WatchMode = Literal["auto", "poll"]
 Bootstrap = Literal["seeded", "empty", "adopted"]
 PendingReason = Literal["stamp_missing", "body_edited"]
+ADOPTION_UNSAFE_GIT_CONFIG: Final = "adoption_unsafe_git_config"
+ATTACHMENTS_ROLE: Final = "attachments"
+GENERATED_ATTACHMENT_FOLDERS: Final = ("PPT_Imports", "Analysis_Plots")
+"""The generated folders under every ``{attachments}`` role folder (02 7.2)."""
 
 VAULT_FORMAT_VERSION: Final = 1
 UTF8: Final = "utf-8"
@@ -182,11 +186,35 @@ class VaultStateError(Exception):
 
 
 class VaultAdoptionError(VaultStateError):
-    """``vault_not_adoptable`` or ``adoption_dirty_worktree`` (docs 02 8.3)."""
+    """``vault_not_adoptable``, ``adoption_dirty_worktree`` (docs 02 8.3) or
+    ``adoption_unsafe_git_config`` (the repository's own configuration can run
+    commands; ``keys`` names the settings)."""
 
-    def __init__(self, code: str, paths: Sequence[str] = ()) -> None:
-        super().__init__(code, f"{len(paths)} paths" if paths else "")
+    def __init__(
+        self, code: str, paths: Sequence[str] = (), *, keys: Sequence[str] = ()
+    ) -> None:
+        if keys:
+            message = ", ".join(keys)
+        else:
+            message = f"{len(paths)} paths" if paths else ""
+        super().__init__(code, message)
         self.paths = list(paths)
+        self.keys = list(keys)
+
+
+class AttachmentRoles(Protocol):
+    """``ProfileRegistry.role_paths``: the role folders of every installed profile."""
+
+    def role_paths(self, role: str) -> list[str]: ...
+
+
+def generated_attachment_folders(attachment_roots: Iterable[str]) -> list[str]:
+    """``<root>/PPT_Imports/`` and ``<root>/Analysis_Plots/`` for every root."""
+    return [
+        f"{root.strip('/')}/{folder}/"
+        for root in attachment_roots
+        for folder in GENERATED_ATTACHMENT_FOLDERS
+    ]
 
 
 class InstanceLockedError(VaultStateError):
@@ -1056,12 +1084,38 @@ class VaultState:
         except GitError as error:
             logger.warning("git preparation failed: %s", error)
 
+    def refresh_git_excludes(self, profiles: AttachmentRoles) -> list[str]:
+        """Recompute the Git-excluded generated attachment folders (02 7.2).
+
+        The folders come from the current ``{attachments}`` role paths of
+        ``profiles`` (the registry). An initialized vault gets its exclude block
+        rewritten at once; before adoption only the list for the adoption check
+        changes. Returns the folders now excluded (none when
+        ``git.track_generated_attachments`` is true).
+        """
+        folders = generated_attachment_folders(profiles.role_paths(ATTACHMENTS_ROLE))
+        with self._lock:
+            self._attachment_folders = folders
+            self._apply_git_excludes()
+            if self._condition == "initialized" and self._git.layout() == "directory":
+                try:
+                    self._git.write_exclude_block()
+                except GitError as error:
+                    logger.warning("git exclude block not rewritten: %s", error)
+            return [] if self.track_generated_attachments() else list(folders)
+
     def _check_existing_repository(self) -> AdoptionCheck | None:
-        """The 7.2 adoption check, or ``None`` for a layout the app cannot use."""
+        """The 7.2 adoption check, or ``None`` for a layout the app cannot use.
+
+        A repository whose configuration can run commands is refused before
+        any ``status`` runs (``adoption_unsafe_git_config``).
+        """
         self._apply_git_excludes()
         try:
             return self._git.check_adoption()
-        except GitAdoptionError:
+        except GitAdoptionError as error:
+            if error.code == ADOPTION_UNSAFE_GIT_CONFIG:
+                raise VaultAdoptionError(error.code, keys=error.keys) from error
             return None
 
     # --- adoption (docs 02 8.3, 05 3.1) ---------------------------------------------

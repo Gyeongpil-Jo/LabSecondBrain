@@ -52,6 +52,9 @@ REQUEST_ID_STATE_KEY: Final = "request_id"
 INDEX_RETRY_AFTER_SECONDS: Final = 2
 INTERNAL_MESSAGE: Final = "Internal server error."
 VALIDATION_MESSAGE: Final = "The request does not match the expected format."
+TOO_DEEP_MESSAGE: Final = "The request nests values too deeply."
+TOO_DEEP_TYPE: Final = "json_too_deep"
+TOO_DEEP_LOC: Final = ("body",)
 
 
 class ErrorCode(StrEnum):
@@ -113,8 +116,10 @@ class ErrorCode(StrEnum):
     CLAUDE_DISABLED = "claude_disabled"
     VAULT_NOT_ADOPTABLE = "vault_not_adoptable"
     ADOPTION_DIRTY_WORKTREE = "adoption_dirty_worktree"
+    ADOPTION_UNSAFE_GIT_CONFIG = "adoption_unsafe_git_config"
     AUTO_LINK_NOT_FOUND = "auto_link_not_found"
     NOTIFICATION_CLOSED = "notification_closed"
+    BATCH_PARTIALLY_COMMITTED = "batch_partially_committed"
     # 413
     PAYLOAD_TOO_LARGE = "payload_too_large"
     SIZE_LIMIT = "size_limit"
@@ -169,6 +174,7 @@ class ErrorCode(StrEnum):
     SNAPSHOT_FAILED = "snapshot_failed"
     KNAP_UNAVAILABLE = "knap_unavailable"
     BRIDGE_UNAVAILABLE = "bridge_unavailable"
+    WORKERS_UNAVAILABLE = "workers_unavailable"
     FRONTEND_NOT_BUILT = "frontend_not_built"
     # 504
     TIMEOUT = "timeout"
@@ -243,8 +249,10 @@ _STATUS_ROWS: Final[tuple[tuple[HTTPStatus, tuple[ErrorCode, ...]], ...]] = (
             ErrorCode.CLAUDE_DISABLED,
             ErrorCode.VAULT_NOT_ADOPTABLE,
             ErrorCode.ADOPTION_DIRTY_WORKTREE,
+            ErrorCode.ADOPTION_UNSAFE_GIT_CONFIG,
             ErrorCode.AUTO_LINK_NOT_FOUND,
             ErrorCode.NOTIFICATION_CLOSED,
+            ErrorCode.BATCH_PARTIALLY_COMMITTED,
         ),
     ),
     (
@@ -303,6 +311,7 @@ _STATUS_ROWS: Final[tuple[tuple[HTTPStatus, tuple[ErrorCode, ...]], ...]] = (
             ErrorCode.SNAPSHOT_FAILED,
             ErrorCode.KNAP_UNAVAILABLE,
             ErrorCode.BRIDGE_UNAVAILABLE,
+            ErrorCode.WORKERS_UNAVAILABLE,
             ErrorCode.FRONTEND_NOT_BUILT,
         ),
     ),
@@ -435,6 +444,19 @@ def internal_error() -> ApiError:
     return ApiError(ErrorCode.INTERNAL, INTERNAL_MESSAGE)
 
 
+def too_deep_error() -> ApiError:
+    """422 for a request whose values nest deeper than Python can recurse.
+
+    ``json.loads`` raises ``RecursionError`` on a body nested past the recursion
+    limit; a slightly shallower body parses but breaks recursive route code
+    (copying, comparing, validating). Both are the request's fault, not ours.
+    """
+    error = {"loc": list(TOO_DEEP_LOC), "msg": TOO_DEEP_MESSAGE, "type": TOO_DEEP_TYPE}
+    return ApiError(
+        ErrorCode.VALIDATION_ERROR, TOO_DEEP_MESSAGE, details={"errors": [error]}
+    )
+
+
 def _guardrail_details(exc: GuardrailViolationError) -> dict[str, object]:
     """The refusal's details plus where it happened (docs 02 3.5)."""
     payload: dict[str, object] = dict(exc.details)
@@ -479,6 +501,8 @@ def _core_details(exc: BaseException) -> dict[str, object] | None:
 
 
 def _from_http_exception(exc: StarletteHTTPException) -> ApiError:
+    if isinstance(exc.__cause__, RecursionError):
+        return too_deep_error()  # FastAPI wraps a body parse failure in a 400
     headers = dict(exc.headers or {})
     code = _CODE_BY_HTTP_STATUS.get(exc.status_code)
     if code is not None:
@@ -502,12 +526,17 @@ def _coded_error(exc: BaseException) -> ApiError | None:
 def api_error_from_exception(exc: BaseException) -> ApiError | None:
     """The envelope for a known exception, or ``None`` for an unexpected one.
 
-    Core messages are not copied: they can hold host paths or tool output.
+    Core messages are not copied: they can hold host paths or tool output. A
+    ``RecursionError`` is a request nested too deeply (422); its stack is logged
+    at warning level in case the recursion was ours.
     """
     if isinstance(exc, ApiError):
         return exc
     if isinstance(exc, StarletteHTTPException):
         return _from_http_exception(exc)
+    if isinstance(exc, RecursionError):
+        logger.warning("RecursionError answered as %s", TOO_DEEP_TYPE, exc_info=exc)
+        return too_deep_error()
     return _coded_error(exc)
 
 
@@ -550,6 +579,7 @@ def install_error_handlers(app: FastAPI) -> None:
     app.add_exception_handler(ApiError, _handle_api_error)
     app.add_exception_handler(RequestValidationError, _handle_validation_error)
     app.add_exception_handler(StarletteHTTPException, _handle_known_or_internal)
+    app.add_exception_handler(RecursionError, _handle_known_or_internal)
     for error_type in CORE_ERROR_TYPES:
         app.add_exception_handler(error_type, _handle_known_or_internal)
     app.add_exception_handler(Exception, _handle_known_or_internal)
