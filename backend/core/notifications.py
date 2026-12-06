@@ -217,7 +217,10 @@ class SubmittedJob(Protocol):
 
 
 class JobSubmitter(Protocol):
-    """Queues one job: ``WorkerSupervisor.submit(Job(kind, key, origin, ...))``."""
+    """Queues one job: ``WorkerSupervisor.submit(Job(kind, key, origin, ...))``.
+
+    ``None`` when no worker can take the job (none runs the kind, or stopping).
+    """
 
     def __call__(
         self,
@@ -227,7 +230,7 @@ class JobSubmitter(Protocol):
         *,
         origin: WriteOrigin,
         priority: int,
-    ) -> SubmittedJob: ...
+    ) -> SubmittedJob | None: ...
 
 
 ActionCheck = Callable[[NotificationAction], str | None]
@@ -598,14 +601,16 @@ class NotificationService:
         submitter = self._submitter
         if submitter is None:
             return ConfirmResult(executed=False, reason=REASON_WORKERS_UNAVAILABLE)
-        job = submitter(
-            action.kind,
-            action.key,
-            dict(action.args),
-            origin=CONFIRM_ORIGIN,
-            priority=CONFIRM_PRIORITY,
-        )
-        with self._lock:
+        with self._lock:  # a fast job's job_finished() waits until it is mapped
+            job = submitter(
+                action.kind,
+                action.key,
+                dict(action.args),
+                origin=CONFIRM_ORIGIN,
+                priority=CONFIRM_PRIORITY,
+            )
+            if job is None:
+                return ConfirmResult(executed=False, reason=REASON_WORKERS_UNAVAILABLE)
             self._jobs[job.id] = notification.id
         return ConfirmResult(executed=True, job_id=job.id)
 

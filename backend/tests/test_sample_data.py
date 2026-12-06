@@ -28,7 +28,13 @@ from pptx import Presentation
 from pptx.enum.shapes import MSO_SHAPE_TYPE
 from pptx.slide import Slide
 
+from backend.core.note_file import body_sha256
 from backend.plugin_api import AnalysisContext, BaseAnalysisPlugin
+from sample_ppt_watch.make_sample_deck import (
+    seed_candidate_path,
+    seed_candidate_record,
+    seed_candidate_text,
+)
 
 REPO_ROOT: Final = Path(__file__).resolve().parents[2]
 SAMPLE_VAULT: Final = REPO_ROOT / "sample_vault"
@@ -706,11 +712,6 @@ def test_sample_deck_has_a_slide_with_korean_text() -> None:
     assert any(HANGUL.search(text) for text in deck_slide_texts())
 
 
-@pytest.mark.xfail(
-    strict=False,
-    reason="the seed candidate is written by make_sample_deck.py in Step 3 "
-    "(07 6.3, test_seed_candidate_survives_sample_deck_import)",
-)
 def test_seed_candidate_links_fifth_slide_to_a_concept() -> None:
     candidates = notes_of_type(CANDIDATE_TYPE)
     assert len(candidates) == 1
@@ -726,3 +727,19 @@ def test_seed_candidate_links_fifth_slide_to_a_concept() -> None:
     assert target is not None and target.note_type == "concept"
     evidence = str(props.get("evidence_sentence") or "")
     assert evidence and evidence in deck_slide_texts()[SEED_CANDIDATE_SLIDE - 1]
+
+
+def test_seed_candidate_file_is_derived_from_the_committed_deck() -> None:
+    """07 6.3: the committed deck is the reference for every candidate hash."""
+    record = seed_candidate_record(SAMPLE_DECK)
+    path = seed_candidate_path(record, SAMPLE_VAULT)
+
+    assert [note.rel for note in notes_of_type(CANDIDATE_TYPE)] == [vault_rel(path)]
+    assert path.read_bytes() == seed_candidate_text(record).encode("utf-8")
+
+
+def test_seed_candidate_carries_unedited_track_b_stamps() -> None:
+    candidate = notes_of_type(CANDIDATE_TYPE)[0]
+    props = candidate.properties
+    assert props.get("generated_by") == "llm:track_b"
+    assert props.get("body_sha256") == body_sha256(candidate.body)

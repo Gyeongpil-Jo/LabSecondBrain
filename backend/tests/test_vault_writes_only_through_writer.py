@@ -13,7 +13,9 @@ Two checks:
 - A runtime check with ``sys.addaudithook``: a writer scenario runs while every
   ``open`` for writing, ``os.rename``, ``os.remove``, ``os.link``,
   ``os.mkdir`` and ``os.rmdir`` under the vault root is attributed to the
-  innermost app module on the stack.
+  innermost app module on the stack. It runs twice: a writer scenario, and the
+  whole assembled app from the seed copy through the first tick of every worker
+  (PPT import, knowledge sync, two plugin analyses, the weekly audit).
 
 Allowed: ``vault_writer.py``, ``git_manager.py``, ``vault_state.py`` (the
 ``.labsb/`` state files and the seed copy) and ``audit_log.py`` (only its own
@@ -38,6 +40,8 @@ from typing import Final
 import pytest
 
 from backend.core.guardrails import WriteOrigin
+from backend.settings import Settings
+from backend.tests.test_seed_first_tick import running_default_app, wait_for_first_tick
 from backend.tests.test_vault_writer import WriterStack, build_stack
 
 REPO_ROOT: Final = Path(__file__).resolve().parents[2]
@@ -704,6 +708,28 @@ def test_writer_scenario_touches_vault_only_from_allowed_modules(
     assert recorder.offenders() == []
     seen = {item.module for item in recorder.events}
     assert {"vault_writer.py", "audit_log.py"} <= seen
+
+
+FIRST_TICK_ROOTS: Final = (BACKEND,)
+"""Every app module (main, app_context, core, api, workers, MCP); tests write
+nothing under the vault in that scenario, so a test frame never hides a writer."""
+FIRST_TICK_WRITERS: Final = frozenset(
+    {"vault_state.py", "vault_writer.py", "audit_log.py"}
+)
+
+
+def test_seed_first_tick_touches_vault_only_from_allowed_modules(
+    app_settings: Settings,
+    record_vault_writes: Callable[[Path, Iterable[Path]], Recorder],
+) -> None:
+    """The seed copy, start-up and the first tick of every worker (07 6.3)."""
+    recorder = record_vault_writes(app_settings.vault_path, FIRST_TICK_ROOTS)
+
+    with running_default_app(app_settings) as client:
+        wait_for_first_tick(client.ctx)
+
+    assert recorder.offenders() == []
+    assert FIRST_TICK_WRITERS <= {item.module for item in recorder.events}
 
 
 def test_runtime_check_catches_a_planted_writer(

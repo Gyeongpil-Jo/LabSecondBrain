@@ -55,6 +55,9 @@ DECIDE: Final = "/api/approvals/decide"
 SUGGEST: Final = "/api/approvals/suggest"
 UNLINK: Final = "/api/approvals/unlink"
 STALE_SHA: Final = "0" * 64
+# The seed vault carries its own pending candidate (docs 07 6.3); scope lists to
+# the deck these tests write.
+OWN_DECK: Final = {"source_path": SOURCE}
 CANDIDATE_KEYS: Final = {
     "path",
     "sha256",
@@ -156,7 +159,7 @@ def test_list_defaults_to_pending_and_counts_invalidated_apart(
     )
     sync_all(client)
 
-    response = client.get(LIST)
+    response = client.get(LIST, params=OWN_DECK)
 
     assert response.status_code == 200
     body = response.json()
@@ -169,9 +172,13 @@ def test_list_defaults_to_pending_and_counts_invalidated_apart(
         "approved": 1,
         "rejected": 0,
     }
-    with_stale = client.get(LIST, params={"invalidated": "true"}).json()["items"]
+    with_stale = client.get(LIST, params={**OWN_DECK, "invalidated": "true"}).json()[
+        "items"
+    ]
     assert {item["path"] for item in with_stale} == {pending, stale}
-    every = client.get(LIST, params={"decision": "all", "invalidated": "true"}).json()
+    every = client.get(
+        LIST, params={**OWN_DECK, "decision": "all", "invalidated": "true"}
+    ).json()
     assert {item["path"] for item in every["items"]} == {pending, stale, approved}
 
 
@@ -186,9 +193,11 @@ def test_list_filters_by_q_and_method_and_sorts_by_confidence(
     high_record = candidate(1, MAGIC_SLIDE, "Magic angle")
     high = add_candidate(ctx, dataclasses.replace(high_record, confidence=0.95))
 
-    ordered = client.get(LIST).json()["items"]
-    found = client.get(LIST, params={"q": "magic ANGLE"}).json()["items"]
-    none = client.get(LIST, params={"link_method": "explicit_link"}).json()["items"]
+    ordered = client.get(LIST, params=OWN_DECK).json()["items"]
+    found = client.get(LIST, params={**OWN_DECK, "q": "magic ANGLE"}).json()["items"]
+    none = client.get(LIST, params={**OWN_DECK, "link_method": "explicit_link"}).json()[
+        "items"
+    ]
     other_deck = client.get(LIST, params={"source_path": "x.pptx"}).json()
 
     assert [item["path"] for item in ordered] == [high, low]
@@ -361,7 +370,7 @@ def test_reimport_changing_slide_invalidates_its_pending_candidates(
     )
     sync_all(client)
 
-    body = client.get(LIST).json()
+    body = client.get(LIST, params=OWN_DECK).json()
     assert [item["path"] for item in body["items"]] == [second]
     assert body["counts"]["invalidated"] == 1
     assert read_candidate(disk(ctx, first)).invalidated is True
