@@ -1,0 +1,598 @@
+# 07. 패키징, 환경, 테스트, 마일스톤, 문서
+
+이 문서는 저장소 구조, 환경 변수 표, 로컬 개발 환경, Dockerfile과 compose 파일, 테스트 전략, Step 5 검증 표와 샘플 데이터 계약, 마일스톤, CI, README·CLAUDE.md 구성, 발표자료 준비를 소유한다.
+프로파일, 볼트 쓰기, 워커, Claude·MCP, API, 화면의 계약은 `01`~`06`이 소유하고 여기서는 파일 이름과 절 번호로 가리키기만 한다.
+
+## 1. 저장소 구조
+
+표시가 없는 줄은 `develop.md` 7장과 같다. `[+]`는 추가, `[~]`는 변경이다.
+
+```text
+LabSecondBrain/                          [~] 이름. develop.md는 lab-second-brain-web/ (개요 5장)
+├── README.md  CLAUDE.md  LICENSE  .gitignore  .env.example
+├── .dockerignore                        [+] 4.1
+├── pyproject.toml                       [+] ruff·black·pytest 설정만 담는다. 패키지 메타데이터는 없다
+├── Dockerfile  docker-compose.yml  docker-compose.dev.yml
+├── config/rules.yaml
+├── profiles/<id>/                       evidence-lab, device-lineage-eln, computational-sim
+│   └── profile.yaml  templates/*.knap.md  plugins/*.py     [~] 템플릿 확장자 (D-14)
+├── backend/
+│   ├── main.py                          진입점은 backend.main:app
+│   ├── plugin_api.py  plugin_runner.py  [+] 01 7장, 03 3장
+│   ├── api/                             [~] security.py, errors.py, ws.py와 라우터 18개 (05)
+│   ├── core/
+│   │   ├── guardrails.py  profile_loader.py  vault_indexer.py  git_manager.py
+│   │   ├── knap_runner.py  jsoncanvas.py  claude_client.py
+│   │   ├── paths.py  note_file.py  vault_writer.py  vault_state.py  clock.py     [+] 02
+│   │   ├── proc.py  safe_fetch.py  batch_import.py  bibtex.py  bm25.py           [+] 03
+│   │   ├── ppt_format.py  notifications.py                                       [+] 03
+│   │   ├── claude_prompts.py  link_verification.py  assistant.py                 [+] 04
+│   │   └── schemas/jsoncanvas-1.0.schema.json                                    [+] 05
+│   ├── core_templates/*.knap.md         [+] ppt_import, ppt_link_candidate, ppt_knowledge, web_clip (03)
+│   ├── workers/                         develop.md의 다섯 파일 + supervisor.py [+]
+│   ├── mcp_server/                      server.py + schemas.py, readers.py, mount.py [+] (04 5장)
+│   ├── node_tools/                      [+] package.json, package-lock.json, clip-bridge.mjs (D-25)
+│   ├── requirements.in  requirements-dev.in  requirements-dev.txt   [+] 3장 (D-26)
+│   ├── requirements.txt                 [~] uv pip compile의 출력. 직접 고치지 않는다
+│   └── tests/
+│       ├── conftest.py  claude_fakes.py  note_corpus.py  test_*.py
+│       ├── data/ofm_vectors.json  data/canvas/{sample.canvas,canvas_cases.json}   [+] 5.3
+│       └── live/test_claude_live.py
+├── frontend/
+│   ├── package.json  package-lock.json [+]  vite.config.ts  tsconfig.json
+│   ├── eslint.config.js  .prettierrc.json   [+]
+│   └── src/{pages,components,api}/  src/test/{setup,api,ws,shared}.ts [+]
+├── e2e/                                 [+] conftest.py, compose.env, test_api_*.py, test_ui_smoke.py (5.4)
+├── sample_vault/                        [~] Git 저장소가 아니다. 세 프로파일의 노트를 모두 담는다 (D-27)
+├── sample_raw_data/{raman,iv,sim}/*.csv
+├── sample_ppt_watch/                    make_sample_deck.py, TBG/LabMeeting-261006.pptx  [~] 덱은 프로젝트 폴더 안에 둔다 (D-16)
+├── docs/
+│   ├── superpowers/specs/               [+] 이 명세: 개요 2026-12-06-lab-second-brain-web-design.md와 같은 이름의 폴더(01~07)
+│   ├── requirements/{develop.md,schema.md}  [~] Step 6에 루트에서 옮긴다 (검토 필요)
+│   ├── manual-checklist.md              [+] 6.1의 사람용 체크리스트
+│   └── presentation/                    [+] outline.md, numbers.md, shots/*.png (10장)
+├── data/                                [+] Git이 무시한다: vault/, user_profiles/, state/, e2e/
+├── .venv/  .cache/                      [+] Git이 무시한다 (3장)
+└── .github/workflows/ci.yml
+```
+
+- `develop.md`의 트리에서 없앤 파일은 없다. 의존성에서는 `python-frontmatter`와 `GitPython`을 뺀다(개요 5장).
+- `backend/core/guardrails.py`는 `02` 3장의 정책 표, `EffectivePolicy`, `GuardrailViolationError`를 담는다. 볼트 파일을 쓰는 코드는 `vault_writer.py`, `git_manager.py`, `vault_state.py`에만 있다(D-03).
+- `.gitignore`의 항목: `.env`, `.env.*`, `!.env.example`, `.venv/`, `.cache/`, `data/`, `node_modules/`, `frontend/dist/`, `__pycache__/`, `.pytest_cache/`, `.ruff_cache/`, `.DS_Store`, `.research/`. 조사 폴더 `.research/`는 커밋하지 않고, 테스트가 쓰는 픽스처만 Step 2에서 `backend/tests/data/`로 복사한다.
+
+## 2. 환경 변수
+
+- `.env`의 경로 값은 **호스트 경로**다. compose는 그 값을 마운트 원본으로만 쓰고, 컨테이너 안에서 같은 이름의 변수는 이미지가 고정한 컨테이너 경로다.
+- compose는 `env_file`을 쓰지 않고 `environment`에 적은 변수만 컨테이너에 넘긴다. `.env`에 다른 값이 있어도 컨테이너로 들어가지 않는다.
+- 앱은 프로세스 환경만 읽는다. 로컬 실행(3장)에서는 변수가 없으면 아래 "로컬 기본값"을 쓰므로 `.env` 없이 샘플 데이터로 뜬다. 상대 경로는 저장소 루트 기준이고 설정 로더가 `~`를 펼친다.
+- 불리언은 `true`와 `false`만 받는다. 표에 없는 값은 기동 오류다.
+
+| 이름 | `.env` 기본값 / 로컬 기본값 | 컨테이너 안의 값 | 읽는 곳 | 필수 |
+|---|---|---|---|---|
+| `VAULT_PATH` | 없음 / `./data/vault` | `/data/vault` | compose 마운트 원본, `backend/core/paths.py` | compose에서 필수 |
+| `RAW_DATA_PATH` | `./sample_raw_data` | `/data/raw` | compose 마운트 원본(읽기 전용), `paths.py` | 아니오 |
+| `PPT_WATCH_PATH` | `./sample_ppt_watch` | `/data/ppt_watch` | compose 마운트 원본(읽기 전용), `ppt_watcher.py` | 아니오 |
+| `USER_PROFILES_PATH` | `./data/user_profiles` | `/data/user_profiles` | compose 마운트 원본, `profile_loader.py` | 아니오 |
+| `STATE_PATH` | `.env`에 적지 않는다 / `./data/state` | `/data/state`(볼륨 `lsb_state`) | `vault_state.py`, 색인기, 워커(`02` 8.2) | 아니오 |
+| `ANTHROPIC_API_KEY` | 빈 값 | `.env`의 값 | `claude_client.py`(읽은 뒤 환경에서 지운다, `04` 6장) | 아니오. 비면 Claude 기능이 꺼진다(D-19) |
+| `CLAUDE_MODEL` | `claude-sonnet-5-5` | 같은 값 | `claude_client.py` | 아니오 |
+| `ACTIVE_PROFILE` | `evidence-lab` | 같은 값 | `.labsb/vault.yaml`을 처음 만들 때만(`01` 1.2) | 아니오 |
+| `SEED_SAMPLE_VAULT` | `true` | 같은 값 | 첫 기동(`02` 8.3) | 아니오 |
+| `TZ` | `Asia/Seoul` | 같은 값 | `clock.py`, 자식 프로세스 환경(D-29) | 아니오 |
+| `WATCH_MODE` | `auto` (검토 필요) | 같은 값 | 색인기, PPT 감시기. 값은 `auto` \| `poll` | 아니오 |
+| `ALLOWED_HOSTS` | `localhost,127.0.0.1,[::1]` | 같은 값 | `backend/api/security.py`, `mcp_server/mount.py` | 아니오 |
+| `APP_PORT` | `8080` | 넘기지 않는다(안쪽은 항상 8080) | compose의 게시 포트 | 아니오 |
+| `PUID`, `PGID` | `1000`, `1000` | 넘기지 않는다 | compose의 `user` | 호스트 사용자가 1000이 아니면 필수 |
+| `VAULT_HOST_PATH`, `RAW_DATA_HOST_PATH`, `PPT_WATCH_HOST_PATH`, `USER_PROFILES_HOST_PATH` | `.env`에 적지 않는다 / 없음 | 짝이 되는 `*_PATH`에 `.env`가 적은 문자열 그대로 | `GET /api/settings`의 `paths`(`05` 3.14), `GET /api/capabilities`의 `roots[].host_display`(D-13) | 아니오. compose가 채운다 |
+| `LSB_CONTAINER_NAME` | `lab-second-brain` | 넘기지 않는다 | compose의 `container_name` | 아니오. 종단 테스트만 바꾼다 |
+
+`RAW_DATA_HOST_PATH`와 `PPT_WATCH_HOST_PATH`는 개요 6장의 이름이다. `VAULT_HOST_PATH`와 `USER_PROFILES_HOST_PATH`는 설정 화면이 네 경로를 모두 보여 주도록(`05` 3.14) 이 문서가 같은 규칙으로 더했다. compose는 `.env`의 문자열을 그대로 넘기고 상대 경로와 `~`는 마운트 원본에서만 절대 경로로 풀린다. 그래서 화면에 전체 경로가 나오게 하려면 실제 데이터의 경로를 `.env`에 절대 경로로 적는다(9.1). 상대 경로 값은 화면에 그대로 보여 준다. `*_HOST_PATH`가 없으면(로컬 실행) 해당 `*_PATH`의 절대 경로를 보여 준다. `WATCH_MODE`의 compose 기본값은 Step 5에서 Docker Desktop 바인드 마운트의 이벤트 전달을 재 본 뒤 확정한다. 어느 값이든 60초 대조가 기준이라(`02` 9.5) 변경을 놓치지는 않는다.
+
+개발과 테스트에서만 쓰는 변수는 다음과 같다. `.env.example`에는 넣지 않는다.
+
+| 이름 | 값 | 쓰는 곳 |
+|---|---|---|
+| `LSB_DEV` | `1`이면 개발 모드다. `/api/docs`와 `/api/openapi.json`이 켜지고(`05` 2장) `Capabilities.dev`가 `true`다 | 로컬 실행, `docker-compose.dev.yml` |
+| `LSB_LIVE_CLAUDE` | `1`이고 키가 있으면 `live` 테스트가 돈다(`04` 4장) | 사용자가 직접 실행할 때 |
+| `LSB_REQUIRE_SOFFICE` | `1`이면 `requires_soffice` 테스트가 도구 없음을 건너뛰지 않고 실패로 처리한다 | Dockerfile의 `dev` 단계가 설정한다 |
+| `VITE_API_PROXY_TARGET` | Vite 프록시의 대상. 기본 `http://127.0.0.1:8080` | `frontend/vite.config.ts` |
+| `PLAYWRIGHT_BROWSERS_PATH` | `<저장소>/.cache/ms-playwright` | `e2e/conftest.py`가 설정한다 |
+| `WATCHFILES_FORCE_POLLING` | `true`면 `uvicorn --reload`가 폴링으로 변경을 찾는다 | `docker-compose.dev.yml` |
+
+`.env.example`의 내용은 다음과 같다.
+
+```dotenv
+# Copy to .env and edit. Never commit .env.
+# Path values are HOST paths. Relative paths are resolved from this folder.
+
+# Required. Note vault folder; create it first. An empty folder is seeded with the sample vault.
+VAULT_PATH=./data/vault
+# Raw data and PPT watch folders are mounted read-only.
+RAW_DATA_PATH=./sample_raw_data
+PPT_WATCH_PATH=./sample_ppt_watch
+USER_PROFILES_PATH=./data/user_profiles
+# Optional. Leave empty to run without Claude features (link suggestions, Q&A).
+ANTHROPIC_API_KEY=
+CLAUDE_MODEL=claude-sonnet-5-5
+# Used only when the vault is first created.
+ACTIVE_PROFILE=evidence-lab
+SEED_SAMPLE_VAULT=true
+# Owner of files the container creates. Use the output of `id -u` and `id -g`.
+PUID=1000
+PGID=1000
+
+TZ=Asia/Seoul
+APP_PORT=8080
+# auto | poll. Use poll if changes made outside the app show up late.
+WATCH_MODE=auto
+# Host names only, no ports. Keep 127.0.0.1 for the container health check.
+ALLOWED_HOSTS=localhost,127.0.0.1,[::1]
+```
+
+## 3. 로컬 개발 환경 (D-26)
+
+- 전역에 설치하는 것은 없다. Python 패키지는 저장소 루트의 `.venv/`, Node 패키지는 `backend/node_tools/node_modules/`와 `frontend/node_modules/`, Playwright 브라우저는 `.cache/ms-playwright/`에 둔다.
+- 미리 있어야 하는 것은 `uv`, Node 24, `git`, Docker다. LibreOffice와 poppler는 로컬에 설치하지 않는다. 없으면 `ppt_render`가 거짓인 채로 텍스트만 가져오고(4.4), 렌더링은 이미지 안에서 검증한다(5.2).
+- Python은 3.11로 고정한다. `uv venv --python 3.11`이 맞는 인터프리터를 찾거나 내려받는다.
+
+| 파일 | 내용 |
+|---|---|
+| `backend/requirements.in` | `fastapi`, `uvicorn[standard]`, `pydantic`, `pydantic-settings`, `watchdog`, `pyyaml`, `python-pptx`, `numpy`, `scipy`, `matplotlib`, `anthropic>=2.17,<3`, `mcp>=2.3,<3`, `httpx2`, `python-multipart`, `jsonschema`, `tzdata` |
+| `backend/requirements.txt` | 위 목록을 `uv pip compile`로 고정한 결과. 이미지와 `.venv`가 같은 파일로 설치한다 |
+| `backend/requirements-dev.in` | `pytest`, `ruff`, `black`, `playwright`, `pytest-playwright` |
+| `backend/requirements-dev.txt` | `-c backend/requirements.txt`로 실행 의존성과 버전을 맞춰 고정한 결과 |
+| `pyproject.toml` | black 기본값(88자)과 같은 길이의 ruff, ruff 규칙 `E`, `F`, `I`, `UP`, `B`, `ANN`, `TID251`(`datetime.now`, `date.today` 금지, `02` 10.1), pytest의 `testpaths = ["backend/tests"]`, `pythonpath = ["."]`, `--strict-markers`, 마커 `requires_soffice`, `live`, `e2e`, `ui` |
+
+D-26은 컴파일 결과 파일을 둘로 적었다. 개발 의존성의 입력 파일 `requirements-dev.in`은 이 문서가 더한 것이다. `pytest-asyncio`는 넣지 않는다(`04` 4장). Playwright 패키지의 버전은 조사에서 설치해 보지 않았으므로 Step 5에서 컴파일할 때 확정한다. `uv pip compile`은 이미 있는 출력 파일의 버전을 유지하므로, 버전을 올릴 때만 `--upgrade-package <이름>`을 준다.
+
+```bash
+# 1) Python 환경
+uv venv --python 3.11
+uv pip sync backend/requirements.txt backend/requirements-dev.txt
+# 2) Node 도구와 프런트엔드 (설치 스크립트를 실행하지 않는다)
+npm ci --ignore-scripts --prefix backend/node_tools
+npm ci --ignore-scripts --prefix frontend
+# 3) 실행. 터미널 두 개를 쓰고 브라우저는 http://localhost:5173 을 연다
+mkdir -p data/vault data/user_profiles data/state
+LSB_DEV=1 .venv/bin/uvicorn backend.main:app --host 127.0.0.1 --port 8080 \
+  --reload --reload-dir backend --reload-dir profiles --reload-dir config
+npm --prefix frontend run dev
+# 4) 검사
+.venv/bin/ruff check . && .venv/bin/black --check .
+.venv/bin/pytest backend/tests -rs
+npm --prefix frontend run typecheck && npm --prefix frontend run lint
+npm --prefix frontend test && npm --prefix frontend run build
+# 5) requirements*.in 을 고쳤을 때만
+uv pip compile backend/requirements.in --python-version 3.11 -o backend/requirements.txt
+uv pip compile backend/requirements-dev.in -c backend/requirements.txt \
+  --python-version 3.11 -o backend/requirements-dev.txt
+```
+
+- 키나 다른 경로를 쓰려면 3)의 `uvicorn`에 `--env-file .env`를 붙인다. `.env`의 경로 값이 호스트 경로라 같은 파일을 compose와 로컬 실행이 함께 쓴다.
+- Vite 개발 서버는 5173번 포트를 `strictPort`로 쓰고 `/api`, `/ws`(`ws: true`), `/mcp`를 `VITE_API_PROXY_TARGET`으로 넘긴다. `changeOrigin`은 켜지 않는다(`05` 2장).
+- 같은 볼트 폴더에 로컬 실행과 컨테이너를 동시에 띄우지 않는다. `instance.lock`은 상태 폴더에 있어(`02` 8.2) 상태 폴더가 다른 두 프로세스를 막지 못한다.
+
+## 4. Docker
+
+### 4.1 Dockerfile
+
+기반 이미지는 Debian 배포판 이름까지 적어 고정하고 Python과 Node 단계가 같은 배포판을 쓴다. `python:3.11-slim-trixie`는 지금의 `python:3.11-slim`과 같은 이미지다(D-25).
+
+| 단계 | 기반 | 하는 일 | 넘기는 것 |
+|---|---|---|---|
+| `frontend` | `node:24-trixie-slim` (`--platform=$BUILDPLATFORM`) | `frontend/package*.json` 복사 → `npm ci --ignore-scripts` → 소스 복사 → `npm run build` | `frontend/dist/` |
+| `nodetools` | `node:24-trixie-slim` | `backend/node_tools/package*.json` 복사 → `npm ci --ignore-scripts`. `--omit=optional`은 주지 않는다(defuddle이 `linkedom`을 선택 의존성으로 둔다) | `node_modules/`와 `node` 실행 파일 하나. `npm`은 배포 이미지에 넣지 않는다 |
+| `pydeps` | `python:3.11-slim-trixie` | `python -m venv /opt/venv` → `pip install --no-cache-dir --no-deps -r backend/requirements.txt` | `/opt/venv/` |
+| `runtime` | `python:3.11-slim-trixie` | 아래 블록. 앞 단계의 산출물과 `backend/`(`tests/` 포함. `requires_soffice` 테스트를 이미지 안에서 돌린다), `profiles/`, `config/`, `sample_vault/`를 `/app` 아래 같은 이름으로 복사한다 | 배포 이미지 |
+| `dev` | `runtime` | `requirements-dev.txt`를 `/opt/venv`에 더 설치하고 `LSB_REQUIRE_SOFFICE=1`을 설정한다 | `docker-compose.dev.yml`과 CI만 쓴다 |
+
+```dockerfile
+FROM python:3.11-slim-trixie AS runtime
+RUN apt-get update && apt-get install -y --no-install-recommends \
+      git tini tzdata libreoffice-impress-nogui poppler-utils fontconfig \
+      fonts-noto-cjk fonts-liberation fonts-crosextra-carlito fonts-crosextra-caladea \
+ && rm -rf /var/lib/apt/lists/* && fc-cache -f \
+ && git config --system --add safe.directory /data/vault \
+ && groupadd -g 1000 labsb && useradd -u 1000 -g 1000 -M -d /data/state/home labsb \
+ && mkdir -p /data/vault /data/raw /data/ppt_watch /data/user_profiles /data/state \
+ && chmod 1777 /data/state
+ENV VAULT_PATH=/data/vault RAW_DATA_PATH=/data/raw PPT_WATCH_PATH=/data/ppt_watch \
+    USER_PROFILES_PATH=/data/user_profiles STATE_PATH=/data/state HOME=/data/state/home \
+    PATH=/opt/venv/bin:$PATH PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1
+WORKDIR /app
+USER 1000:1000
+EXPOSE 8080
+HEALTHCHECK --interval=30s --timeout=5s --start-period=30s --retries=3 CMD ["python", "-c", \
+  "import urllib.request as u; u.urlopen('http://127.0.0.1:8080/api/health', timeout=3)"]
+ENTRYPOINT ["tini", "--"]
+CMD ["uvicorn", "backend.main:app", "--host", "0.0.0.0", "--port", "8080"]
+```
+
+- **Node**: `nodetools` 단계의 `node`와 `node_modules/`를 `/usr/local/bin/node`, `/app/backend/node_tools/node_modules/`로 복사한다.
+- **글꼴**: 한글은 `fonts-noto-cjk`, 발표자료에 흔한 서양 글꼴의 대체는 `fonts-liberation`, `fonts-crosextra-carlito`, `fonts-crosextra-caladea`다. `fonts-nanum`으로 바꾸면 약 56 MB가 줄지만 한자와 일본어 글자가 빠진다. (검토 필요)
+- **git 설정**: 시스템 `safe.directory`는 사람이 `docker exec`로 `git -C /data/vault log`를 볼 때를 위한 것이다. 앱의 git 호출은 호출마다 자기 설정을 넘긴다(`02` 7.1).
+- **사용자**: 기본 사용자는 1000:1000이고 compose가 `PUID:PGID`로 덮어쓴다. `/app`은 누구나 읽을 수 있고 `/data/state`는 모드 1777이라 어떤 uid로도 뜬다.
+- **프로세스**: `tini`가 PID 1이다. `uvicorn`은 워커 프로세스 하나로 띄운다(`--workers`를 주지 않는다). 컨테이너 안에서는 `0.0.0.0`에 묶고 바깥 공개는 compose의 `127.0.0.1` 게시로 막는다(D-01).
+- **키**: API 키를 `ARG`나 `ENV`로 두지 않는다. `.dockerignore`의 항목은 `.git`, `.env*`, `.venv`, `.cache`, `data`, `**/node_modules`, `frontend/dist`, `**/__pycache__`, `.pytest_cache`, `.ruff_cache`, `.research`, `docs`, `e2e`, `sample_raw_data`, `sample_ppt_watch`다.
+
+조사 때 Docker 데몬이 꺼져 있어 이 Dockerfile은 빌드해 보지 못했다. 예상 크기는 압축 전 1.2~1.4 GB다. Step 5에서 처음 확인하는 항목은 다음과 같고, 결과는 단계 보고에 적는다.
+
+| 항목 | 확인 방법 |
+|---|---|
+| 이미지가 arm64와 amd64에서 빌드된다 | 로컬(Apple Silicon)과 CI(amd64)의 `docker compose build` |
+| `soffice` 변환 명령과 `ExportHiddenSlides` 옵션(`03` 4장)이 Debian 패키지에서 동작한다 | 이미지 안의 `pytest -m requires_soffice` |
+| 패키지된 poppler의 `pdftoppm` 출력 파일이 D-16의 이름(`slide-07.png`, 100번째부터 `slide-100.png`)으로 바뀐다 | 같은 테스트 |
+| 한글 슬라이드가 대체 글꼴 없이 그려진다 | `fc-list :lang=ko`가 비어 있지 않다(자동), 눈으로 확인(6.1) |
+| `passwd`에 없는 uid(`PUID`가 1000이 아닐 때)로 `soffice`, `git`, 플러그인 실행기가 동작한다 | `PUID=1234`로 띄운 종단 테스트 1회 |
+| 바인드 마운트에서 파일 이벤트가 전달되는지와 `poll`의 CPU 비용 | macOS에서 재고 `WATCH_MODE` 기본값을 확정한다 |
+| `create_host_path: false`가 Docker Desktop에서 없는 폴더를 오류로 알린다 | 없는 `VAULT_PATH`로 `docker compose up` |
+
+### 4.2 `docker-compose.yml`
+
+```yaml
+name: lab-second-brain
+services:
+  app:
+    build: {context: ., target: runtime}
+    image: lab-second-brain-web:local
+    container_name: ${LSB_CONTAINER_NAME:-lab-second-brain}
+    user: "${PUID:-1000}:${PGID:-1000}"
+    ports: ["127.0.0.1:${APP_PORT:-8080}:8080"]
+    environment:
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      CLAUDE_MODEL: ${CLAUDE_MODEL:-claude-sonnet-5-5}
+      ACTIVE_PROFILE: ${ACTIVE_PROFILE:-evidence-lab}
+      SEED_SAMPLE_VAULT: ${SEED_SAMPLE_VAULT:-true}
+      TZ: ${TZ:-Asia/Seoul}
+      WATCH_MODE: ${WATCH_MODE:-auto}
+      ALLOWED_HOSTS: "${ALLOWED_HOSTS:-localhost,127.0.0.1,[::1]}"
+      VAULT_HOST_PATH: ${VAULT_PATH}
+      RAW_DATA_HOST_PATH: ${RAW_DATA_PATH:-./sample_raw_data}
+      PPT_WATCH_HOST_PATH: ${PPT_WATCH_PATH:-./sample_ppt_watch}
+      USER_PROFILES_HOST_PATH: ${USER_PROFILES_PATH:-./data/user_profiles}
+    volumes:
+      - {type: bind, source: "${VAULT_PATH:?Set VAULT_PATH in .env (see .env.example)}", target: /data/vault, bind: {create_host_path: false}}
+      - {type: bind, source: "${USER_PROFILES_PATH:-./data/user_profiles}", target: /data/user_profiles, bind: {create_host_path: false}}
+      - {type: bind, source: "${RAW_DATA_PATH:-./sample_raw_data}", target: /data/raw, read_only: true, bind: {create_host_path: false}}
+      - {type: bind, source: "${PPT_WATCH_PATH:-./sample_ppt_watch}", target: /data/ppt_watch, read_only: true, bind: {create_host_path: false}}
+      - lsb_state:/data/state
+    restart: unless-stopped
+    stop_grace_period: 30s
+volumes:
+  lsb_state:
+```
+
+- 이 내용은 `docker compose config`(Compose v5.7.0)로 해석을 확인했다. 마운트 원본에서는 `~`, 한글, 공백이 든 경로가 절대 경로로 풀리고, `*_HOST_PATH`에는 `.env`의 문자열이 그대로 들어가며, 게시 주소가 `host_ip: 127.0.0.1`로 나온다. 컨테이너를 실제로 띄운 것은 아니다.
+- 컨테이너 이름의 기본값 `lab-second-brain`은 `04` 5.5의 stdio 연결 명령이 쓰는 이름이다. 프로젝트 이름도 `name`으로 고정해 저장소 폴더 이름이 달라도 상태 볼륨이 `lab-second-brain_lsb_state`로 같다.
+- 건강 검사는 이미지의 `HEALTHCHECK`를 쓴다. `docker compose up -d --wait`가 이것으로 준비를 기다린다. `stop_grace_period`는 종료 때 워커가 기다리는 20초(`03` 1.1)와 `[human]` 종료 커밋(`02` 7.3)이 Docker의 기본 10초에 잘리지 않게 30초로 둔다.
+- `docker compose config`의 출력에는 API 키가 그대로 나온다. README의 문제 해결 절에 출력을 공유하지 말라고 적는다.
+
+### 4.3 `docker-compose.dev.yml`
+
+`docker compose -f docker-compose.yml -f docker-compose.dev.yml up --build`로 쓰고 브라우저는 `http://localhost:5173`을 연다. 로컬에 Python과 Node를 두지 않고 개발할 때의 경로이며, 기본 개발 경로는 3장이다.
+
+```yaml
+services:
+  app:
+    build: {target: dev}
+    command: ["uvicorn", "backend.main:app", "--host", "0.0.0.0", "--port", "8080",
+              "--reload", "--reload-dir", "/app/backend", "--reload-dir", "/app/profiles", "--reload-dir", "/app/config"]
+    environment:
+      LSB_DEV: "1"
+      WATCHFILES_FORCE_POLLING: ${WATCHFILES_FORCE_POLLING:-}
+    volumes:
+      - ./backend:/app/backend
+      - ./profiles:/app/profiles
+      - ./config:/app/config
+      - ./sample_vault:/app/sample_vault:ro
+  web:
+    image: node:24-trixie-slim
+    working_dir: /app/frontend
+    command: ["sh", "-c", "npm ci --ignore-scripts && npm run dev -- --host 0.0.0.0 --port 5173 --strictPort"]
+    environment:
+      VITE_API_PROXY_TARGET: http://app:8080
+    ports: ["127.0.0.1:5173:5173"]
+    volumes:
+      - ./frontend:/app/frontend
+      - lsb_web_node_modules:/app/frontend/node_modules
+    depends_on: [app]
+volumes:
+  lsb_web_node_modules:
+```
+
+`app`의 포트는 바꾸지 않으므로 `ports: !override`가 필요 없다. `backend/node_tools/node_modules`는 소스 마운트에 가려지지 않도록 이미지의 것을 쓰게 두지 않고, 3장 2)의 `npm ci`를 호스트에서 한 번 실행해 채운다.
+
+### 4.4 기동 실패와 도구 능력 보고
+
+| 상황 | 결과 |
+|---|---|
+| `.env`가 없거나 `VAULT_PATH`가 비어 있다 | `docker compose up`이 `required variable VAULT_PATH is missing a value: Set VAULT_PATH in .env (see .env.example)`로 멈춘다 |
+| 마운트 원본 폴더가 없다 | Docker가 그 경로를 적은 오류를 내고 컨테이너를 만들지 않는다. 잘못 적은 경로에 빈 볼트가 생겨 샘플이 복사되는 일을 막는다 |
+| 볼트 폴더를 컨테이너 사용자가 쓸 수 없다 | 앱은 뜨고 볼트 상태가 `unavailable`이다(`02` 8.3). `PUID`, `PGID`를 맞춘다 |
+| 볼트 폴더가 비어 있다 / 다른 노트가 들어 있다 | 시드 복사 / `adoption_required`(`02` 8.3) |
+
+렌더링 도구나 Node 도구가 없어도 앱은 뜬다. 기동할 때 한 번 판정한 결과(`03` 1.4)를 세 곳에 낸다: 로그 한 줄 `capabilities knap=<bool> clip_bridge=<bool> ppt_render=<bool>`와 거짓인 항목의 이유, `GET /api/capabilities`의 `tools`, 설정 화면(`06`).
+
+| 항목 | 거짓일 때 사용자가 보는 것 |
+|---|---|
+| `ppt_render` | PPT는 텍스트만 가져오고 가져오기 노트가 `slides_rendered: false`다(D-16). 슬라이드 그림 자리에 이유를 적는다. 도구가 생긴 뒤 `POST /api/ppt/rescan`으로 다시 만든다 |
+| `knap` | Quick-Capture, 일괄 가져오기, 템플릿 검증이 503 `knap_unavailable`이다 |
+| `clip_bridge` | 웹 클리퍼가 503 `bridge_unavailable`이다 |
+
+배포 이미지에서는 셋 다 참이어야 하고 종단 테스트가 이를 단언한다(6.2 P1). 로컬 실행에서 `ppt_render`가 거짓인 것은 정상이다.
+
+## 5. 테스트 전략 (D-28)
+
+### 5.1 계층
+
+| 계층 | 실행 | 다루는 것 | 바깥 의존 |
+|---|---|---|---|
+| 1a 백엔드 | `pytest backend/tests` | 노트 모델과 패처, 정책 표, `VaultWriter`, Git 스냅샷과 롤백, 색인과 뷰, 프로파일 검증, 워커, API(ASGI 전송으로 앱을 직접 호출), MCP 도구 | 진짜 `git`, 진짜 `knap` CLI, 진짜 클립 브리지. Claude는 모의 전송 |
+| 1b 프런트엔드 | `npm test`(vitest, jsdom) | OFM 렌더링, 위키링크 해석, 캔버스 매핑, 표, 편집기 상태, API 클라이언트(`06`) | 없음 |
+| 2 API 종단 | `pytest e2e -m e2e` | 빌드한 이미지를 compose로 띄워 여섯 시나리오와 패키징 검사(6장) | Docker. 키 없음 |
+| 3 화면 스모크 | `pytest e2e -m ui` | 같은 컨테이너에 헤드리스 Chromium으로 접속해 DOM을 단언하고 화면을 캡처한다 | Docker, Playwright |
+| 4 사람 | `docs/manual-checklist.md` | 눈으로 봐야 하는 것(6.1의 넷째 열) | 브라우저. 선택으로 API 키 |
+
+### 5.2 계층 1의 규칙
+
+- 테스트 이름은 `test_<상황>_<기대결과>`다. 각 테스트의 목록은 그 기능을 소유한 문서에 있고 여기서는 실행 조건만 정한다. 네트워크는 막혀 있고(`04` 4장의 소켓 차단), 시계는 `set_clock()`으로 고정하며(`02` 10.1), 볼트와 상태 폴더는 `tmp_path`다. 키는 설정하지 않는다.
+- **진짜 도구 테스트**: `knap_runner.py`의 테스트는 `backend/node_tools/node_modules/.bin/knap`을, 클리퍼의 테스트는 `node backend/node_tools/clip-bridge.mjs`를 실제로 실행한다. 도구가 없으면 건너뛰지 않고 실패한다. 설치 명령은 3장 2)다.
+- **LibreOffice가 없을 때 건너뛰는 것**: `requires_soffice` 마커가 붙은 테스트뿐이다. `soffice`와 `pdftoppm`으로 PNG를 만드는 테스트, 숨김 슬라이드가 쪽 수에 포함되는지, 쪽 수와 슬라이드 수의 대조, 실제 출력 파일 이름의 변환이 여기에 든다. 텍스트 추출, 해시, 가져오기 노트 생성, `slides_rendered: false` 경로는 도구 없이 돈다. 이 테스트들은 `python-pptx`로 임시 덱을 만들어 쓰고 `sample_ppt_watch/`에 의존하지 않는다. 이미지 안에서는 건너뜀이 0건이어야 하며 `dev` 이미지의 `LSB_REQUIRE_SOFFICE=1`이 건너뜀을 실패로 바꾼다.
+- **볼트 쓰기 금지 테스트(D-03)**: `02` 6장의 `test_vault_writes_only_through_writer`를 계층 1a에서 항상 돌린다. 이 테스트는 임시 볼트에서 모든 워커를 한 번씩 실행하고 변경 API를 한 번씩 호출하는 시나리오를 감사 훅 아래에서 수행한다. 새 워커나 새 변경 경로를 더하는 변경은 이 시나리오에 그 호출을 더해야 병합한다.
+- **프로파일과 템플릿**: 내장 프로파일 3종이 `01` 1.2의 두 단계 검증을 통과하고, `profiles/`와 `backend/core_templates/`의 모든 템플릿이 `knap validate`를 통과하며, 템플릿에 `"now" | date`가 없다(`03` 2장).
+- **샘플 데이터**: `backend/tests/test_sample_data.py`가 6.3의 계약을 검사한다. `live` 테스트는 `LSB_LIVE_CLAUDE=1`과 키가 있을 때만 돌고 CI에서는 돌지 않는다.
+
+### 5.3 pytest와 vitest가 함께 쓰는 적합성 벡터
+
+파일은 한 벌이고 조사 폴더의 픽스처를 옮긴 것이다. 위치와 이름은 이 표가 정한다. vitest는 `frontend/src/test/shared.ts`의 `loadShared(rel)`로 `../backend/tests/data/`의 같은 파일을 읽는다(`06` 10.3). 복사본을 두지 않는다.
+
+| 파일 | 내용 | pytest가 검사하는 것 | vitest가 검사하는 것 |
+|---|---|---|---|
+| `backend/tests/data/ofm_vectors.json` | OFM 벡터 77개: `wikilinks` 25, `embed_sizes` 6, `pdf_params` 3, `callouts` 28, `tags` 9, `block_ids` 6 | 77개 전부. 색인기의 링크·태그 추출(`02` 9.3) | `wikilinks`, `embed_sizes`, `callouts`의 59개. 나머지 묶음은 화면이 해석하지 않는다 |
+| `backend/tests/data/canvas/canvas_cases.json` | 유효 22건, 무효 34건 | `backend/core/jsoncanvas.py`의 검증(`05` 5장) | 캔버스와 `@xyflow/react` 사이의 매핑이 유효 건을 왕복시킨다 |
+| `backend/tests/data/canvas/sample.canvas` | JSON Canvas 공식 샘플(조사 픽스처 `official-sample.canvas`를 공식 저장소의 이름으로 옮긴다) | 읽어 다시 쓰면 바이트가 같다 | 매핑을 왕복해도 노드와 엣지가 같다 |
+
+벡터를 고치는 변경은 두 쪽 테스트를 모두 통과해야 한다. 한쪽 구현만 벡터와 다르게 동작하면 Obsidian과 화면, 화면과 색인이 서로 다른 링크를 보게 된다.
+
+### 5.4 계층 2와 3의 실행 방식
+
+- `e2e/conftest.py`의 세션 픽스처가 `docker compose --env-file e2e/compose.env -p lsb-e2e up -d --build --wait`로 컨테이너를 띄우고 끝나면 `down -v`로 내린다. 사용자의 `.env`, 볼트, 상태 볼륨은 읽지도 쓰지도 않는다.
+- `e2e/compose.env`의 값: `VAULT_PATH=./data/e2e/vault`, `USER_PROFILES_PATH=./data/e2e/user_profiles`, `APP_PORT=18080`, `LSB_CONTAINER_NAME=lsb-e2e`, `ANTHROPIC_API_KEY=`(빈 값). 픽스처는 `docker compose`를 실행하는 환경에 `PUID`, `PGID`를 현재 사용자의 값으로, `ANTHROPIC_API_KEY`를 빈 값으로 넣는다(셸 환경이 파일보다 우선하므로 셸에 키가 있어도 들어가지 않는다). 시작할 때 `data/e2e/`만 지우고 다시 만든다.
+- **안정 대기**: 기동 직후의 첫 틱이 시드를 대상으로 덱 가져오기, Track A 동기화, `status: raw`인 Raman 노트 2건의 분석(주체 `agent`), 주간 점검을 실행한다(`03` 1.1). 주기 작업은 작업 기록에 없으므로 픽스처는 볼트의 상태로 끝을 판정한다. 1초 간격으로 180초까지 다음이 모두 참이 되기를 기다린다: `GET /api/status`의 `vault`가 `initialized`이고 `index`가 `ready`, `GET /api/measurements/pending`이 0건, 샘플 덱의 가져오기 노트와 지식 노트가 있음, `{dashboards}/Weekly_Audit_<오늘>.md`가 있음, 호스트에서 본 볼트의 `git status --porcelain`이 비어 있음. 프로파일을 바꾼 뒤에도 `index: ready`와 분석 대기 0건을 같은 방식으로 기다린다. 시드의 노트는 이렇게 자동으로 분석되므로 ④의 수동 실행은 새로 만든 노트로 검증한다.
+- 계층 2는 키 없이 돈다. 따라서 `develop.md`의 No-Key 요구(키가 없어도 나머지 기능이 동작한다)를 이 계층 전체가 검증한다.
+- HTTP 클라이언트는 `httpx2`다. 변경 요청마다 `Origin: http://127.0.0.1:18080`과 `X-LSB-Request: 1`을 보낸다(`05` 2장). 작업은 `GET /api/jobs/{job_id}`를 0.5초 간격으로 물어 끝을 기다리고 120초가 지나면 실패다.
+- 볼트의 결과는 호스트의 `data/e2e/vault`에서 파일, `.labsb/audit_log.jsonl`, `git log`로 확인한다. 이때 호스트 git은 읽기만 한다(`02` 7.1). 파일 감시 이벤트의 전달에는 기대지 않는다. 일은 첫 틱, `POST /api/ppt/rescan`, `POST /api/measurements/run`으로만 시작된다.
+- 테스트는 파일 이름순으로 한 컨테이너에서 이어서 돈다: 안정 대기, `evidence-lab`에서 ①~④, `device-lineage-eln`으로 바꿔 ⑤, `computational-sim`을 거쳐 `evidence-lab`으로 돌아와 ⑥.
+- 계층 3은 `pytest-playwright`의 동기 API를 쓴다. 브라우저는 `playwright install chromium`으로 `.cache/ms-playwright/`에 받는다. 화면 크기는 1600×900, 배율 2다. 캡처는 `data/e2e/shots/<id>.png`에 쓰고, 발표에 쓸 것만 Step 5에서 `docs/presentation/shots/`로 복사해 커밋한다.
+- 계층 3의 모든 테스트는 끝날 때 브라우저 콘솔 오류가 0건이고 CSP 위반 보고가 0건임을 단언한다.
+
+## 6. Step 5 검증
+
+### 6.1 여섯 시나리오
+
+캡처 열의 번호는 10.5의 목록이다. 사람용 체크리스트의 항목은 `docs/manual-checklist.md`에 같은 번호로 적는다.
+
+| 시나리오 | API 종단(계층 2) | 화면 스모크(계층 3) | 사람이 보는 것 | 캡처 |
+|---|---|---|---|---|
+| ① 노트 작성, Mermaid, 위키링크 | `POST /api/notes`로 만들고 `PUT /api/notes/file`(`If-Match`)로 Mermaid 블록과 위키링크 두 개를 저장한다. 호스트 파일의 바이트가 보낸 본문과 같고, `GET /api/notes/links`에 두 링크가 해석돼 나오고, 감사 로그에 `human_edit`의 `allowed` 레코드가 있다. `[human]` 커밋은 10분 유휴 뒤에 생기므로(`02` 7.3) 기다리지 않는다. 이 편집은 ③의 `[agent-snapshot]` 커밋에 들어간다 | 프로젝트 노트를 열면 Mermaid 블록 안에 `svg`가 있다. 위키링크를 누르면 주소와 제목이 바뀐다. 편집기에 한 줄을 넣고 저장하면 저장 표시가 뜬다 | Mermaid 그림의 글자가 읽힌다. 한글 조합 중 글자가 깨지지 않는다. 수식이 그려진다 | S-03, S-04 |
+| ② Quick-Capture | `GET /api/templates` → `POST /api/templates/preview` → `POST /api/templates/render`로 시료 노트를 만든다. 노트가 프로파일의 폴더와 파일 이름 규칙에 맞는 위치에 생기고, 링크 필드가 따옴표로 싸여 있고, `POST /api/templates/validate`가 통과한다 | 명령 팔레트에서 템플릿을 골라 폼을 채우고 만들면 새 노트가 열린다 | 필수 필드 안내와 오류 문구가 이해된다 | S-05, S-17 |
+| ③ PPT 수집, 후보 검토, 승인, 반영 | 안정 대기 뒤 `{ppt_imports}/TBG/<시료 ID>/LabMeeting-261006.import.md`가 `slides_rendered: true`이고 PNG 수가 숨김 슬라이드를 포함한 슬라이드 수와 같다. `GET /api/attachments/slides/{content_hash}/1`이 `image/png`다. `{ppt_knowledge}` 노트에 Track A 연결이 2건(`explicit_link` 1, `direct_quote` 1) 있다. `POST /api/ppt/rescan`의 작업이 끝나도 볼트 쓰기와 새 커밋이 0건이다. `GET /api/approvals`에 시드 후보(6.3)가 `pending`, `invalidated: false`로 있다. `POST /api/approvals/decide`로 승인하면 돌아온 `sync` 작업 뒤 지식 노트의 연결이 3건이고, `[agent-snapshot]`(①, ②의 파일과 후보의 결정)과 `[agent]`(지식 노트) 커밋이 생긴다 | 승인 화면의 후보 카드에 슬라이드 그림과 근거 문장이 보인다. 승인을 누르면 카드 상태가 바뀌고 지식 노트에서 연결이 보인다 | 슬라이드 PNG의 한글이 깨지지 않았다. 키를 넣고 후보 제안을 실행하면 Track B 후보가 생긴다(선택) | S-06, S-07, S-08 |
+| ④ `status: raw` 측정 분석 | 필수 필드를 채우고 `raw_path`를 `raman/practice.csv`로 적은 Raman 측정 노트를 `POST /api/templates/render`로 만들고 곧바로 `POST /api/measurements/run {paths}`를 보낸다(자동 스캔은 새 노트를 10초 미룬다, `03` 3.2). 작업 뒤 `status`가 `processed`이고 `peak_position`, `peak_width`, `intensity_ratio`가 유한한 숫자다(`01` 8.3). 바뀐 frontmatter 키는 그 셋과 `status`, `quality`뿐이고(분석 출처는 노트에 쓰지 않는다, D-18) 본문 바이트는 그대로다. 플롯이 `{attachments}/Analysis_Plots/<노트 이름>.<플롯 이름>.png`에 있다. `[agent-snapshot] analyze <노트 이름>`과 `[agent] analyze <노트 이름> (batch <id>)` 커밋이 있고 뒤 커밋의 트레일러가 `Lsb-Origin: human_triggered`, `Lsb-Origin-Detail: plugin:raman_spectrum`이다. `GET /api/measurements/result`의 `last_run.outcome`이 `written`이다. 원본 CSV의 SHA-256이 실행 전과 같다. 안정 대기에서 자동 분석된 시드 Raman 2건도 같은 필드 조건을 만족하고 그 커밋의 `Lsb-Origin`은 `agent`다 | Tables 화면을 연 채로 측정 노트를 API로 만들면 행이 나타난다. 10초 안에 그 행의 "분석 실행"을 누르면 `ResultDrawer`의 플롯 `img`가 로드된다(`naturalWidth > 0`) | 플롯의 축과 단위가 맞다. 표시된 피크가 눈으로 본 위치와 맞다 | S-09, S-10 |
+| ⑤ 계보 `.canvas`, 교차 질의 | `PUT /api/profiles/active`로 `device-lineage-eln`으로 바꾸고 안정 대기를 한다. 그 사이 첫 틱이 시드의 `IV-gate` 런을 분석해 `Ic`, `Rn`, `IcRn`이 채워진다(`01` 9.5). `GET /api/canvas/file`의 내용을 그대로 `PUT`하면 볼트 쓰기가 0건이다. 노드 하나의 `x`를 바꿔 `PUT`하면 파일에서 그 값만 바뀌고 스키마 검증을 통과한다. `POST /api/canvas/export-lineage`의 결과가 검증을 통과한다. `GET /api/tables/presets`의 모든 프리셋이 오류 없이 실행되고 `top_icrn_short`의 첫 행이 6.3의 기대와 같다 | 캔버스 화면의 노드 수가 파일의 노드 수와 같다. 노드를 끌고 저장한 뒤 다시 열면 위치가 유지된다. 프리셋 표의 행 수가 API 결과와 같다 | 엣지와 그룹이 겹치지 않고 읽힌다. 표의 정렬과 필터가 기대대로 움직인다 | S-11, S-12, S-13 |
+| ⑥ 프로파일 전환, Git 롤백 | `computational-sim`으로 바꿨다가 `evidence-lab`으로 돌아온다. ⑤의 것을 포함한 세 번의 전환마다 직전에 볼트의 모든 `.md`, `.canvas` 파일의 SHA-256을 적어 두고 안정 대기 뒤에 비교한다. 없어지거나 옮겨진 파일이 없고, 해시가 달라진 파일은 새 프로파일의 시드 런 노트 하나(자동 분석)뿐이며 `evidence-lab`으로 돌아올 때는 0개다. 전환마다 템플릿과 프리셋 목록이 바뀌고, 세 프로파일 모두 `GET /api/templates`에 문헌, 개념, 프로젝트 템플릿이 있다(D-06). ④의 `batch_id`를 `GET /api/git/rollback/preview`로 본 뒤 `POST /api/git/rollback`하면 그 측정 노트가 분석 전 바이트로 돌아가고 `[rollback]` 커밋이 생긴다. 플롯 PNG는 남고(Git 제외 첨부, `02` 7.4) `GET /api/measurements/pending`에 그 노트가 `blocked: "rollback_hold"`로 나온다. ①의 노트는 그대로다 | 설정 화면에서 프로파일을 바꾸면 Quick-Capture 목록이 바뀐다. Overview의 스냅샷 목록에서 화면 ④의 배치를 골라 롤백 미리보기를 확인하고 실행하면 완료 알림이 뜬다 | 롤백 미리보기의 차이가 읽힌다. 전환 뒤 이전 프로파일의 항목이 화면에 남지 않는다 | S-14, S-15 |
+
+`develop.md`는 ③의 "추론 후보"를 화면에서 확인하라고 했지만 추론 후보는 Claude 호출이 있어야 생기고, 계층 2는 키 없이 돌며 Claude 주소는 고정이라(`04` 1.2) 대역 서버를 끼울 수 없다. 그래서 샘플 볼트에 대기 후보 한 건을 미리 넣어 검토와 승인 경로를 검증한다(6.3). Track B의 요청과 응답 검증은 계층 1의 모의 전송 테스트(`04` 4장)가, 실제 호출은 `live` 테스트와 사람용 체크리스트가 맡는다. (검토 필요)
+
+### 6.2 시나리오 밖의 종단 검사
+
+| 번호 | 검사 |
+|---|---|
+| P1 | `GET /api/capabilities`의 `tools.knap`, `tools.clip_bridge`, `tools.ppt_render`가 모두 참이고 `dev`가 거짓이다 |
+| P2 | `POST /api/approvals/suggest`가 409 `claude_disabled`다. 응답과 컨테이너 로그에 `sk-ant-`가 없다 |
+| P3 | `docker exec -i lsb-e2e python -m backend.mcp_server.server`가 `initialize`와 `tools/list`에 답하고 도구가 5개다. `/mcp`의 목록도 같다(`04` 5장) |
+| P4 | `Origin`이 없거나 `X-LSB-Request`가 없는 변경 요청이 거부되고, `Host: evil.example` 요청이 421이며, 어떤 응답에도 `Access-Control-*` 헤더가 없다. `GET /`의 응답에 CSP 헤더가 있다(`05` 2장) |
+| P5 | `docker compose port app 8080`의 출력이 `127.0.0.1:`로 시작한다 |
+| P6 | 이미지 안에 이름이 `.env`로 시작하는 파일이 없고 `docker history --no-trunc`의 출력에 `sk-ant-`가 없다 |
+| P7 | 컨테이너 프로세스의 uid가 0이 아니고, 볼트에 새로 생긴 파일의 소유자가 `PUID`다 |
+| P8 | 컨테이너 안에서 `/data/raw`와 `/data/ppt_watch`에 파일을 만들면 실패한다 |
+| P9 | 마지막에 실행한다. 노트 하나를 `PUT`으로 고친 직후 `docker compose down`을 하면 볼트의 마지막 커밋이 그 노트를 담은 `[human] edits (<n> files)`다(`02` 7.3의 종료 커밋). `lsb_state` 볼륨을 지우고 다시 띄워 안정 대기를 하면 색인이 다시 만들어지고 볼트의 HEAD와 모든 파일의 해시가 그대로다(`02` 8.2) |
+| P10 | 전체 실행이 끝난 뒤 앱 저장소의 `git status --porcelain`이 비어 있다. `sample_vault/` 안에 `.git`이 없다(D-27) |
+
+### 6.3 샘플 데이터 계약
+
+샘플 데이터는 테스트의 입력이자 README의 첫 화면이다. 식별자와 파일 이름은 `01`의 규칙을 따르고, 아래 수는 `test_sample_data.py`가 검사한다. (검토 필요)
+
+| 위치 | 반드시 있는 것 | 쓰는 곳 |
+|---|---|---|
+| `sample_vault/`의 공통 엔티티(D-06) | 프로젝트 허브 1(Mermaid 블록 1개, 수식 1개, 존재하는 노트로 가는 위키링크 3개 이상), 문헌 3(`literature_import` 2, 사람이 쓴 `literature` 1), 개념 3 | ①, ③ |
+| `sample_vault/`의 `evidence-lab` 노트 | 시료 2, 측정 4(Raman 3, PL 1. `status: raw`는 Raman 2뿐이다), 분석 1, 장비 1 | ②, ④, 프리셋 |
+| `sample_vault/`의 `device-lineage-eln` 노트 | 프로토콜 1, 플레이크 3, 스택 2, 소자 2(하나는 사망 원인이 적힌 상태), 쿨다운 2, 런 4, `{dashboards}`의 계보 `.canvas` 1개. `status: raw`인 런은 `kind: IV-gate` 1건뿐이고 그 소자의 `L`은 500 이상이다 | ⑤ |
+| `sample_vault/`의 `computational-sim` 노트 | 코드베이스 1, 프로토콜 1, 시스템 1, 입력 1, 런 2(`kind: md`, 하나는 `status: raw`), 분석 1 | ⑥ |
+| `sample_raw_data/` | 원본 경로 필드가 채워진 모든 시드 노트의 경로에 파일이 있다. `status: raw` 노트 넷의 CSV(`raman/` 2, `iv/` 1, `sim/` 1)는 `01` 8.3, 9.5, 10장의 플러그인 입력 형식이고 품질이 `ok`로 나온다. 어떤 노트도 가리키지 않는 `raman/practice.csv` 1개를 더 둔다 | ④, README |
+| `sample_ppt_watch/TBG/LabMeeting-261006.pptx` | 슬라이드 6장: 시료 ID 하나(덱 전체에서 유일한 대상 후보이고 측정 ID는 쓰지 않는다)와 개념 노트의 `[[이름]]`을 적은 슬라이드, `literature_import` 노트의 `title` 전체(20자 이상)를 그대로 적은 슬라이드, 숨김 슬라이드, 한글 본문 슬라이드, 시드 후보의 근거 문장이 있는 슬라이드, 어떤 노트와도 무관한 슬라이드. 프로젝트 폴더 이름 `TBG`는 (검토 필요) | ③ |
+| `sample_vault/`의 `{ppt_review}` | 위 덱의 다섯째 슬라이드와 개념 노트 하나를 잇는 대기 후보 1개(`decision: pending`, `link_method: llm_inferred`, `reason`이 "샘플 데이터"로 시작) | ③ |
+
+- 시드에는 가져오기 노트, 지식 노트, 점검 보고서를 넣지 않는다. 이 셋과 시드 `status: raw` 노트의 분석 결과는 첫 기동 뒤 몇 분 안에 워커가 만든다(5.4의 안정 대기).
+- 시드 후보의 `slide_hash`, `content_hash`, `source_sha256`, `body_sha256`과 파일 경로는 `make_sample_deck.py`가 `03`의 함수로 계산해 쓴다. `.pptx`는 다시 만들 때마다 바이트가 달라지므로 커밋된 파일이 기준이고, 스크립트는 덱 내용을 바꿀 때만 실행해 시드 후보를 함께 다시 쓴다. `test_seed_candidate_survives_sample_deck_import`가 임시 볼트에 시드를 복사하고 샘플 덱을 가져온 뒤 후보가 `pending`, `invalidated: false`로 남는지 확인한다.
+- `top_icrn_short`의 첫 행이 될 소자(`L`이 500 미만이고 `IcRn`이 채워진 런을 가진 소자)는 `test_sample_data.py`에 이름으로 적는다. `status: raw`인 런의 소자는 이 프리셋의 조건 밖이라 결과가 자동 분석의 시점에 좌우되지 않는다.
+
+## 7. 마일스톤과 Git 작업 방식
+
+완료 조건의 명령은 모두 종료 코드 0이어야 한다. 앞 단계의 조건은 뒤 단계에서도 계속 통과해야 한다.
+
+| 단계 | 브랜치 | 범위와 산출물 | 완료 조건 |
+|---|---|---|---|
+| 1 | `step-1-skeleton` | 1장의 최상위 파일, `pyproject.toml`, `requirements*.in`과 컴파일 결과, `backend/node_tools/`와 lockfile, 빈 Vite 앱, `config/rules.yaml`, 프로파일 3종(`profile.yaml`, 템플릿, 플러그인), `sample_vault/`, `sample_raw_data/`, 샘플 덱과 생성 스크립트 | 3장 1)·2)의 설치 명령, `ruff check .`, `black --check .`, `pytest backend/tests/test_builtin_templates.py backend/tests/test_sample_data.py`(모든 템플릿의 `knap validate`, 샘플 노트의 YAML 파싱, 샘플 `.canvas`의 스키마 검증), `npm --prefix frontend run build` |
+| 2 | `step-2-core` | `02` 전부, `profile_loader.py`와 `plugin_api.py`(`01`), `knap_runner.py`, `clip-bridge.mjs`, `jsoncanvas.py`, `claude_client.py`, 첫 기동의 시드 복사와 저장소 초기화, 이 범위의 라우터 | `pytest backend/tests`. `develop.md` Step 2의 네 항목(에이전트의 삭제·`@citekey.md` 쓰기·사람 수정본 덮어쓰기 차단, 사람 편집 허용과 스냅샷, `.canvas` 왕복, `knap validate`·`render`)과 `test_vault_writes_only_through_writer`, 바이트 동일성 코퍼스, 5.3의 벡터가 포함된다 |
+| 3 | `step-3-workers` | `03` 전부, `04` 전부, 나머지 라우터 | `pytest backend/tests`. 로컬 실행으로 `GET /api/health`가 200이고 `python -m backend.mcp_server.server`가 `tools/list`에 답한다 |
+| 4 | `step-4-frontend` | `06` 전부 | 8장 `frontend` 작업의 명령 전부(`frontend/`에서). 백엔드가 `frontend/dist`를 서빙해 `GET /`가 200이다 |
+| 5 | `step-5-docker` | `Dockerfile`, compose 두 파일, `.dockerignore`, `e2e/`, `docs/manual-checklist.md`, `docs/presentation/numbers.md`와 `shots/` | `docker compose build`, `dev` 이미지 안의 `pytest backend/tests -m requires_soffice`(건너뜀 0건), `pytest e2e -m e2e`, `pytest e2e -m ui`, 4.1의 확인 표가 모두 채워짐. 체크리스트는 사람이 확인한 항목과 아직 확인하지 않은 항목을 단계 보고에 나눠 적고, 확인을 기다리느라 멈추지 않는다(D-28, 개요 9장) |
+| 6 | `step-6-docs` | `README.md`, `CLAUDE.md`, `LICENSE`(MIT), `.github/workflows/ci.yml`, `develop.md`와 `schema.md`의 이동, push 명령과 동료용 체크리스트 보고, `develop.md`의 최종 보고 네 항목 | 8장의 모든 명령이 로컬에서 통과한다. 새로 복제한 폴더에서 README의 3분 시작을 그대로 따라 해 `GET /api/health`가 200이다. `git status --porcelain`이 비어 있고 `git log -p -S"sk-ant-"`의 출력이 없다 |
+| 7 | `step-7-presentation` | Figma Slides 덱, 확정한 `docs/presentation/outline.md` | 덱의 모든 숫자가 `numbers.md`에 있고, 모든 화면 캡처가 `shots/`에 있으며, 10.2~10.4의 규칙에서 벗어난 슬라이드가 없다. 구성안과 서식은 10장의 기본값으로 만든다(개요 9장 6) |
+
+`develop.md`는 시드 부트스트랩을 Step 1에 두었지만 `VaultWriter`와 `GitSnapshotManager`가 있어야 하므로 Step 2로 옮긴다. Step 1에서는 시드의 내용만 만든다.
+
+- `main`의 첫 커밋은 명세 문서(`develop.md`, `schema.md`, `docs/superpowers/specs/`)를 올리는 `docs:` 커밋이다. 단계 브랜치는 그 위에서 시작한다.
+- 단계마다 구현 계획을 따로 쓰고 브랜치에서 작업한다. 완료 조건을 통과한 뒤 `git merge --no-ff`로 `main`에 병합한다. 라우터는 그 기능을 구현하는 단계에서 함께 만든다.
+- 커밋 메시지는 Conventional Commits(`feat`, `fix`, `refactor`, `test`, `docs`, `chore`)이고 본문에 이유를 적는다. 한 커밋은 한 가지 변경만 담는다. 볼트 저장소의 접두어(`[agent]` 등, D-10)는 앱 저장소에 쓰지 않는다.
+- 사용자가 요청하기 전에는 push하지 않는다. 강제 push, rebase, 이미 병합한 커밋의 수정은 하지 않는다.
+- `develop.md` Step 6의 "깔끔한 초기 커밋"은 단계별 병합 기록과 함께 둘 수 없다. 기록을 다시 쓰지 않고, 처음부터 위 규칙으로 커밋을 정돈해 두는 것으로 대신한다.
+
+## 8. CI (`.github/workflows/ci.yml`)
+
+`main`으로의 push와 pull request에서 돈다. 권한은 `contents: read`이고 비밀 값은 쓰지 않는다. `ANTHROPIC_API_KEY`는 어느 작업에서도 설정하지 않는다.
+
+| 작업 | 환경 | 실행하는 것 |
+|---|---|---|
+| `backend` | `ubuntu-latest`, `uv`, Python 3.11, Node 24 | `uv venv --python 3.11` → `uv pip sync backend/requirements.txt backend/requirements-dev.txt` → `npm ci --ignore-scripts --prefix backend/node_tools` → `ruff check .` → `black --check .` → `pytest backend/tests -rs` → 3장 5)의 두 명령을 다시 실행한 뒤 `git diff --exit-code backend/requirements.txt backend/requirements-dev.txt` |
+| `frontend` | `ubuntu-latest`, Node 24 | `frontend/`에서 `npm ci --ignore-scripts` → `npx tsc --noEmit` → `npm run lint` → `npx prettier --check .` → `npm test` → `npm run build` |
+| `docker` | `ubuntu-latest`(amd64), `backend`와 `frontend`가 통과한 뒤 | `docker compose build` → `docker build --target dev -t lsb-dev .` → `docker run --rm lsb-dev pytest backend/tests -m requires_soffice -rs` → `.venv` 준비와 `playwright install --with-deps chromium` → `pytest e2e -m e2e` → `pytest e2e -m ui` → `data/e2e/shots/`를 아티팩트로 올린다 |
+
+- `docker` 작업은 Linux에서 root가 아닌 uid와 바인드 마운트로 돌기 때문에 6.2의 P7을 실제 소유권으로 검사한다. arm64 빌드는 Step 5의 로컬 실행이 맡는다.
+- 6.2의 P6(이미지에 `.env` 없음)과 P10(저장소가 깨끗함)은 `pytest e2e -m e2e` 안에 있어 따로 단계를 두지 않는다. `develop.md`가 요구한 "pytest, 프런트엔드 타입 검사와 빌드, docker build 검증"은 세 작업에 그대로 들어 있다.
+
+## 9. 문서 구성
+
+### 9.1 `README.md`
+
+| 절 | 내용 |
+|---|---|
+| 소개 | 무엇을 하는 앱인지 세 문장, 화면 캡처 한 장(S-01) |
+| 3분 시작 | 필요한 것(Docker와 compose v2, git). `git clone` → `cp .env.example .env` → `mkdir -p data/vault data/user_profiles` → `docker compose up -d --build` → `http://localhost:8080`. 첫 기동 뒤 몇 분 안에 샘플 측정 2건의 분석과 샘플 덱 가져오기가 자동으로 끝난다는 안내. 샘플 볼트에서 해 볼 일 다섯 가지(노트 편집, Quick-Capture, `raman/practice.csv`로 새 측정 노트를 만들어 분석, PPT 후보 승인, 계보 보기). 첫 빌드 시간은 `numbers.md`의 N-11로 적는다 |
+| 내 데이터 연결 | `.env`의 네 경로(실제 데이터는 절대 경로로 적는다, 2장), 원본과 PPT 폴더가 읽기 전용이라는 점, PPT는 감시 폴더의 프로젝트별 하위 폴더에 둔다는 점(D-16), `raw_path`를 원본 루트 기준 상대 경로로 적는 규칙(D-13), `PUID`와 `PGID`, 이미 쓰던 Obsidian 볼트의 편입 절차(`02` 8.3) |
+| 동료 온보딩: 내 프로파일로 5분 안에 시작 | ① 복제와 `.env` ② 설정 화면에서 내장 프로파일 복제 ③ `data/user_profiles/<id>/profile.yaml`에서 엔티티, 폴더, 필드 고치기 ④ 설정 화면의 검증 결과를 보고 활성화 ⑤ Quick-Capture로 첫 노트. 프로파일의 `plugins/*.py`는 앱과 같은 권한으로 실행되므로 신뢰하는 사람의 프로파일만 설치하라는 경고(`01` 11장) |
+| 화면 안내 | 일곱 화면과 명령 팔레트를 화면마다 한 단락으로 |
+| Claude와 MCP | 키 설정(선택)과 키가 없을 때 꺼지는 기능, `04` 5.5의 연결 명령 세 개, 읽기 전용 도구 다섯 개 |
+| Obsidian과 함께 쓰기 | 같은 폴더를 Obsidian으로 열 수 있다는 점. obsidian-skills 설치 명령 두 줄: `claude plugin marketplace add obsidianmd/obsidian-skills`, `claude plugin install obsidian@obsidian-skills --scope project`. 첫 명령은 등록만 하므로 둘 다 필요하다 |
+| obsidian-headless(선택, 호스트 쪽 도구) | 이미지에 넣지 않는 이유(라이선스 표기가 UNLICENSED, 공개 베타, Sync 구독 필요, 네이티브 모듈). 호스트 명령 `npm install -g obsidian-headless` → `ob login` → `ob sync-list-remote` → `ob sync-setup --vault "<이름>" --path "$VAULT_PATH" --device-name lab-second-brain` → `ob sync --path "$VAULT_PATH" --continuous`. 주의: 먼저 백업한다, 같은 기기에서 데스크톱 Sync와 함께 돌리지 않는다, `.git`과 `.labsb`는 동기화되지 않는다, `.canvas`는 나중 수정이 이긴다, 동기화하는 기기끼리 볼트 Git을 push·pull하지 않는다 |
+| 아키텍처 | 구성 그림 한 장(Mermaid), 구성요소 표, Obsidian 공개 도구 네 가지(JSON Canvas, knap, pele, defuddle)를 쓰는 위치, 보안 경계(루프백 게시, 읽기 전용 마운트, 쓰기 경로 하나) |
+| 백업과 복구 | 볼트 Git의 스냅샷과 롤백, 호스트 git은 `log`, `diff`, `push`에만 쓴다는 규칙(`02` 7.1), 상태 볼륨은 지워도 된다는 점, 슬라이드 PNG와 플롯은 볼트 Git에 들어가지 않는다는 점(개요 9장 2) |
+| 개발 | 3장의 명령 블록, 테스트 계층, 종단 테스트 실행 방법 |
+| 문제 해결 | 포트 충돌(`APP_PORT`), 권한(`PUID`), 변경이 늦게 보임(`WATCH_MODE=poll`), 슬라이드 그림 없음(설정 화면의 도구 상태), `VAULT_PATH` 오류 문구, `docker compose config` 출력에 키가 보인다는 경고 |
+| 라이선스 | MIT. 묶어 배포하는 도구의 라이선스 목록 |
+
+obsidian-headless는 `develop.md`가 통합 대상으로 들었지만 위 이유로 앱이 호출하지 않는다. README의 안내가 통합의 전부다.
+
+### 9.2 `CLAUDE.md`(저장소 루트)
+
+이 저장소에서 일하는 Claude Code가 읽는 규칙이다. 60줄을 넘기지 않고 다음 순서로 쓴다.
+
+1. **기준 문서**: 명세의 위치와, 코드와 명세가 다르면 명세를 먼저 고친다는 규칙.
+2. **명령**: 3장의 설치, 실행, 검사 명령.
+3. **지켜야 하는 규칙**: 볼트 파일은 `VaultWriter`로만 쓴다(D-03). 현재 시각은 `now_local()`로만 얻는다. 폴더는 고정 경로가 아니라 역할로 부른다. frontmatter는 줄 단위 패처로만 고친다. 자식 프로세스는 `run_tool`로만 실행한다. Node 도구를 전역에 설치하지 않는다.
+4. **형식 규칙과 obsidian-skills**: Obsidian Markdown, Bases, JSON Canvas, knap 템플릿, defuddle을 다룰 때는 `obsidian:obsidian-markdown`, `obsidian:obsidian-bases`, `obsidian:json-canvas`, `obsidian:knap`, `obsidian:defuddle` 스킬을 먼저 읽는다. `obsidian:obsidian-cli`는 데스크톱 앱이 있어야 해서 쓰지 않는다. 설치 명령은 README와 같다.
+5. **테스트**: 이름 규칙, 새 함수마다 테스트 하나, 네트워크 금지, 적합성 벡터는 한 벌.
+6. **Git**: Conventional Commits, 단계 브랜치, 요청 없이는 push하지 않는다.
+7. **손대지 않는 것**: `.env`, `data/`, `backend/requirements*.txt`(컴파일로만 바꾼다), `sample_ppt_watch/*.pptx`(스크립트로만 다시 만든다).
+
+## 10. 발표자료 준비 (Step 7, D-32)
+
+덱은 Figma Slides로 만들고 한국어, 16:9, 1920×1080이다. 파일은 사용자의 팀 Drafts에 두고(개요 9장 6, 검토 필요) 분량은 참고 발표자료와 비슷하게 맞춘다. 사용자의 이전 덱이 볼트 설계를 소개한 방식(표지, 목차, 번호 붙은 섹션, 요약)으로 이 앱을 소개한다. 모든 본문 슬라이드는 섹션 태그, 쪽 번호, 출처 줄, "주제: 주장" 형식의 제목, 한 줄 리드, 그리고 카드·표·번호 단계 중 하나를 가진다. 서식은 장식 없이 글자의 크기와 굵기, 가는 선으로만 구분한다.
+
+### 10.1 구성안 (검토 필요)
+
+| # | 섹션 | 제목 | 목적 | 레이아웃 |
+|---|---|---|---|---|
+| 1 | — | Lab Second Brain Web: 브라우저에서 쓰는 연구 노트 | 표지. 제목, 발표자, 날짜 | L1 |
+| 2 | — | 목차 | 네 섹션과 쪽 번호 | L2 |
+| 3 | 01 배경과 원칙 | 배경: 볼트 설계는 있었지만 쓰는 환경이 사람마다 달랐다 | 이전 발표 뒤에 남은 문제(설치, 플러그인, 스크립트 의존) | L3 |
+| 4 | 01 | 목표: 명령 한 줄로 띄우고 브라우저 하나로 쓴다 | 요구 다섯 가지(로컬 우선, Obsidian 호환, 프로파일 교체, AI는 제안만, 되돌릴 수 있음) | L3 |
+| 5 | 01 | 공통 원칙: 사람이 쓴 것은 AI가 덮어쓰지 않는다 | 세 주체와 정책 표의 요약 | L4 |
+| 6 | 02 구조 | 구성: 컨테이너 하나와 폴더 넷 | 브라우저, 앱, 볼트, 원본, PPT, 상태의 관계 | L6 |
+| 7 | 02 | 도구: Obsidian 공개 도구 네 가지를 그대로 쓴다 | JSON Canvas, knap, pele, defuddle이 쓰이는 자리 | L4 |
+| 8 | 02 | 볼트 구조: 폴더는 역할로 부른다 | 역할 목록과 `evidence-lab`의 실제 폴더 | L4 |
+| 9 | 02 | 프로파일: 연구 분야는 폴더 하나로 바꾼다 | 프로파일 팩의 구성과 내장 세 가지의 비교 | L4 |
+| 10 | 02 | 안전장치: 모든 쓰기는 한 길로 지나간다 | 정책 확인 → 스냅샷 → 쓰기 → 감사 기록 → 커밋 | L5 |
+| 11 | 03 기능 | 작업 공간: 쓰면서 그림과 링크를 바로 본다 | 편집기, Mermaid, 위키링크 | L7 |
+| 12 | 03 | Quick-Capture: 양식에서 노트가 만들어진다 | 템플릿, 폼, 생성된 노트 | L7 |
+| 13 | 03 | 측정 분석: 원본은 읽기만 하고 결과만 적는다 | 분석 전 노트 → 플러그인 → 플롯과 YAML | L7 |
+| 14 | 03 | PPT 수집: 발표자료가 슬라이드 단위 근거가 된다 | 감시, 해시, PNG, 가져오기 노트 | L7 |
+| 15 | 03 | 지식 연결: 확실한 것은 자동으로, 추론은 승인으로 | 두 트랙과 승인 화면 | L7 |
+| 16 | 03 | 계보와 교차 질의: 소자 하나에서 원재료까지 따라간다 | 계보 그래프, `.canvas`, 프리셋 표 | L7 |
+| 17 | 03 | 되돌리기: AI의 작업은 묶음 단위로 되돌린다 | 스냅샷 목록과 롤백 미리보기 | L7 |
+| 18 | 03 | AI의 역할: 읽고 제안하되 고치지 않는다 | 인용이 붙는 답변, 읽기 전용 MCP 도구, 키 없는 모드 | L4 |
+| 19 | 03 | 사용 예: 측정 하나가 발표 슬라이드와 이어지기까지 | 다섯 단계의 흐름 | L5 |
+| 20 | 04 검증과 확장 | 검증: 여섯 시나리오를 컨테이너에서 자동으로 확인했다 | 6.1 표의 요약과 테스트 수 | L4 |
+| 21 | 04 | 확장: 동료는 프로파일을 복제해 5분 안에 시작한다 | 온보딩 다섯 단계 | L5 |
+| 22 | 04 | 한계: 하지 않은 것을 분명히 한다 | Zotero 직접 연동과 원격 접속을 뺀 이유, 확인하지 못한 항목 | L3 |
+| 23 | — | 요약 | 주장 세 줄 | L8 |
+
+### 10.2 글자 규칙 (검토 필요)
+
+크기는 1920×1080 화면의 px이다. 글꼴은 본문 `Noto Sans KR`, 식별자와 코드 `JetBrains Mono` 한 가지씩만 쓴다.
+
+| 분류 | 크기 | 굵기 | 줄 높이 | 쓰는 곳 |
+|---|---|---|---|---|
+| 대제목 | 96 | Bold(700) | 110% | 표지 제목, 요약 슬라이드의 세 줄 |
+| 중제목 | 56 | Bold(700) | 120% | 각 슬라이드의 제목 |
+| 소제목 | 36 | SemiBold(600) | 130% | 카드 제목, 표 머리글, 단계 이름, 목차 항목 |
+| 본문 | 28 | Regular(400) | 150% | 리드 문장, 카드 본문, 표 셀, 단계 설명 |
+| 캡션 | 20 | Regular(400) | 140% | 섹션 태그, 쪽 번호, 출처 줄, 캡처 설명 |
+
+다섯 가지 밖의 크기와 굵기는 쓰지 않는다. 강조는 굵기를 바꾸지 않고 강조색으로 한다. 한 슬라이드의 본문은 9줄을 넘기지 않고, 넘으면 슬라이드를 나눈다.
+
+### 10.3 선, 간격, 색
+
+- **영역**: 슬라이드를 머리(섹션 태그와 쪽 번호), 제목(제목과 리드), 본문, 바닥(출처 줄)의 네 영역으로 나눈다. 영역 사이에는 전체 폭의 1 px 선을 긋는다.
+- **여백과 간격**: 좌우 96, 위 64, 아래 56. 본문은 12단 격자(단 사이 24)에 맞춘다. 간격은 8, 16, 24, 48, 96만 쓴다.
+- **카드**: 배경, 테두리 상자, 그림자, 둥근 모서리를 쓰지 않는다. 카드는 위쪽 1 px 선, 소제목, 본문으로 이루어지고 카드 사이는 48을 띄운다.
+- **표**: 가로 선만 쓴다. 머리글 아래는 글자색 1 px, 행 사이는 선색 1 px이다. 세로 선과 줄무늬 배경은 쓰지 않는다. 숫자 열만 오른쪽으로 맞춘다.
+- **번호 단계**: 번호는 소제목 서식의 숫자이고 원이나 화살표 도형을 쓰지 않는다. 단계 사이는 세로 1 px 선으로 나눈다.
+- **색**: 배경 `#FFFFFF`, 글자 `#1A1A1A`, 보조 글자 `#6B6B6B`, 선 `#D0D0D0`, 강조색 하나 `#1F5FBF`. 강조색은 슬라이드마다 한 곳(주장의 핵심 낱말, 표의 한 행, 캡처 위의 사각형 하나)에만 쓴다. (검토 필요)
+- **화면 캡처**: 1 px 선색 테두리를 두르고 비율을 바꾸지 않는다. 그림자와 기기 틀을 쓰지 않는다. 캡처 아래에 캡션 한 줄을 둔다.
+- **쓰지 않는 것**: 그라데이션, 아이콘 장식, 배경 그림, 이모지, 애니메이션, 가운데 정렬(표지 제외).
+
+### 10.4 레이아웃
+
+| 번호 | 이름 | 구성 |
+|---|---|---|
+| L1 | 표지 | 대제목, 본문 한 줄(부제), 캡션(발표자, 날짜). 선 하나 |
+| L2 | 목차 | 섹션 번호와 이름(소제목), 쪽 번호(캡션)를 한 줄씩 |
+| L3 | 카드 | 2~4열의 카드 |
+| L4 | 표 | 전체 폭의 표 하나. 최대 7행 |
+| L5 | 번호 단계 | 가로로 3~5단계 |
+| L6 | 그림 | 왼쪽 8단에 구성 그림(선과 글자만), 오른쪽 4단에 설명 |
+| L7 | 캡처와 설명 | 왼쪽 8단에 화면 캡처, 오른쪽 4단에 번호 붙은 설명 세 개 이하 |
+| L8 | 요약 | 대제목 서식의 세 줄 |
+
+### 10.5 Step 5에서 모을 화면 캡처
+
+계층 3이 6.1의 흐름 중에 찍는다. 모두 샘플 볼트, 밝은 화면, 1600×900에 배율 2다. 화면 이름은 `develop.md`의 일곱 화면이다.
+
+| 번호 | 화면 | 상태 | 슬라이드 |
+|---|---|---|---|
+| S-01 | Overview | 샘플 볼트로 처음 뜨고 안정 대기가 끝난 상태 | README |
+| S-02 | Settings(`env` 탭) | 도구 세 가지가 모두 사용 가능, 호스트 경로 네 개가 보임 | 6 |
+| S-03 | Workspace | 프로젝트 노트, 편집기와 미리보기가 나란히, Mermaid 그림이 보임 | 11 |
+| S-04 | Workspace | 위키링크로 이동한 측정 노트, 백링크 패널이 열림 | 11 |
+| S-05 | Workspace 위의 Quick-Capture 창 | 측정 템플릿의 폼을 채운 상태(만들기 전) | 12 |
+| S-06 | Workspace | PPT 가져오기 노트, 슬라이드 PNG가 보임 | 14 |
+| S-07 | Approvals | 대기 후보 1건, 슬라이드 그림과 근거 문장이 보임(승인 전) | 15 |
+| S-08 | Workspace | 승인 뒤의 지식 노트, 연결 3건 | 15 |
+| S-09 | Tables | 새로 만든 `status: raw` 측정 행과 "분석 실행" 버튼(누르기 전) | 13 |
+| S-10 | Workspace | 분석 뒤의 측정 노트, 플롯과 채워진 YAML | 13 |
+| S-11 | Lineage | `device-lineage-eln`, 소자 하나를 원재료까지 추적한 상태 | 16 |
+| S-12 | Lineage | 계보 `.canvas`를 열고 노드 하나를 선택한 상태 | 16 |
+| S-13 | Tables | `top_icrn_short` 프리셋의 결과 | 16 |
+| S-14 | Settings(`profiles` 탭) | 프로파일 세 가지와 복제 버튼 | 9, 21 |
+| S-15 | Overview | 스냅샷 목록과 롤백 미리보기 대화상자 | 17 |
+| S-16 | Assistant | 인용이 붙은 답변. 키가 있어야 하므로 사람이 찍는다 | 18 |
+| S-17 | 명령 팔레트 | 열린 상태, 검색어 한 낱말 | 12, 19 |
+
+### 10.6 Step 5에서 모을 숫자
+
+덱에 쓰는 숫자는 모두 `docs/presentation/numbers.md`에 값, 얻은 명령, 날짜, 앱 저장소의 커밋 해시와 함께 적는다. 덱의 출처 줄은 이 번호를 가리킨다. 재지 않은 숫자는 덱에 쓰지 않는다.
+
+| 번호 | 숫자 | 얻는 방법 | 슬라이드 |
+|---|---|---|---|
+| N-01 | 백엔드 테스트의 통과 수와 전체 수 | `pytest backend/tests`의 마지막 줄 | 20 |
+| N-02 | 프런트엔드 테스트의 통과 수 | `npm test`의 요약 | 20 |
+| N-03 | 종단 테스트와 화면 스모크의 통과 수 | `pytest e2e -m e2e`, `pytest e2e -m ui` | 20 |
+| N-04 | 적합성 벡터의 통과 수(OFM 77, 캔버스 유효 22와 무효 34) | 5.3의 테스트 | 7, 20 |
+| N-05 | 이미지 크기(arm64, amd64) | `docker image inspect -f '{{.Size}}' lab-second-brain-web:local` | 6 |
+| N-06 | 시작부터 준비까지 걸린 시간 | `docker compose up -d --wait`의 소요 시간 | 6 |
+| N-07 | 샘플 볼트의 노트 수, 색인을 처음부터 다시 만드는 데 걸린 시간 | 안정 대기 뒤 호스트 볼트의 `.md` 파일 수, P9에서 기동부터 `index: ready`까지 잰 시간 | 8 |
+| N-08 | 샘플 덱의 슬라이드 수, Track A 연결 수, 후보 수, 첫 기동부터 안정 대기가 끝날 때까지 걸린 시간 | ③의 결과, 5.4의 픽스처가 잰 시간 | 14, 15 |
+| N-09 | 측정 분석 1건의 소요 시간과 채워진 필드 수 | ④의 `GET /api/measurements/result`의 `last_run.duration_ms`와 `fields` | 13 |
+| N-10 | 롤백 한 번이 되돌린 파일 수와 소요 시간 | ⑥의 `RollbackResult.reverted`의 길이, 요청에 걸린 시간 | 17 |
+| N-11 | 새로 복제한 폴더에서 첫 화면까지 걸린 시간(이미지 빌드 포함, 이미지가 있을 때) | README의 3분 시작을 그대로 수행 | 21 |
