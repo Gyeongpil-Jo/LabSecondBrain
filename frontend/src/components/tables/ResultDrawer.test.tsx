@@ -13,6 +13,7 @@ const analysis: AnalysisBlock = {
   stateField: 'status',
   pendingValue: 'raw',
   doneValue: 'processed',
+  qualityField: 'quality',
 }
 const measurementRow: TableRow = {
   path: PATH,

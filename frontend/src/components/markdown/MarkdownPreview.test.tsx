@@ -6,7 +6,7 @@ import { previewPipeline } from '@/components/markdown/pipeline'
 import { rehypeCallouts } from '@/components/markdown/rehypeCallouts'
 import { rehypeWikilinks } from '@/components/markdown/rehypeWikilinks'
 import { getUi, initUi } from '@/lib/store'
-import { bindNavigation, workspaceUrl } from '@/nav'
+import { bindNavigation, workspaceUrl, type NavigationTarget } from '@/nav'
 import { json, mockApi } from '@/test/api'
 
 const NOTE = `---
@@ -270,6 +270,34 @@ describe('MarkdownPreview pipeline', () => {
     expect(onOpenNote).toHaveBeenCalledWith('Protocol v2', 'Etch step')
     spy.mockRestore()
   })
+
+  it('test_preview_scroll_target_scrolls_to_heading_once_per_key', () => {
+    const scrolled: string[] = []
+    const spy = vi.spyOn(Element.prototype, 'scrollIntoView').mockImplementation(function (this: Element) {
+      scrolled.push(`${this.tagName}:${this.textContent ?? ''}`)
+    })
+    const source = '# Title\n\nIntro mentions Result.\n\n## Result\n\nText.\n\n## Result\n'
+    const { rerender } = render(
+      <MarkdownPreview source={source} variant="note" scrollTarget={{ heading: ' Result ', key: 'k1' }} />,
+    )
+    expect(scrolled).toEqual(['H2:Result'])
+    // Typing in the note does not scroll again for the same request.
+    rerender(
+      <MarkdownPreview source={`${source}\nmore`} variant="note" scrollTarget={{ heading: 'Result', key: 'k1' }} />,
+    )
+    expect(scrolled).toHaveLength(1)
+    // A new request (another click on the link) scrolls again.
+    rerender(<MarkdownPreview source={source} variant="note" scrollTarget={{ heading: 'Title', key: 'k2' }} />)
+    expect(scrolled).toEqual(['H2:Result', 'H1:Title'])
+    spy.mockRestore()
+  })
+
+  it('test_preview_scroll_target_without_matching_heading_does_nothing', () => {
+    const spy = vi.spyOn(Element.prototype, 'scrollIntoView')
+    render(<MarkdownPreview source={'# Other'} variant="note" scrollTarget={{ heading: 'Missing', key: 'k1' }} />)
+    expect(spy).not.toHaveBeenCalled()
+    spy.mockRestore()
+  })
 })
 
 describe('MarkdownPreview link resolution', () => {
@@ -309,6 +337,22 @@ describe('MarkdownPreview link resolution', () => {
     fireEvent.click(links(plain.container)[0] as HTMLAnchorElement)
     await waitFor(() => expect(api.calls('GET /api/notes/resolve')).toHaveLength(3))
     expect(api.calls('GET /api/notes/resolve')[2]?.query.get('from')).toBeNull()
+    unbind()
+  })
+
+  it('test_preview_default_open_passes_link_heading_to_workspace', async () => {
+    const navigate = vi.fn<NavigationTarget['navigate']>()
+    const unbind = bindNavigation({ navigate })
+    mockApi({ 'GET /api/notes/resolve': json({ path: '10_Samples/S-001.md', ambiguous: false }) })
+    const { container } = render(<MarkdownPreview source={'[[S-001#Result]] and [[S-001#^b1]]'} variant="note" />)
+    const [heading, block] = links(container)
+    fireEvent.click(heading as HTMLAnchorElement)
+    await waitFor(() =>
+      expect(navigate).toHaveBeenCalledWith(workspaceUrl('10_Samples/S-001.md'), { state: { heading: 'Result' } }),
+    )
+    fireEvent.click(block as HTMLAnchorElement)
+    await waitFor(() => expect(navigate).toHaveBeenCalledTimes(2))
+    expect(navigate).toHaveBeenLastCalledWith(workspaceUrl('10_Samples/S-001.md'))
     unbind()
   })
 })

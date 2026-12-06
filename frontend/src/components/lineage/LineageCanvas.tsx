@@ -30,9 +30,20 @@ export type LineageCanvasProps = {
   positions: Readonly<Record<string, XY>>
   selected: string | null
   highlight: Lineage | null
-  onSelect: (path: string | null) => void
-  /** A drag ended; positions stay in memory until the filter changes. */
+  /** A node or the empty pane was clicked; never called when readOnly. */
+  onSelect?: (path: string | null) => void
+  /** A drag ended; positions stay in memory until the filter changes. Never called when readOnly. */
   onNodeMoved?: (path: string, position: XY) => void
+  /**
+   * A view only (the Tables lineage preset, 06 9.3): nodes cannot be dragged, connected or selected,
+   * and clicks change nothing. Panning and zooming still work. The given selection and highlight are drawn.
+   */
+  readOnly?: boolean
+}
+
+/** Changes a read-only canvas still applies: React Flow's own measurements, never moves or selections. */
+function isMeasurement(change: NodeChange<EntityNode>): boolean {
+  return change.type === 'dimensions'
 }
 
 export function edgeId(edge: { source: string; target: string; field: string }): string {
@@ -57,7 +68,15 @@ export function lineageEdges(graph: Pick<LineageGraph, 'nodes' | 'edges'>, highl
     })
 }
 
-export function LineageCanvas({ graph, positions, selected, highlight, onSelect, onNodeMoved }: LineageCanvasProps) {
+export function LineageCanvas({
+  graph,
+  positions,
+  selected,
+  highlight,
+  onSelect,
+  onNodeMoved,
+  readOnly = false,
+}: LineageCanvasProps) {
   const t = useT()
   const language = useLanguage()
   const colorMode = useColorMode()
@@ -88,8 +107,11 @@ export function LineageCanvas({ graph, positions, selected, highlight, onSelect,
     })),
   )
   const onNodesChange = useCallback(
-    (changes: NodeChange<EntityNode>[]) => setNodes((current) => applyNodeChanges(changes, current)),
-    [],
+    (changes: NodeChange<EntityNode>[]) => {
+      const applied = readOnly ? changes.filter(isMeasurement) : changes
+      if (applied.length > 0) setNodes((current) => applyNodeChanges(applied, current))
+    },
+    [readOnly],
   )
 
   const shownNodes = useMemo<EntityNode[]>(
@@ -115,9 +137,11 @@ export function LineageCanvas({ graph, positions, selected, highlight, onSelect,
         edges={shownEdges}
         nodeTypes={nodeTypes}
         onNodesChange={onNodesChange}
-        onNodeClick={(_event, node) => onSelect(node.id)}
-        onNodeDragStop={(_event, node) => onNodeMoved?.(node.id, node.position)}
-        onPaneClick={() => onSelect(null)}
+        onNodeClick={readOnly ? undefined : (_event, node) => onSelect?.(node.id)}
+        onNodeDragStop={readOnly ? undefined : (_event, node) => onNodeMoved?.(node.id, node.position)}
+        onPaneClick={readOnly ? undefined : () => onSelect?.(null)}
+        nodesDraggable={!readOnly}
+        elementsSelectable={!readOnly}
         nodesConnectable={false}
         edgesReconnectable={false}
         deleteKeyCode={null}

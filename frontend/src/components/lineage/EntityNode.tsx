@@ -1,6 +1,7 @@
 import { Handle, Position, type Node, type NodeProps } from '@xyflow/react'
 import type { CanvasPresetColor } from '@/api/types'
-import { StatusBadge } from '@/components/lineage/StatusBadge'
+import { StatusBadge } from '@/components/common/StatusBadge'
+import { useT } from '@/i18n'
 
 /** One lineage note in the graph (06 8.1). */
 export type EntityData = {
@@ -19,6 +20,7 @@ export type EntityNode = Node<EntityData, 'entity'>
 
 /** Read-only card: name, title, type label and status badge; target on the left, source on the right. */
 export function EntityNodeView({ data }: NodeProps<EntityNode>) {
+  const t = useT()
   return (
     <div
       data-testid="entity-node"
@@ -35,7 +37,7 @@ export function EntityNodeView({ data }: NodeProps<EntityNode>) {
       <div className="line-clamp-2 min-h-0 flex-1 text-sm text-muted">{data.title}</div>
       <div className="flex items-center justify-between gap-2">
         <span className="truncate text-xs text-muted">{data.typeLabel}</span>
-        <StatusBadge status={data.status} color={data.color} />
+        <StatusBadge status={data.status} color={data.color} emptyLabel={t('lineage.statusNone')} />
       </div>
       <Handle type="source" position={Position.Right} isConnectable={false} />
     </div>

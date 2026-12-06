@@ -4,44 +4,20 @@ import { useNavigate } from 'react-router'
 import { listAuditReports, getAuditSummary } from '@/api/audit'
 import { keys } from '@/api/keys'
 import { getProfile } from '@/api/profiles'
-import type { AuditSummary, JsonObject } from '@/api/types'
+import type { AuditSummary } from '@/api/types'
 import { ErrorPanel } from '@/components/common/ErrorPanel'
 import { toneClass } from '@/components/common/styles'
 import { AuditActions } from '@/components/overview/AuditActions'
 import { useStatus } from '@/components/shell/useShellData'
 import { useT, type PlainMessageKey } from '@/i18n'
-import type { TablesRouteState } from '@/lib/columns'
+import { readAnalysisBlock, type TablesRouteState } from '@/lib/columns'
 import { openNote } from '@/nav'
 
 /** 06 6.3: the Overview lists the latest five reports; the cards open the newest one. */
 export const REPORT_LIMIT = 5
 
-/** The `analysis` block of a ProfileSnapshot (01 2.5), as far as the cards need it. */
-export type AnalysisBlock = { entity: string; state_field: string; pending_value: string; quality_field: string | null }
-
 /** 03 6.2: "quality to check" is `quality_field == check`. */
 export const QUALITY_CHECK_VALUE = 'check'
-
-function text(object: JsonObject, key: string): string | null {
-  const value = object[key]
-  return typeof value === 'string' && value !== '' ? value : null
-}
-
-/** Reads `profile.analysis` from GET /api/profiles/{id}; null when the profile declares no analysis. */
-export function analysisOf(profile: JsonObject | null | undefined): AnalysisBlock | null {
-  const analysis = profile?.analysis
-  if (typeof analysis !== 'object' || analysis === null || Array.isArray(analysis)) return null
-  const entity = text(analysis, 'entity')
-  const stateField = text(analysis, 'state_field')
-  const pendingValue = text(analysis, 'pending_value')
-  if (entity === null || stateField === null || pendingValue === null) return null
-  return {
-    entity,
-    state_field: stateField,
-    pending_value: pendingValue,
-    quality_field: text(analysis, 'quality_field'),
-  }
-}
 
 type CardKey = keyof AuditSummary
 
@@ -75,7 +51,7 @@ export function KpiCards() {
     queryFn: ({ signal }) => getProfile(profileId ?? '', signal),
     enabled: profileId !== null,
   })
-  const analysis = analysisOf(profile.data?.profile)
+  const analysis = readAnalysisBlock(profile.data?.profile)
 
   const toTables = (field: string | null, value: string): void => {
     if (analysis === null || field === null) return
@@ -90,15 +66,15 @@ export function KpiCards() {
   }
 
   const onCard = (key: CardKey): void => {
-    if (key === 'pending_analysis') toTables(analysis?.state_field ?? null, analysis?.pending_value ?? '')
-    else if (key === 'quality_check') toTables(analysis?.quality_field ?? null, QUALITY_CHECK_VALUE)
+    if (key === 'pending_analysis') toTables(analysis?.stateField ?? null, analysis?.pendingValue ?? '')
+    else if (key === 'quality_check') toTables(analysis?.qualityField ?? null, QUALITY_CHECK_VALUE)
     else if (key === 'pending_candidates') void navigate('/approvals?decision=pending')
     else openLatestReport()
   }
 
   const disabledReason = (key: CardKey): string | undefined => {
     if (key === 'pending_analysis' && analysis === null) return t('overview.noAnalysis')
-    if (key === 'quality_check' && (analysis === null || analysis.quality_field === null))
+    if (key === 'quality_check' && (analysis === null || analysis.qualityField === null))
       return t('overview.noAnalysis')
     return undefined
   }

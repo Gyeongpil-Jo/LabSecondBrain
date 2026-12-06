@@ -20,6 +20,7 @@ import { searchNoteNames } from '@/components/editor/noteSearch'
 import { PendingDiffDialog } from '@/components/editor/PendingDiffDialog'
 import { PropertiesEditor } from '@/components/editor/PropertiesEditor'
 import { keyLineOffset } from '@/components/editor/propertyValues'
+import type { ScrollTarget } from '@/components/markdown/headings'
 import { useNoteSession, type NoteSession } from '@/components/editor/useNoteSession'
 import { usePaletteSave } from '@/components/shell/CommandPalette'
 import { useFeatureGates } from '@/components/shell/useFeatureGates'
@@ -41,11 +42,18 @@ export function initialEditorMode(width: number = typeof window === 'undefined' 
   return width >= SPLIT_MIN_WIDTH ? 'split' : 'edit'
 }
 
+/** A heading to scroll to needs a visible preview: edit mode becomes preview, the others stay. */
+export function modeShowingPreview(mode: EditorMode): EditorMode {
+  return mode === 'edit' ? 'preview' : mode
+}
+
 export type MarkdownEditorProps = {
   /** Vault path of the `.md` note. Give the component `key={path}` so a new note starts a new buffer. */
   path: string
   /** Extra buttons for the header (Workspace: new note, web clip, batch import). */
   actions?: ReactNode
+  /** `[[Note#Heading]]`: show the preview and scroll it to this heading once the note is drawn (06 3.2). */
+  scrollTarget?: ScrollTarget | null
   className?: string
 }
 
@@ -65,7 +73,7 @@ function isKnapTemplate(path: string): boolean {
   return path.toLowerCase().endsWith('.knap.md')
 }
 
-export function MarkdownEditor({ path, actions, className = '' }: MarkdownEditorProps) {
+export function MarkdownEditor({ path, actions, scrollTarget = null, className = '' }: MarkdownEditorProps) {
   const t = useT()
   const language = useLanguage()
   const client = useQueryClient()
@@ -80,7 +88,15 @@ export function MarkdownEditor({ path, actions, className = '' }: MarkdownEditor
     enabled: doc !== undefined,
   })
   const compare = useEditorCompare(path)
-  const [mode, setMode] = useState<EditorMode>(() => initialEditorMode())
+  const [mode, setMode] = useState<EditorMode>(() =>
+    scrollTarget === null ? initialEditorMode() : modeShowingPreview(initialEditorMode()),
+  )
+  // A new heading request for the open note (the same note linked again) also brings the preview up.
+  const [seenScrollKey, setSeenScrollKey] = useState(scrollTarget?.key ?? null)
+  if ((scrollTarget?.key ?? null) !== seenScrollKey) {
+    setSeenScrollKey(scrollTarget?.key ?? null)
+    if (scrollTarget !== null) setMode(modeShowingPreview(mode))
+  }
   const [propertiesOpen, setPropertiesOpen] = useState(true)
   const [pendingOpen, setPendingOpen] = useState(false)
   const [trashOpen, setTrashOpen] = useState(false)
@@ -136,7 +152,7 @@ export function MarkdownEditor({ path, actions, className = '' }: MarkdownEditor
       heading?.scrollIntoView()
       return
     }
-    void openNoteByName(target, path)
+    void openNoteByName(target, path, subpath)
   }
   const outlinks = links.data?.outlinks
   const noteExists = useCallback(
@@ -267,7 +283,13 @@ export function MarkdownEditor({ path, actions, className = '' }: MarkdownEditor
               aria-label={t('editor.previewLabel')}
             >
               <Suspense fallback={<p className="text-sm text-muted">{t('common.loading')}</p>}>
-                <MarkdownPreview source={text} variant="note" onOpenNote={openLink} noteExists={noteExists} />
+                <MarkdownPreview
+                  source={text}
+                  variant="note"
+                  onOpenNote={openLink}
+                  noteExists={noteExists}
+                  scrollTarget={scrollTarget}
+                />
               </Suspense>
             </div>
           )}

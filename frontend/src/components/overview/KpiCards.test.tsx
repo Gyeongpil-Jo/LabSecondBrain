@@ -1,7 +1,7 @@
 import { screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import type { AuditReport, AuditSummary, Job, ProfileDetail } from '@/api/types'
-import { analysisOf, KpiCards } from '@/components/overview/KpiCards'
+import { KpiCards } from '@/components/overview/KpiCards'
 import { AuditActions } from '@/components/overview/AuditActions'
 import { createTestQueryClient, renderWithProviders, seedShell, statusFixture } from '@/components/shell/testing'
 import { getUi, initUi } from '@/lib/store'
@@ -137,17 +137,6 @@ describe('KpiCards', () => {
     const card = await screen.findByRole('button', { name: /Waiting for analysis/ })
     expect(card).toBeDisabled()
     expect(card).toHaveAttribute('title', 'The active profile declares no analysis.')
-  })
-
-  it('test_analysis_of_reads_profile_block', () => {
-    expect(analysisOf(PROFILE.profile)).toEqual({
-      entity: 'measurement',
-      state_field: 'status',
-      pending_value: 'raw',
-      quality_field: 'quality',
-    })
-    expect(analysisOf(null)).toBeNull()
-    expect(analysisOf({ analysis: { entity: 'x' } })).toBeNull()
   })
 })
 

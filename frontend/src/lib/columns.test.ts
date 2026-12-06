@@ -273,9 +273,19 @@ describe('profile and column specs', () => {
       stateField: 'status',
       pendingValue: 'raw',
       doneValue: 'processed',
+      qualityField: 'quality',
     })
     expect(readAnalysisBlock({ analysis: null })).toBeNull()
     expect(readAnalysisBlock(null)).toBeNull()
+    expect(readAnalysisBlock({ analysis: { entity: 'x' } })).toBeNull()
+  })
+
+  it('test_analysis_block_without_optional_fields_reads_them_as_null', () => {
+    expect(
+      readAnalysisBlock({
+        analysis: { entity: 'run', state_field: 'status', pending_value: 'raw', quality_field: '' },
+      }),
+    ).toEqual({ entity: 'run', stateField: 'status', pendingValue: 'raw', doneValue: null, qualityField: null })
   })
 
   it('test_distinct_values_and_groupable_kinds', () => {

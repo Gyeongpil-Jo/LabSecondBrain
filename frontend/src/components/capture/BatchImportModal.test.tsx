@@ -128,6 +128,63 @@ describe('BatchImportModal', () => {
     expect(getUi().modal).toEqual({ kind: 'rollbackPreview', batchId: 'batch-7' })
   })
 
+  it('test_batch_import_row_codes_and_warnings_use_capture_messages', async () => {
+    mockApi({
+      'GET /api/templates': json(TEMPLATES),
+      'GET /api/profiles/:id': json(PROFILE),
+      'POST /api/templates/batch/preview': json(
+        preview({
+          rows: [
+            {
+              row: 1,
+              status: 'ok',
+              name: 'S-01',
+              path: '10_Samples/S-01.md',
+              filled_keys: [],
+              warnings: ['4:2 INVALID_FILTER_INPUT: Could not parse "x" as a date', 'raw_path file not found'],
+              errors: [],
+            },
+            {
+              row: 2,
+              status: 'conflict',
+              name: 'S-01',
+              path: null,
+              filled_keys: [],
+              warnings: [],
+              errors: [{ code: 'duplicate_in_upload', field: null, message: 'x' }],
+            },
+            {
+              row: 3,
+              status: 'error',
+              name: null,
+              path: null,
+              filled_keys: [],
+              warnings: [],
+              errors: [
+                { code: 'bad_number', field: 'thickness', message: 'x' },
+                { code: 'brand_new_code', field: null, message: 'x' },
+              ],
+            },
+          ],
+        }),
+      ),
+    })
+    renderModal()
+    await screen.findByRole('option', { name: 'Sample (sample)' })
+    await chooseCsv()
+    await userEvent.selectOptions(screen.getByLabelText('Note type'), 'sample')
+    await userEvent.click(screen.getByRole('button', { name: 'Preview' }))
+    const table = await screen.findByRole('table')
+    const warning = within(table).getByText(
+      'Line 4, column 2: A template filter could not read a value and kept it as entered.',
+    )
+    expect(warning).toHaveAttribute('title', '4:2 INVALID_FILTER_INPUT: Could not parse "x" as a date')
+    expect(within(table).getByText('raw_path file not found')).toBeInTheDocument()
+    expect(within(table).getByText('Another row of this file gives the same note name.')).toBeInTheDocument()
+    expect(within(table).getByText('Not a number.')).toBeInTheDocument()
+    expect(within(table).getByText('brand_new_code')).toBeInTheDocument()
+  })
+
   it('test_batch_import_column_map_reruns_preview', async () => {
     const api = mockApi({
       'GET /api/templates': json(TEMPLATES),

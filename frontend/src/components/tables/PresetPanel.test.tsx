@@ -232,6 +232,29 @@ describe('PresetPanel', () => {
     )
   })
 
+  it('test_preset_lineage_canvas_is_read_only', async () => {
+    mockApi({
+      'POST /api/tables/presets/:id/run': json({
+        kind: 'lineage',
+        root: 'a.md',
+        graph: {
+          profile_id: 'evidence-lab',
+          columns: [{ type: 'sample', label: { ko: '시료', en: 'Sample' } }],
+          nodes: [{ path: 'a.md', name: 'A', type: 'sample', title: 'A', status: null, color: null, column: 0 }],
+          edges: [],
+          missing: [],
+          truncated: false,
+        },
+      } satisfies PresetResult),
+    })
+    renderWithProviders(<PresetPanel preset={preset({ kind: 'lineage' })} />)
+    const canvas = await screen.findByTestId('lineage-canvas')
+    await waitFor(() => expect(canvas.querySelector('.react-flow__node')).not.toBeNull())
+    const node = canvas.querySelector('.react-flow__node')
+    expect(node).not.toHaveClass('draggable')
+    expect(node).not.toHaveClass('selectable')
+  })
+
   it('test_param_payload_types_numbers_and_skips_empty', () => {
     const params = [param({ name: 'a', type: 'number' }), param({ name: 'b', type: 'text' }), param({ name: 'c' })]
     expect(paramPayload(params, { a: '1.5', b: ' x ', c: '' })).toEqual({ a: 1.5, b: 'x' })

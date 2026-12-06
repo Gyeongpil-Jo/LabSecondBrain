@@ -12,9 +12,10 @@ import type { Json, LineageGraph, ParamDef, PresetColumn, PresetInfo, PresetNote
 import { ErrorPanel } from '@/components/common/ErrorPanel'
 import { NoteCombobox } from '@/components/common/NoteCombobox'
 import { NoteLink } from '@/components/common/NoteLink'
+import { StatusBadge } from '@/components/common/StatusBadge'
 import { buttonClass, inputClass } from '@/components/common/styles'
 import { BAR_CHART_MAX_CATEGORIES, BarChart, barChartData } from '@/components/tables/BarChart'
-import { StatusBadge, UncertainMark } from '@/components/tables/cells'
+import { UncertainMark } from '@/components/tables/cells'
 import { errorMessage, localize, useLanguage, useT } from '@/i18n'
 import { cellText, columnKind, isUncertain, sortRows, type SortEntry, type SortSpec } from '@/lib/columns'
 import { layoutLineage, lineageOf } from '@/lib/lineageLayout'
@@ -365,8 +366,6 @@ const LineageCanvas = lazy(() =>
   import('@/components/lineage/LineageCanvas').then((module) => ({ default: module.LineageCanvas })),
 )
 
-function ignoreSelect(): void {}
-
 /** 06 9.3: the lineage preset's graph, with the root's lineage highlighted; nothing here writes. */
 function LineagePreview({ root, graph }: { root: string; graph: LineageGraph }) {
   const positions = useMemo(
@@ -381,13 +380,7 @@ function LineagePreview({ root, graph }: { root: string; graph: LineageGraph }) 
   return (
     <div className="h-[420px] overflow-hidden rounded-md border border-border">
       <Suspense fallback={<div className="h-full w-full animate-pulse bg-surface-alt" />}>
-        <LineageCanvas
-          graph={graph}
-          positions={positions}
-          selected={root}
-          highlight={highlight}
-          onSelect={ignoreSelect}
-        />
+        <LineageCanvas graph={graph} positions={positions} selected={root} highlight={highlight} readOnly />
       </Suspense>
     </div>
   )
@@ -433,7 +426,7 @@ function LineageResult({ root, graph }: { root: string; graph: LineageGraph }) {
                 </td>
                 <td className="px-2 py-1">{typeLabel(node.type)}</td>
                 <td className="px-2 py-1">
-                  {node.status !== null && <StatusBadge value={node.status} color={node.color} />}
+                  <StatusBadge status={node.status} color={node.color} />
                 </td>
               </tr>
             ))}

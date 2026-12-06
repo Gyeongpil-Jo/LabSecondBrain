@@ -1,10 +1,11 @@
 // Workspace (06 6.2): files and search on the left, the note editor in the
 // middle and the open note's links on the right. URL: ?path= (vault .md
-// path) and ?q= (search text).
+// path) and ?q= (search text). `[[Note#Heading]]` arrives as router state
+// ({ heading }, nav.ts openNote) and scrolls the preview once.
 
 import { FilePlus2, FileText, Globe, Upload } from 'lucide-react'
-import { useState } from 'react'
-import { useSearchParams } from 'react-router'
+import { useMemo, useState } from 'react'
+import { useLocation, useSearchParams } from 'react-router'
 import { EmptyState } from '@/components/common/EmptyState'
 import { Tabs } from '@/components/common/Tabs'
 import { iconButtonClass } from '@/components/common/styles'
@@ -15,6 +16,7 @@ import { LinkPanel } from '@/components/workspace/LinkPanel'
 import { SearchPanel } from '@/components/workspace/SearchPanel'
 import { useT } from '@/i18n'
 import { setUi } from '@/lib/store'
+import { headingOf } from '@/nav'
 
 type SideTab = 'files' | 'search'
 
@@ -68,6 +70,13 @@ export function Component() {
   const [params] = useSearchParams()
   const path = params.get('path')
   const query = params.get('q') ?? ''
+  const location = useLocation()
+  const heading = headingOf(location.state)
+  // Each visit has its own location key, so opening the same heading again scrolls again.
+  const scrollTarget = useMemo(
+    () => (heading === null ? null : { heading, key: location.key }),
+    [heading, location.key],
+  )
   const [tab, setTab] = useState<SideTab>(query === '' ? 'files' : 'search')
   // A new ?q= (palette "note.search") switches to the search tab.
   const [seenQuery, setSeenQuery] = useState(query)
@@ -102,7 +111,13 @@ export function Component() {
             <EmptyState icon={FileText} title={t('workspace.noNote')} description={t('workspace.noNoteHint')} />
           </>
         ) : (
-          <MarkdownEditor key={path} path={path} actions={<CaptureActions />} className="h-full" />
+          <MarkdownEditor
+            key={path}
+            path={path}
+            actions={<CaptureActions />}
+            scrollTarget={scrollTarget}
+            className="h-full"
+          />
         )}
       </main>
       {path !== null && (

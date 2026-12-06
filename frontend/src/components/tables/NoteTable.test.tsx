@@ -98,7 +98,7 @@ describe('NoteTable', () => {
   it('test_note_table_status_badge_color_uncertain_mark_and_unit_header', () => {
     renderWithProviders(<NoteTable rows={rows} specs={specs} filters={[]} grouping={[]} />)
     const dead = screen.getAllByText('dead')[0]
-    expect(dead).toHaveClass('table-status-badge')
+    expect(dead).toHaveAttribute('data-testid', 'status-badge')
     expect(dead).toHaveAttribute('data-color', '1')
     expect(screen.getByText('bonded')).not.toHaveAttribute('data-color')
     expect(screen.getByLabelText('Needs checking')).toHaveTextContent(UNCERTAIN)

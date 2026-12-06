@@ -3,18 +3,11 @@
 import type { Json } from '@/api/types'
 import { NoteLink } from '@/components/common/NoteLink'
 import { hostPath } from '@/components/common/PathText'
+import { StatusBadge } from '@/components/common/StatusBadge'
 import { useT } from '@/i18n'
 import { cellText, isBlank, isUncertain, linkTargets, type ColumnSpec } from '@/lib/columns'
 
 const CHIP_CLASS = 'inline-flex items-center rounded border border-border bg-surface-alt px-1.5 text-xs'
-
-export function StatusBadge({ value, color }: { value: string; color: string | null | undefined }) {
-  return (
-    <span className="table-status-badge" data-color={color ?? undefined}>
-      {value}
-    </span>
-  )
-}
 
 export function UncertainMark() {
   const t = useT()
@@ -49,7 +42,7 @@ export function CellValue({ value, spec, from, rawRoot }: CellValueProps) {
       )
     case 'enum': {
       const text = cellText(value, 'enum')
-      return <StatusBadge value={text} color={spec.statusColors?.[text]} />
+      return <StatusBadge status={text} color={spec.statusColors?.[text]} />
     }
     case 'link':
       return (

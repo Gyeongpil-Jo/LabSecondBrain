@@ -54,14 +54,6 @@ async function graphCard(name: string): Promise<HTMLElement> {
   return card
 }
 
-beforeAll(() => {
-  // React Flow measures edge labels with getBBox, which jsdom lacks.
-  Object.defineProperty(SVGElement.prototype, 'getBBox', {
-    configurable: true,
-    value: () => ({ x: 0, y: 0, width: 0, height: 0 }),
-  })
-})
-
 beforeEach(() => {
   localStorage.clear()
   initUi({ language: 'en', theme: 'light' })

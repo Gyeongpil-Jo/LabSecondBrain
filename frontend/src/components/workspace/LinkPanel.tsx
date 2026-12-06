@@ -9,6 +9,7 @@ import { getLineageSummary, getNoteLinks } from '@/api/notes'
 import type { LineageSummary, Outlink } from '@/api/types'
 import { ErrorPanel } from '@/components/common/ErrorPanel'
 import { NoteLink } from '@/components/common/NoteLink'
+import { StatusBadge } from '@/components/common/StatusBadge'
 import { linkClass } from '@/components/common/styles'
 import { useFeatureGates } from '@/components/shell/useFeatureGates'
 import { RelatedSlides } from '@/components/workspace/RelatedSlides'
@@ -114,11 +115,6 @@ function NoteLinksSections({ path }: { path: string }) {
       </Section>
     </>
   )
-}
-
-function StatusBadge({ status }: { status: string | null }) {
-  if (status === null || status === '') return null
-  return <span className="rounded border border-border bg-surface-alt px-1 text-xs text-muted">{status}</span>
 }
 
 export function LineageSummaryView({ path }: { path: string }) {

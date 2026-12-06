@@ -134,7 +134,9 @@ Names given here to inline responses: `VaultAdoption`, `NoteTree`, `NoteLinks`, 
   `serverClose(code?, reason?)`, `sent`, `closedByClient`.
 - `shared.ts`: `loadShared(rel)`, `loadSharedJson<T>(rel)`, `sharedPath(rel)`, `SHARED_DATA_DIR`.
 - `setup.ts` calls `vi.unstubAllGlobals()` after each test, so `mockApi` / `installFakeWebSocket` need no manual
-  restore (and must be installed per test, not in `beforeAll`).
+  restore (and must be installed per test, not in `beforeAll`). It also holds every jsdom stub (06 10.2 plus
+  `SVGElement.prototype.getBBox` for React Flow and `Range.prototype.getClientRects` / `getBoundingClientRect` for
+  CodeMirror); test files do not define their own.
 - `components/shell/testing.tsx`: `statusFixture(overrides?)`, `capabilitiesFixture(overrides?)`,
   `createTestQueryClient()`, `seedShell(client, status?, capabilities?)`,
   `renderRoutes(routes, { client?, path? })`, `renderWithProviders(ui, { client?, path? })` (returns the Testing
@@ -151,12 +153,13 @@ Names given here to inline responses: `VaultAdoption`, `NoteTree`, `NoteLinks`, 
 | `NoteLink`     | `name`, `path?: string \| null` (string opens it, null draws unresolved, undefined resolves `name` on click), `from?`, `children?`, `className?`                         |
 | `NoteCombobox` | `value`, `onChange`, `label`, `types?`, `kind?`, `showType?`, `placeholder?`, `disabled?`, `onSelect?(hit)`, `id?`, `className?`                                         |
 | `SlideImage`   | `path: string \| null`, `slideNumber?`, `text?`, `alt?`, `className?`                                                                                                    |
+| `StatusBadge`  | `status`, `color?` (JSON Canvas preset `"1"`–`"6"`, anything else is neutral), `emptyLabel?`, `className?`. The only status badge (Tables, Lineage, Workspace)           |
 | `PathText`     | `value`, `root?`, `copyable?` (default true), `warnAbsolute?` (default false), `className?`                                                                              |
 | `EmptyState`   | `title`, `description?`, `action?: { label, to?, onClick?, disabledReason? }`, `icon?: LucideIcon`, `className?`                                                         |
 | `ErrorPanel`   | `error: unknown`, `onRetry?`, `title?`, `className?`                                                                                                                     |
 
 Other exports: `NAME_SUGGEST_DELAY_MS`, `suggestionValue(hit)` (NoteCombobox); `formatSlideNumber(n)`
-(SlideImage); `isAbsolutePathValue(value)`, `hostPath(root, value)` (PathText); prop types `DialogProps`,
+(SlideImage); `presetColor(color)` (StatusBadge); `isAbsolutePathValue(value)`, `hostPath(root, value)` (PathText); prop types `DialogProps`,
 `DrawerProps`, `TabItem`, `TabsProps`, `DiffViewProps`, `NoteLinkProps`, `NoteComboboxProps`, `SlideImageProps`,
 `PathTextProps`, `EmptyStateAction`, `EmptyStateProps`, `ErrorPanelProps`.
 Helpers: `styles.ts` (`buttonClass.{primary,secondary,ghost,danger}`, `iconButtonClass`, `inputClass`, `linkClass`,
@@ -179,8 +182,10 @@ initialFocusRef?)`; `useDebouncedValue(value, delayMs)`.
   `isPaletteShortcut(event, mac?)`, `isMacPlatform()`, `setPaletteSave(handler)`, `usePaletteSave(handler)` (the
   editor registers its save action), `NOTE_QUERY_MIN`, type `PaletteCommand`.
 - `AdoptionGate.tsx`: `AdoptionGate`, `dirtyPathsOf(preview, error)`.
-- `ModalHost.tsx`: `ModalHost` (renders `ui.modal`: `NoteChooser`, `QuickCaptureModal`, `WebClipModal`,
-  `BatchImportModal`, `PendingDiffDialog`, `RollbackDialog`), `linkName(target)`.
+- `ModalHost.tsx`: `ModalHost` (renders `ui.modal`: `NoteChooser`, and through `React.lazy` `QuickCaptureModal`,
+  `WebClipModal`, `BatchImportModal`, `PendingDiffDialog`, `RollbackDialog`, so they stay out of the entry chunk;
+  a skeleton dialog while a chunk loads, an error dialog if it fails), `linkName(target)`, `linkHeading(target)`.
+  The chooser's `target` may carry `#Heading`; the chosen note opens at that heading.
 - `Notices.tsx`: `Notices`, `NOTICE_TIMEOUT_MS`.
 - `useShellData.ts`: `useStatus()`, `useCapabilities()`, `statusQuery()`, `capabilitiesQuery()`.
 - `useFeatureGates.ts`: `useFeatureGates(): FeatureGates`, `featureGates(status, capabilities, language)`,
@@ -214,7 +219,8 @@ notificationId }`, `rollbackPreview { batchId }`, `noteChooser { target }`, or `
   `cellText`, `cellKey`, `isBlank`, `isUncertain`, `isGroupable`, `linkTargets`, `distinctValues`, `UNCERTAIN`,
   `routeFilters(state)` (router state from the Overview KPI cards); types `ColumnKind`, `ColumnSpec`, `SortSpec`,
   `SortEntry`, `FilterValue`, `ColumnFilterEntry`, `NumberRange`, `DateRange`, `StatusColors`, `EntityProfile`,
-  `AnalysisBlock`, `TablesRouteState`.
+  `AnalysisBlock`, `TablesRouteState`. `AnalysisBlock` (`entity`, `stateField`, `pendingValue`, `doneValue`,
+  `qualityField`) is the one type for the profile's analysis block, used by Tables and the Overview KPI cards.
 - `canvasFlow.ts` (06 8.3): `canvasToFlow(doc): [nodes, edges]`, `flowToCanvas(doc, nodes, edges)`, `nodeToFlow`,
   `edgeToFlow`, `nodeGeometry`, `flowRect`, `autoSides`, `refreshAutoSides`, `moveNodes`, `moveGroup`,
   `containedIds`, `withKey`, `restyleEdge`, `sameElements`, `newCanvasId`, `cssColor`, `isSide`, `flowTypeOf`,
@@ -231,45 +237,55 @@ Lazy-split modules (06 2.1; never import them statically from a page or the shel
 `lazy(() => import('<module>').then((m) => ({ default: m.<Name> })))` inside `Suspense`.
 
 - `components/markdown`: `MarkdownPreview({ source, variant: 'note'|'model', streaming?, className?, onOpenNote?,
-noteExists? })` (06 3.1); `PeleMermaid({ source, className?, onOpenNote?, onOpenExternal? })`;
+noteExists?, scrollTarget? })` (06 3.1; `scrollTarget: { heading, key }` scrolls once per key);
+  `PeleMermaid({ source, className?, onOpenNote?, onOpenExternal? })`;
   `KatexMath({ tex, display? })`; `previewPipeline({ variant, noteExists, streaming })` (`pipeline.ts`),
-  `rehypeWikilinks`, `rehypeCallouts`, `PREVIEW_COMPONENTS` / `PreviewContext`, `scrollToHeading` (`headings.ts`);
+  `rehypeWikilinks`, `rehypeCallouts`, `PREVIEW_COMPONENTS` / `PreviewContext`, `scrollToHeading` and type
+  `ScrollTarget` (`headings.ts`);
   types `MarkdownPreviewProps`, `PeleMermaidProps`, `KatexMathProps`, `PreviewVariant`.
 - `components/editor`: `CodeEditor` (props exactly 06 5.1: `value`, `onChange`, `language: 'markdown'|'yaml'|'knap'`,
   `dark?`, `readOnly?`, `className?`, `searchNotes?`, `onSave?`, `diagnostics?`), plus `revealOffset(host, offset)`,
   `languageExtension`, `minimalChange`; `MarkdownEditor({ path, actions?, className? })`, `PropertiesEditor`,
   `ConflictDialog`, `PendingDiffDialog({ pendingId, notificationId?, onClose, onMergeInEditor? })`,
+  `MarkdownEditor` also takes `scrollTarget?` (edit mode switches to preview, `modeShowingPreview`),
   `useNoteSession`, `useKnapDiagnostics` / `knapDiagnosticsToEditor` / `KNAP_VALIDATE_DELAY_MS`, `knapOverlay`,
   `wikilinkCompletionSource`, `searchNoteNames` / `nameHitSuggestion`, `setEditorCompare` / `useEditorCompare`,
   `rememberOwnWrite` / `isOwnWrite`, `propertyValues.ts` helpers. `fixtures.ts` is test-only.
 - `components/workspace`: `FileTree({ selected })`, `SearchPanel({ initialQuery })`, `LinkPanel({ path })`,
   `LineageSummaryView`, `RelatedSlides`, `workspaceModel.ts` (`buildTree`, `splitSnippet`, `groupBacklinks`, ...).
 - `components/tables`: `EntityTable({ type, profileId, initialFilters? })`, `NoteTable`, `FilterBar`,
-  `PresetPanel({ preset })`, `PresetTable`, `BarChart`, `ResultDrawer`, `StatusBadge` / `UncertainMark` /
-  `CellValue` (`cells.tsx`), `analysis.ts` (`rowAnalysis`, `blockedText`, `MAX_RUN_PATHS`, `ROLLBACK_HOLD`).
-- `components/lineage`: `LineageView`, `LineageCanvas({ graph, positions, selected, highlight, onSelect,
-onNodeMoved? })`, `CanvasBoard({ path })`, `LineageFilterBar`, `LineageDetail`, `ExportCanvasDialog`,
-  `EntityNodeView`, `StatusBadge`, `useColorMode()`, `filter.ts` (`toLineageFilter`, `filterKey`, `exportPath`,
+  `PresetPanel({ preset })`, `PresetTable`, `BarChart`, `ResultDrawer`, `UncertainMark` / `CellValue` (`cells.tsx`),
+  `analysis.ts` (`rowAnalysis`, `blockedText`, `MAX_RUN_PATHS`, `ROLLBACK_HOLD`).
+- `components/lineage`: `LineageView`, `LineageCanvas({ graph, positions, selected, highlight, onSelect?,
+onNodeMoved?, readOnly? })` (`readOnly`: no drag, connect or selection; the Tables lineage preset uses it),
+  `CanvasBoard({ path })`, `LineageFilterBar`, `LineageDetail`, `ExportCanvasDialog`,
+  `EntityNodeView`, `useColorMode()`, `filter.ts` (`toLineageFilter`, `filterKey`, `exportPath`,
   `exportPositions`), `canvasConflict.ts`, `canvasNodes.tsx`. `fixtures.ts` is test-only.
 - `components/approvals`: `CandidateList`, `CandidateReview`, `EvidenceText`, `splitEvidence` (`evidence.ts`, code
   points), `SuggestDialog`, `useDecks` / `decksOf` (`decks.ts`). `testing.ts` is test-only.
 - `components/assistant`: `ChatThread`, `AnswerView`, `CitationBadge`, `CitationDrawer`, `ConversationList`,
   `QuestionForm`, `LiveTurnStatus`, `useAskStream`, `MarkdownPreview` (lazy, `preview.ts`), `sliceSlideSection`,
   `wikilinkTargets` (`text.ts`). `testing.tsx` (fixtures, `FakeMarkdownPreview`) is test-only.
-- `components/overview`: `KpiCards` (navigates to Tables with `TablesRouteState`), `AuditActions`, `AuditReports`,
+- `components/overview`: `KpiCards` (navigates to Tables with `TablesRouteState`; reads the analysis block with
+  `readAnalysisBlock`), `AuditActions`, `AuditReports`,
   `SnapshotList`, `RollbackDialog({ batchId, onClose })`, `RollbackSummary`.
 - `components/settings`: `ProfilesTab`, `ProfileFiles`, `ProfileErrors`, `PluginTrustDialog`, `GuardrailsTab`,
   `GitTab`, `ClaudeTab`, `EnvTab`, `CopyButton`, `JsonView`, `settingsTableClass`.
 - `components/capture`: `QuickCaptureModal({ form?, onClose })`, `WebClipModal({ onClose })`,
   `BatchImportModal({ onClose })`, `FormFields`, `formState.ts` (`initialValues`, `applyLinkDefault`,
-  `renderRequest`, ...), `LINK_OPTIONS_DELAY_MS`, `PREVIEW_DELAY_MS`.
+  `renderRequest`, ...), `LINK_OPTIONS_DELAY_MS`, `PREVIEW_DELAY_MS`, `messages.ts` (`rowCodeText(language, code)`:
+  `capture.rowCode.<code>`, then `error.<code>`, then the code; `templateWarning(language, raw)`: knap warning
+  `line:column CODE: message` as `capture.templateWarning.<CODE>`, unknown codes and free text as sent).
 
 ## src/nav.ts
 
-`bindNavigation(router)` (main.tsx and test helpers), `navigateTo(to)`, `workspaceUrl(path)`, `canvasUrl(path)`,
-`openNote(path)`, `openVaultPath(path): boolean` (.md to Workspace, .canvas to Lineage),
-`openNoteByName(target, from?): Promise<OpenByNameResult>` (GET /api/notes/resolve; ambiguous opens the chooser
-modal, others report a notice). Types `NavigationTarget`, `OpenByNameResult`.
+`bindNavigation(router)` (main.tsx and test helpers), `navigateTo(to, state?)`, `workspaceUrl(path)`,
+`canvasUrl(path)`, `openNote(path, heading?)`, `openVaultPath(path, heading?): boolean` (.md to Workspace, .canvas
+to Lineage), `openNoteByName(target, from?, subpath?): Promise<OpenByNameResult>` (GET /api/notes/resolve;
+ambiguous opens the chooser modal with `target#heading`, others report a notice), `headingOf(state)`.
+A heading travels as router state `WorkspaceRouteState = { heading }` (not in the URL); the Workspace turns it
+into the preview's `scrollTarget` keyed by `location.key`. `#^block` subpaths only open the note.
+Types `NavigationTarget`, `OpenByNameResult`, `WorkspaceRouteState`.
 
 ## src/i18n/index.ts
 

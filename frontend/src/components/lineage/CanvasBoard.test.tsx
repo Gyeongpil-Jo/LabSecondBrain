@@ -38,14 +38,6 @@ function lastBody(api: MockApi): { document: Record<string, unknown> } {
   return api.last(SAVE_ROUTE)?.body as { document: Record<string, unknown> }
 }
 
-// jsdom has no SVG layout; React Flow measures edge labels with getBBox (not one of the 06 10.2 stubs).
-beforeAll(() => {
-  Object.defineProperty(SVGElement.prototype, 'getBBox', {
-    configurable: true,
-    value: () => ({ x: 0, y: 0, width: 0, height: 0 }),
-  })
-})
-
 beforeEach(() => {
   localStorage.clear()
   initUi({ language: 'en', theme: 'light' })

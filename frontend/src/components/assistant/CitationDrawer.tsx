@@ -80,7 +80,7 @@ function NoteCitation({ badge, onClose }: { badge: Extract<Badge, { kind: 'note'
           <MarkdownPreview
             source={note.data.text}
             variant="note"
-            onOpenNote={(target) => void openNoteByName(target, badge.path)}
+            onOpenNote={(target, subpath) => void openNoteByName(target, badge.path, subpath)}
           />
         </Suspense>
       )}

@@ -86,10 +86,10 @@ export function AnswerView({ segments, streaming, onOpenBadge, onOpenLink }: Ans
     [resolved],
   )
   const openLink = useCallback(
-    (target: string): void => {
+    (target: string, subpath: string | null): void => {
       const path = resolved.get(target.trim())
       if (path !== null && path !== undefined) onOpenLink(target.trim(), path)
-      else void openNoteByName(target)
+      else void openNoteByName(target, undefined, subpath)
     },
     [resolved, onOpenLink],
   )

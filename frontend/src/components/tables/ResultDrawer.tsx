@@ -15,10 +15,10 @@ import { Dialog } from '@/components/common/Dialog'
 import { Drawer } from '@/components/common/Drawer'
 import { ErrorPanel } from '@/components/common/ErrorPanel'
 import { PathText } from '@/components/common/PathText'
+import { StatusBadge } from '@/components/common/StatusBadge'
 import { buttonClass } from '@/components/common/styles'
 import { trackJob } from '@/components/shell/JobTray'
 import { blockedText, isWaiver } from '@/components/tables/analysis'
-import { StatusBadge } from '@/components/tables/cells'
 import { codeMessage, errorMessage, useLanguage, useT } from '@/i18n'
 import { cellText, type AnalysisBlock, type StatusColors } from '@/lib/columns'
 import { openNote, openNoteByName } from '@/nav'
@@ -110,9 +110,9 @@ function MeasurementView({
       <section className={SECTION}>
         <div className="flex flex-wrap items-center gap-3">
           <span className="text-muted">{t('tables.state')}</span>
-          {result.state !== null && <StatusBadge value={result.state} color={statusColors?.[result.state]} />}
+          {result.state !== null && <StatusBadge status={result.state} color={statusColors?.[result.state]} />}
           <span className="text-muted">{t('tables.quality')}</span>
-          {result.quality !== null && <StatusBadge value={result.quality} color={null} />}
+          {result.quality !== null && <StatusBadge status={result.quality} color={null} />}
           {processed && <ReanalyzeButton path={path} gate={analysisGate} />}
         </div>
         {result.quality_reasons.length > 0 && (
@@ -349,7 +349,7 @@ function NoteView({ path }: { path: string }) {
             <MarkdownPreview
               source={body}
               variant="note"
-              onOpenNote={(target) => void openNoteByName(target, doc.path)}
+              onOpenNote={(target, subpath) => void openNoteByName(target, doc.path, subpath)}
             />
           </Suspense>
         )}

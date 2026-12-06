@@ -1,49 +1,7 @@
-/* Tables screen (06 9). Status colours are the JSON Canvas preset variables
-   (06 2.5): a badge picks its variable through data-color="1".."6". */
+/* Tables screen (06 9). Status badges are components/common/StatusBadge
+   (Tailwind names of the JSON Canvas preset variables, 06 2.5). */
 
 @layer components {
-  .table-status-badge {
-    --status-color: var(--muted);
-    display: inline-flex;
-    align-items: center;
-    gap: 0.25rem;
-    border: 1px solid color-mix(in srgb, var(--status-color) 45%, transparent);
-    border-radius: 9999px;
-    background: color-mix(in srgb, var(--status-color) 14%, transparent);
-    color: var(--fg);
-    padding: 0 0.5rem;
-    font-size: 0.75rem;
-    line-height: 1.25rem;
-    white-space: nowrap;
-  }
-
-  .table-status-badge::before {
-    content: '';
-    width: 0.5rem;
-    height: 0.5rem;
-    border-radius: 9999px;
-    background: var(--status-color);
-  }
-
-  .table-status-badge[data-color='1'] {
-    --status-color: var(--canvas-color-1);
-  }
-  .table-status-badge[data-color='2'] {
-    --status-color: var(--canvas-color-2);
-  }
-  .table-status-badge[data-color='3'] {
-    --status-color: var(--canvas-color-3);
-  }
-  .table-status-badge[data-color='4'] {
-    --status-color: var(--canvas-color-4);
-  }
-  .table-status-badge[data-color='5'] {
-    --status-color: var(--canvas-color-5);
-  }
-  .table-status-badge[data-color='6'] {
-    --status-color: var(--canvas-color-6);
-  }
-
   /* ⟦?⟧ cells: "needs checking" (06 9.2). */
   .table-uncertain {
     display: inline-block;

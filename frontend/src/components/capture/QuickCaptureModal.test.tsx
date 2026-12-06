@@ -259,6 +259,23 @@ describe('QuickCaptureModal', () => {
     })
   })
 
+  it('test_quick_capture_preview_warnings_use_capture_messages_and_keep_unknown_raw', async () => {
+    initUi({ language: 'ko' })
+    setup({
+      'POST /api/templates/preview': json(
+        preview({ warnings: ['1:8 INVALID_FILTER_INPUT: Could not parse "bogus" as a date', 'NEW_KNAP_WARNING'] }),
+      ),
+    })
+    renderModal({ form: { kind: 'entity', id: 'sample' }, onClose: () => {} })
+    const warning = await screen.findByText(
+      '1행 8열: 템플릿 필터가 값을 읽지 못해 입력한 그대로 두었습니다.',
+      undefined,
+      WAIT,
+    )
+    expect(warning).toHaveAttribute('title', '1:8 INVALID_FILTER_INPUT: Could not parse "bogus" as a date')
+    expect(screen.getByText('NEW_KNAP_WARNING')).toBeInTheDocument()
+  })
+
   it('test_quick_capture_create_disabled_until_name_given', async () => {
     setup()
     renderModal({ form: { kind: 'entity', id: 'sample' }, onClose: () => {} })

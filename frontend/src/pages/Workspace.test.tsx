@@ -2,19 +2,20 @@ import { EditorView } from '@codemirror/view'
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import type { TreeFile } from '@/api/types'
 import { DEVICE_TEXT, noteDocFixture } from '@/components/editor/fixtures'
+import type { MarkdownPreviewProps } from '@/components/markdown/MarkdownPreview'
 import { createTestQueryClient, renderRoutes, seedShell } from '@/components/shell/testing'
 import { Component as Workspace } from '@/pages/Workspace'
 import { getUi, setUi } from '@/lib/store'
+import { openNote } from '@/nav'
 import { json, mockApi } from '@/test/api'
 
-vi.mock('@/components/markdown/MarkdownPreview', () => ({
-  MarkdownPreview: ({ source }: { source: string }) => <div data-testid="preview">{source}</div>,
-  default: ({ source }: { source: string }) => <div data-testid="preview">{source}</div>,
-}))
-
-beforeAll(() => {
-  Range.prototype.getClientRects ??= () => [] as unknown as DOMRectList
-  Range.prototype.getBoundingClientRect ??= () => new DOMRect()
+vi.mock('@/components/markdown/MarkdownPreview', () => {
+  const FakePreview = ({ source, scrollTarget }: Pick<MarkdownPreviewProps, 'source' | 'scrollTarget'>) => (
+    <div data-testid="preview" data-scroll-heading={scrollTarget?.heading} data-scroll-key={scrollTarget?.key}>
+      {source}
+    </div>
+  )
+  return { MarkdownPreview: FakePreview, default: FakePreview }
 })
 
 const NOTE = 'Devices/G-JJ-003.md'
@@ -98,6 +99,28 @@ describe('Workspace', () => {
     const { api } = setup('/workspace?q=junction')
     expect(await screen.findByRole('searchbox', { name: 'Search text' })).toHaveValue('junction')
     await waitFor(() => expect(api.last('GET /api/search')?.query.get('q')).toBe('junction'))
+  })
+
+  it('test_workspace_link_heading_opens_preview_scrolled_to_heading', async () => {
+    const { router } = setup('/workspace')
+    await screen.findByText('No note is open')
+    act(() => openNote(OTHER, 'Readme'))
+    // jsdom is narrower than the split width, so the editor would start in edit mode; a heading opens the preview.
+    const preview = await screen.findByTestId('preview')
+    expect(preview).toHaveAttribute('data-scroll-heading', 'Readme')
+    const firstKey = preview.dataset.scrollKey
+    expect(firstKey).toBe(router.state.location.key)
+
+    // The same note again (another [[Readme#Readme]] click) is a new request with a new key.
+    act(() => openNote(OTHER, 'Readme'))
+    await waitFor(() => expect(screen.getByTestId('preview').dataset.scrollKey).not.toBe(firstKey))
+    expect(screen.getByTestId('preview')).toHaveAttribute('data-scroll-heading', 'Readme')
+  })
+
+  it('test_workspace_without_heading_keeps_edit_mode_and_no_scroll_target', async () => {
+    setup(`/workspace?path=${encodeURIComponent(OTHER)}`)
+    expect(await screen.findByRole('button', { name: 'Edit' })).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.queryByTestId('preview')).toBeNull()
   })
 
   it('test_workspace_dirty_note_asks_before_switching', async () => {

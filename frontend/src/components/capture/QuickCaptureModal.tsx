@@ -13,6 +13,7 @@ import { ErrorPanel } from '@/components/common/ErrorPanel'
 import { NoteCombobox, suggestionValue } from '@/components/common/NoteCombobox'
 import { buttonClass, inputClass, toneClass } from '@/components/common/styles'
 import { FormFields, type LinkFieldState } from '@/components/capture/FormFields'
+import { templateWarning } from '@/components/capture/messages'
 import {
   applyLinkDefault,
   initialValues,
@@ -419,6 +420,7 @@ function PreviewPanel({
   missingToken: boolean
 }) {
   const t = useT()
+  const language = useLanguage()
   return (
     <section aria-labelledby="capture-preview" className="capture-preview flex min-w-0 flex-col gap-2">
       <h3 id="capture-preview" className="text-sm font-semibold">
@@ -457,9 +459,14 @@ function PreviewPanel({
             <div className="text-sm">
               <p className="font-medium">{t('capture.previewWarnings')}</p>
               <ul className="list-disc pl-5 text-muted">
-                {preview.warnings.map((warning) => (
-                  <li key={warning}>{warning}</li>
-                ))}
+                {preview.warnings.map((warning, index) => {
+                  const { text, raw } = templateWarning(language, warning)
+                  return (
+                    <li key={`${index}:${warning}`} title={raw}>
+                      {text}
+                    </li>
+                  )
+                })}
               </ul>
             </div>
           )}

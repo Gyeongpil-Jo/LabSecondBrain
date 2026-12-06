@@ -47,6 +47,19 @@ function defineGetter(target: object, name: string, value: number): void {
   Object.defineProperty(target, name, { configurable: true, get: () => value })
 }
 
+function defineMethod(target: object, name: string, value: () => unknown): void {
+  Object.defineProperty(target, name, { configurable: true, writable: true, value })
+}
+
+function emptyRect(): DOMRect {
+  return new DOMRect(0, 0, 0, 0)
+}
+
+/** An empty DOMRectList: length 0 and item() always null. */
+function emptyRectList(): DOMRectList {
+  return Object.assign([], { item: (): null => null }) as unknown as DOMRectList
+}
+
 if (typeof HTMLElement !== 'undefined') {
   globalThis.ResizeObserver = ResizeObserverStub
   ;(globalThis as { DOMMatrixReadOnly?: unknown }).DOMMatrixReadOnly = DOMMatrixReadOnlyStub
@@ -55,6 +68,11 @@ if (typeof HTMLElement !== 'undefined') {
   defineGetter(HTMLElement.prototype, 'clientWidth', STUB_CLIENT_WIDTH)
   Object.defineProperty(HTMLCanvasElement.prototype, 'getContext', { configurable: true, value: () => null })
   Element.prototype.scrollIntoView = (): void => {}
+  // jsdom has no SVG layout: React Flow measures edge labels with getBBox.
+  defineMethod(SVGElement.prototype, 'getBBox', emptyRect)
+  // jsdom has no text layout: CodeMirror's selection and cursor layers ask ranges for rects.
+  defineMethod(Range.prototype, 'getClientRects', emptyRectList)
+  defineMethod(Range.prototype, 'getBoundingClientRect', emptyRect)
 
   afterEach(() => {
     cleanup()

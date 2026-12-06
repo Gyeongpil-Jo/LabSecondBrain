@@ -6,12 +6,13 @@ import { keys } from '@/api/keys'
 import { getProfile } from '@/api/profiles'
 import { commitBatch, getTemplates, previewBatch, type BatchPreviewRequest } from '@/api/templates'
 import type { BatchFormat, BatchPreview, BatchRow, JsonObject } from '@/api/types'
+import { rowCodeText, templateWarning } from '@/components/capture/messages'
 import { Dialog } from '@/components/common/Dialog'
 import { ErrorPanel } from '@/components/common/ErrorPanel'
 import { buttonClass, inputClass, toneClass } from '@/components/common/styles'
 import { useFeatureGates } from '@/components/shell/useFeatureGates'
 import { useCapabilities } from '@/components/shell/useShellData'
-import { codeMessage, errorMessage, hasCodeMessage, localize, useLanguage, useT, type Language } from '@/i18n'
+import { errorMessage, localize, useLanguage, useT, type Language } from '@/i18n'
 import { setUi } from '@/lib/store'
 
 /** 06 7.3: at most this many preview rows are drawn. */
@@ -47,11 +48,6 @@ export function entityFieldKeys(profile: JsonObject | null | undefined, entity: 
       ? [field.key]
       : [],
   )
-}
-
-/** Row codes of 03 2.3 that have no `error.<code>` message (bad_number, render_error, ...) are shown as the code. */
-export function rowCodeText(language: Language, code: string): string {
-  return hasCodeMessage('error', code) ? codeMessage(language, 'error', code) : code
 }
 
 function formatTime(language: Language, iso: string): string {
@@ -384,7 +380,16 @@ function PreviewView({
                 <td className={row.status === 'ok' ? 'text-success' : 'text-critical'}>{statusLabel(row.status)}</td>
                 <td className="min-w-0">{row.name ?? ''}</td>
                 <td className="font-mono text-xs">{row.filled_keys.join(', ')}</td>
-                <td className="text-xs">{row.warnings.join(', ')}</td>
+                <td className="text-xs">
+                  {row.warnings.map((warning, index) => {
+                    const { text, raw } = templateWarning(language, warning)
+                    return (
+                      <span key={`${index}:${warning}`} className="block" title={raw}>
+                        {text}
+                      </span>
+                    )
+                  })}
+                </td>
                 <td className="text-xs">
                   {row.errors.map((error) => (
                     <span key={`${error.code}:${error.field ?? ''}`} className="block">

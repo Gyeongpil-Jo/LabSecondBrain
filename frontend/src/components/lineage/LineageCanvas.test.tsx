@@ -47,7 +47,7 @@ describe('LineageCanvas', () => {
     expect(badges.map((badge) => [badge.textContent, badge.dataset.color])).toEqual([
       ['bonded', '5'],
       ['measured', '4'],
-      ['dead', 'neutral'],
+      ['dead', undefined],
     ])
     expect(document.querySelector('.react-flow')?.classList.contains('dark')).toBe(true)
   })
@@ -61,6 +61,34 @@ describe('LineageCanvas', () => {
     if (pane === null) throw new Error('no pane')
     fireEvent.click(pane)
     expect(onSelect).toHaveBeenLastCalledWith(null)
+  })
+
+  it('test_lineage_nodes_are_draggable_and_selectable_by_default', async () => {
+    renderCanvas()
+    await waitFor(() => expect(screen.getByText('D1')).toBeInTheDocument())
+    const wrapper = document.querySelector('[data-testid="rf__node-devices/D1.md"]')
+    expect(wrapper).toHaveClass('draggable', 'selectable')
+  })
+
+  it('test_lineage_read_only_canvas_disables_drag_connect_and_selection', async () => {
+    const onNodeMoved = vi.fn()
+    const { onSelect } = renderCanvas({ readOnly: true, selected: 'devices/D1.md', onNodeMoved })
+    await waitFor(() => expect(screen.getByText('D1')).toBeInTheDocument())
+    const wrappers = [...document.querySelectorAll('.react-flow__node')]
+    expect(wrappers).toHaveLength(4)
+    for (const wrapper of wrappers) {
+      expect(wrapper).not.toHaveClass('draggable')
+      expect(wrapper).not.toHaveClass('selectable')
+    }
+    expect(document.querySelectorAll('.react-flow__handle.connectable')).toHaveLength(0)
+    fireEvent.click(screen.getByText('D2'))
+    const pane = document.querySelector('.react-flow__pane')
+    if (pane === null) throw new Error('no pane')
+    fireEvent.click(pane)
+    expect(onSelect).not.toHaveBeenCalled()
+    expect(onNodeMoved).not.toHaveBeenCalled()
+    // The given selection is still drawn.
+    expect(card('D1').dataset.focused).toBe('true')
   })
 
   it('test_lineage_highlight_dims_nodes_outside_lineage_and_marks_path_edges', async () => {

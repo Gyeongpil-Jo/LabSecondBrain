@@ -6,7 +6,7 @@ import { getLineageSummary } from '@/api/notes'
 import type { LineageGraph, LineageNode } from '@/api/types'
 import { ErrorPanel } from '@/components/common/ErrorPanel'
 import { buttonClass } from '@/components/common/styles'
-import { StatusBadge } from '@/components/lineage/StatusBadge'
+import { StatusBadge } from '@/components/common/StatusBadge'
 import { codeMessage, localize, useLanguage, useT } from '@/i18n'
 import { openNote } from '@/nav'
 
@@ -68,7 +68,7 @@ export function LineageDetail({ graph, node, onFocusRoot }: LineageDetailProps) 
             <dd className="text-fg">{typeLabel(node.type)}</dd>
             <dt className="text-muted">{t('lineage.detailStatus')}</dt>
             <dd>
-              <StatusBadge status={node.status} color={node.color} />
+              <StatusBadge status={node.status} color={node.color} emptyLabel={t('lineage.statusNone')} />
             </dd>
           </dl>
           <div className="flex flex-wrap gap-2">

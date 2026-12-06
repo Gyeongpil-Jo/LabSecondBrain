@@ -356,8 +356,14 @@ export type EntityProfile = {
   statusColors: StatusColors | null
 }
 
-/** The analysis block of 01 2.5, as far as the Tables screen needs it. */
-export type AnalysisBlock = { entity: string; stateField: string; pendingValue: string; doneValue: string | null }
+/** The analysis block of 01 2.5, as far as the screens need it (Tables, the Overview KPI cards). */
+export type AnalysisBlock = {
+  entity: string
+  stateField: string
+  pendingValue: string
+  doneValue: string | null
+  qualityField: string | null
+}
 
 function asObject(value: Json | undefined): JsonObject | null {
   return typeof value === 'object' && value !== null && !Array.isArray(value) ? value : null
@@ -411,7 +417,13 @@ export function readAnalysisBlock(profile: JsonObject | null | undefined): Analy
   const stateField = asString(analysis.state_field)
   const pendingValue = asString(analysis.pending_value)
   if (entity === null || stateField === null || pendingValue === null) return null
-  return { entity, stateField, pendingValue, doneValue: asString(analysis.done_value) }
+  return {
+    entity,
+    stateField,
+    pendingValue,
+    doneValue: asString(analysis.done_value),
+    qualityField: asString(analysis.quality_field),
+  }
 }
 
 /** Column specs in the order of `TableResult.columns`, enriched from the entity declaration. */

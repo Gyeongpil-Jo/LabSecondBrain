@@ -113,6 +113,27 @@ export const captureEn = {
   batchSkipped: 'Skipped rows',
   batchRollback: 'Rollback preview',
   batchExpired: 'The preview expired. Preview the file again.',
+  // Batch import row codes (03 2.3); an unknown code falls back to error.<code>, then to the code itself.
+  rowCode: {
+    bad_number: 'Not a number.',
+    bad_date: 'Not a date in the form YYYY-MM-DD.',
+    bad_bool: 'Not one of true, false, 1 or 0.',
+    enum_violation: 'Not one of the allowed values.',
+    unknown_link_target: 'No note of the linked type has this name.',
+    bad_path: 'The path is not valid.',
+    name_token_missing: 'A value needed for the note name is empty.',
+    invalid_name: 'The note name is not valid.',
+    name_pattern_mismatch: 'The note name does not match the required pattern.',
+    name_conflict: 'A note with this name already exists in the vault.',
+    duplicate_in_upload: 'Another row of this file gives the same note name.',
+    render_error: 'The template could not render this row.',
+  },
+  // knap warning codes in render preview and batch row warnings ("line:column CODE: message", 03 2.1).
+  templateWarning: {
+    INVALID_FILTER_INPUT: 'A template filter could not read a value and kept it as entered.',
+    FILTER_WARNING: 'A template filter reported a problem.',
+  },
+  templateWarningAt: 'Line {line}, column {column}: {text}',
 } as const
 
 export const captureKo: Widen<typeof captureEn> = {
@@ -220,4 +241,23 @@ export const captureKo: Widen<typeof captureEn> = {
   batchSkipped: '건너뛴 행',
   batchRollback: '롤백 미리보기',
   batchExpired: '미리보기가 만료됐습니다. 파일을 다시 미리보세요.',
+  rowCode: {
+    bad_number: '숫자가 아닙니다.',
+    bad_date: 'YYYY-MM-DD 형식의 날짜가 아닙니다.',
+    bad_bool: 'true, false, 1, 0 중 하나가 아닙니다.',
+    enum_violation: '허용된 값이 아닙니다.',
+    unknown_link_target: '연결할 타입의 노트 가운데 이 이름이 없습니다.',
+    bad_path: '경로가 올바르지 않습니다.',
+    name_token_missing: '노트 이름에 필요한 값이 비어 있습니다.',
+    invalid_name: '노트 이름이 올바르지 않습니다.',
+    name_pattern_mismatch: '노트 이름이 정해진 형식에 맞지 않습니다.',
+    name_conflict: '같은 이름의 노트가 볼트에 이미 있습니다.',
+    duplicate_in_upload: '이 파일의 다른 행이 같은 노트 이름을 만듭니다.',
+    render_error: '템플릿이 이 행을 렌더링하지 못했습니다.',
+  },
+  templateWarning: {
+    INVALID_FILTER_INPUT: '템플릿 필터가 값을 읽지 못해 입력한 그대로 두었습니다.',
+    FILTER_WARNING: '템플릿 필터가 문제를 알렸습니다.',
+  },
+  templateWarningAt: '{line}행 {column}열: {text}',
 }

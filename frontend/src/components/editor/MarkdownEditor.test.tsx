@@ -3,7 +3,7 @@ import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { keys } from '@/api/keys'
 import type { NoteDoc } from '@/api/types'
 import { DEVICE_TEXT, SHA_A, SHA_B, SHA_C, noteDocFixture, saveResultFixture } from '@/components/editor/fixtures'
-import { MarkdownEditor } from '@/components/editor/MarkdownEditor'
+import { initialEditorMode, MarkdownEditor, modeShowingPreview } from '@/components/editor/MarkdownEditor'
 import { createTestQueryClient, renderWithProviders, seedShell } from '@/components/shell/testing'
 import { envelope, json, mockApi, type Routes } from '@/test/api'
 
@@ -13,12 +13,6 @@ vi.mock('@/components/markdown/MarkdownPreview', () => ({
 }))
 
 const PATH = 'Devices/G-JJ-003.md'
-
-// jsdom has no layout: CodeMirror's selection layer asks ranges for client rects.
-beforeAll(() => {
-  Range.prototype.getClientRects ??= () => [] as unknown as DOMRectList
-  Range.prototype.getBoundingClientRect ??= () => new DOMRect()
-})
 
 async function setup(routes: Routes = {}, doc: NoteDoc = noteDocFixture()) {
   const client = createTestQueryClient()
@@ -47,6 +41,14 @@ function saveButton(): HTMLElement {
 }
 
 describe('MarkdownEditor', () => {
+  it('test_mode_showing_preview_turns_edit_into_preview_and_keeps_others', () => {
+    expect(initialEditorMode(1279)).toBe('edit')
+    expect(initialEditorMode(1280)).toBe('split')
+    expect(modeShowingPreview('edit')).toBe('preview')
+    expect(modeShowingPreview('split')).toBe('split')
+    expect(modeShowingPreview('preview')).toBe('preview')
+  })
+
   it('test_save_sends_if_match_and_uses_returned_sha256_next', async () => {
     const { api, view, client } = await setup({
       'PUT /api/notes/file': json(saveResultFixture({ sha256: SHA_B })),
