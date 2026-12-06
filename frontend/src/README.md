@@ -1,0 +1,199 @@
+# frontend/src module map
+
+What wave 4A (T4.1 API layer, T4.2 shell) exports, taken from the code. Screen cards build on these names
+instead of re-creating them. Design: `docs/superpowers/specs/2026-12-06-lab-second-brain-web-design/06-frontend.md`;
+HTTP and WebSocket contract: `05-api.md`.
+
+## Ground rules that the code already enforces
+
+- Only `src/api/**` and `src/test/**` touch `fetch` / `WebSocket` (ESLint). Screens call the functions below.
+- Every GET function takes `signal?: AbortSignal` last: pass TanStack's `signal` from `queryFn`.
+- Write functions that need a version take `ifMatch: string`: the `sha256` the server returned, unchanged.
+- Paths are vault-relative strings; the API layer encodes them.
+- Query keys come from `keys` (`api/keys.ts`), never hand-written arrays. `/ws/events` invalidation (`api/events.ts`)
+  relies on the `[area, resource, args]` shape.
+- `QueryClient` (main.tsx): `staleTime` 30 s, `refetchOnWindowFocus: false`, `retry: false` (apiGet already retries
+  once on `client_network`).
+- Pages are lazy route modules that export `Component` (`router.tsx`).
+- Colours only through the tokens of 06 2.5 (`bg-surface`, `text-fg`, `text-muted`, `border-border`,
+  `text-accent`, `text-critical`, `bg-warning/10`, ...); prefer the class helpers in `components/common/styles.ts`.
+
+## src/api
+
+### client.ts
+
+- `apiGet<T>(path, query?, { signal? }): Promise<T>`; `apiSend<T>(method: 'POST'|'PUT'|'PATCH'|'DELETE', path,
+{ query?, body?, form?, ifMatch?, signal?, timeoutMs? }): Promise<T>` (adds `X-LSB-Request`, `If-Match: "<sha>"`).
+- `ApiError` (`status`, `code`, `message`, `details`, `requestId`), `isApiError(e)`, `isAbortError(e)`,
+  `errorFromResponse(res)`, `buildUrl(path, query?)`, `segment(value)`, `unsafeRequestHeaders()`.
+- `CLIENT_NETWORK`, `CLIENT_TIMEOUT`, `CLIENT_BAD_RESPONSE`, `CLIENT_CODES`.
+- Types: `Query`, `QueryValue`, `SendMethod`, `GetOptions`, `SendOptions`.
+
+### types.ts
+
+Type names are the `ts` block names of 05 (e.g. `Status`, `Capabilities`, `Job`, `NoteDoc`, `SaveResult`,
+`Property`, `FieldDef`, `SearchHit`, `NameHit`, `Candidate`, `TableQuery`, `TableResult`, `PresetResult`,
+`LineageGraph`, `CanvasDoc`, `AssistantEvent`, `Badge`, `ServerEvent`, `Notification`, `Settings`, ...).
+Names given here to inline responses: `VaultAdoption`, `NoteTree`, `NoteLinks`, `LinkResolution`, `TemplatesInfo`,
+`LinkOptions`, `ApprovalList`, `ApprovalSyncResult`, `MeasurementRunResult`, `PresetList`, `LineageTrace`,
+`ProfileList`, `ProfileDetail`, `SetActiveProfileResult`, `GuardrailRules`, `AuditLogPage`,
+`NotificationConfirmResult`, `JobResponse`, `ListPage<T>`, `ItemList<T>`. Request parameter types: `PageParams`,
+`JobListParams`, `NotificationListParams`, `NoteTreeKind`, `SearchParams`, `NameParams`, `ApprovalListParams`,
+`LineageTraceParams`, `SnapshotListParams`, `AuditLogParams`.
+
+### keys.ts
+
+- `keys.<factory>(...)` returns `[area, resource, args]`: `status()`, `vaultAdoption()`, `capabilities()`,
+  `settings()`, `jobs(params?)`, `job(id)`, `notifications(params = OPEN_NOTIFICATIONS)`, `profiles()`,
+  `profile(id)`, `profileFiles(id)`, `profileFile(id, path)`, `pluginTrust(id)`, `templates()`,
+  `templateForm(form)`, `linkOptions(request)`, `renderPreview(request)`, `conversations(params?)`,
+  `conversation(id)`, `assistantStatus()`, `guardrailRules()`, `guardrailAuditLog(params?)`, `noteTree(kinds?)`,
+  `noteFile(path)`, `noteNames(params)`, `noteResolve(target, from?)`, `pending(id)`, `search(params)`,
+  `links(path)`, `relatedSlides(path)`, `lineageSummary(path)`, `lineageGraph(filter?)`, `lineageTrace(params)`,
+  `approvals(params?)`, `approvalDetail(path)`, `measurementsPending(params?)`, `measurementResult(path)`,
+  `tableTypes()`, `tableQuery(query)`, `presets()`, `presetRun(id, params?)`, `canvasList()`, `canvasFile(path)`,
+  `auditSummary()`, `auditReports(limit?)`, `gitStatus()`, `snapshots(params?)`, `snapshotFiles(sha)`,
+  `snapshotDiff(sha, path)`, `rollbackPreview(batchId)`.
+- `VAULT_AREAS`, `APP_AREAS`, `OPEN_NOTIFICATIONS`, `areaKey(area)`, `vaultAreaPrefixes()`, `keyArea(k)`,
+  `keyResource(k)`, `keyPath(k)`, `isVaultKey(k)`, `isVaultListKey(k)`, `isPathKey(k, path)`.
+- Types: `VaultArea`, `AppArea`, `Area`, `KeyArgs`, `ApiKey`.
+
+### events.ts (/ws/events, mounted once by AppShell)
+
+- `useServerEvents({ onJobSettled?, random? }): { connection, disconnectedLong, staleVersion }`.
+- `applyServerEvent(client, event, lists)`, `createListInvalidation(client, delayMs?)`, `EventSocket`,
+  `parseServerEvent(raw)`, `reconnectDelay(attempt, random?)`, `eventsUrl(location?)`.
+- `RECONNECT_DELAYS_MS`, `RECONNECT_JITTER`, `DISCONNECTED_LONG_MS`, `LIST_BATCH_MS`, `EVENTS_PATH`.
+- Types: `ConnectionState`, `ServerEventsState`, `UseServerEventsOptions`, `EventSocketOptions`, `AppliedEvent`,
+  `ListInvalidation`.
+- A save does not invalidate its own `notes.file` / `links(path)` / `canvas.file` (own-write skip, 06 2.3): the
+  saving screen updates or invalidates those itself.
+
+### sse.ts
+
+- `askAssistant(body: AskRequest, { onEvent }: AskHandlers, signal?): Promise<AssistantEvent>` resolves with the
+  terminal event (`done` / `error` / `disabled`). `ASK_PATH`. Fold events with `lib/streaming.ts`.
+
+### codes.ts
+
+`ERROR_CODES`, `NOTIFICATION_TYPES`, `CLAUDE_ERROR_CODES`, `RETRYABLE_CLAUDE_CODES`, `LINEAGE_CODES`,
+`CLIP_WARNING_CODES`, `MERMAID_CODES`, `CODE_NAMESPACES` and types `ErrorCode`, `NotificationType`,
+`ClaudeErrorCode`, `LineageCode`, `ClipWarningCode`, `MermaidCode`, `CodeNamespace`.
+
+### Router modules
+
+| Module           | Exports                                                                                                                                                                                                                                                                                                                                       |
+| ---------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| system.ts        | `getHealth`, `getStatus`, `getCapabilities`, `getSettings`, `getVaultAdoption`, `postVaultAdoption(profileId)`, `listJobs(params?)`, `getJob(id)`                                                                                                                                                                                             |
+| notes.ts         | `getNoteTree(kinds?)`, `getNote(path)`, `saveNote(path, text, ifMatch)`, `patchProperties(path, patch, ifMatch)`, `createNote(request)`, `trashNote(path, ifMatch)`, `searchNotes(params)`, `suggestNames(params)`, `getNoteLinks(path)`, `resolveLink(target, from?)`, `getRelatedSlides(path)`, `getLineageSummary(path)`, `getPending(id)` |
+| attachments.ts   | `attachmentByNameUrl(name)`, `attachmentFileUrl(path)`, `slideImageUrl(contentHash, n)` (URLs for `<img src>`, no fetch)                                                                                                                                                                                                                      |
+| templates.ts     | `getTemplates`, `getForm(form)`, `getLinkOptions(request)`, `previewRender(request)`, `renderTemplate(request, ifMatch?)`, `previewBatch(request)`, `commitBatch(jobId, skipInvalid)`, `validateTemplate(text)`; type `BatchPreviewRequest`                                                                                                   |
+| clip.ts          | `previewClip(url)`, `saveClip(request)`, `CLIP_TIMEOUT_MS`                                                                                                                                                                                                                                                                                    |
+| approvals.ts     | `listApprovals(params?)`, `getApprovalDetail(path)`, `decideApproval(path, 'approved'\|'rejected', ifMatch)`, `suggestLinks(sourcePath)`, `unlinkAutoLink(request)`                                                                                                                                                                           |
+| measurements.ts  | `listPendingMeasurements(params?)`, `runMeasurements(paths)`, `reanalyzeMeasurement(path, waive?)`, `getMeasurementResult(path)`                                                                                                                                                                                                              |
+| tables.ts        | `listTableTypes`, `queryTable(query)`, `listPresets`, `runPreset(id, params?)`                                                                                                                                                                                                                                                                |
+| lineage.ts       | `getLineageGraph(filter?)`, `traceLineage(params)`                                                                                                                                                                                                                                                                                            |
+| canvas.ts        | `listCanvases`, `getCanvas(path)`, `saveCanvas(path, document, ifMatch)`, `createCanvas(request)`, `exportLineageCanvas(request)` (trash a canvas with `notes.trashNote`)                                                                                                                                                                     |
+| assistant.ts     | `listConversations(params?)`, `getConversation(id)`, `deleteConversation(id)`, `getAssistantStatus`, `askAssistant` (re-export)                                                                                                                                                                                                               |
+| profiles.ts      | `listProfiles`, `getProfile(id)`, `setActiveProfile(profileId)`, `cloneProfile(id, request)`, `listProfileFiles(id)`, `getProfileFile(id, path)`, `saveProfileFile(id, path, text, ifMatch?)`, `validateProfile(id, files?)`, `getPluginTrust(id)`, `trustPlugins(id, files)`, `reloadProfiles`                                               |
+| git.ts           | `getGitStatus`, `listSnapshots(params?)`, `getSnapshotFiles(sha)`, `getSnapshotDiff(sha, path)`, `previewRollback(batchId)`, `rollbackBatch(batchId)`                                                                                                                                                                                         |
+| audit.ts         | `getAuditSummary`, `runAudit`, `listAuditReports(limit?)`                                                                                                                                                                                                                                                                                     |
+| ppt.ts           | `rescanPpt`                                                                                                                                                                                                                                                                                                                                   |
+| guardrails.ts    | `getGuardrailRules`, `getGuardrailAuditLog(params?)`                                                                                                                                                                                                                                                                                          |
+| notifications.ts | `listNotifications(params = OPEN_NOTIFICATIONS)`, `confirmNotification(id, ifMatch?)`, `dismissNotification(id)`                                                                                                                                                                                                                              |
+
+## src/test (test-only)
+
+- `api.ts`: `mockApi(routes?)` returns `{ requests, unhandled, calls(route), last(route?), set(routes), fetch }`;
+  route keys look like `'GET /api/jobs/:id'`. Replies: `json(body, { status?, headers? })`,
+  `envelope(status, code, { details?, message?, requestId? })`, `noContent()`, `text(body, status?, type?)`,
+  `sse(chunks, status?)`, `sseFrame(event, data)`, `networkError()`, `hang()`, `sequence(...replies)`.
+  `expectRoute({ route, call, reply?, query?, params?, body?, ifMatch? })` checks one API function's request.
+  Types: `Reply`, `RecordedRequest`, `RouteHandler`, `Routes`, `MockApi`, `RouteExpectation`.
+- `ws.ts`: `installFakeWebSocket(): { sockets, latest() }`; `FakeWebSocket` with `open()`, `receive(frame)`,
+  `serverClose(code?, reason?)`, `sent`, `closedByClient`.
+- `shared.ts`: `loadShared(rel)`, `loadSharedJson<T>(rel)`, `sharedPath(rel)`, `SHARED_DATA_DIR`.
+- `setup.ts` calls `vi.unstubAllGlobals()` after each test, so `mockApi` / `installFakeWebSocket` need no manual
+  restore (and must be installed per test, not in `beforeAll`).
+- `components/shell/testing.tsx`: `statusFixture(overrides?)`, `capabilitiesFixture(overrides?)`,
+  `createTestQueryClient()`, `seedShell(client, status?, capabilities?)`,
+  `renderRoutes(routes, { client?, path? })`, `renderWithProviders(ui, { client?, path? })` (returns the Testing
+  Library result plus `client` and `router`; binds nav.ts to a memory router). Types `RenderOptions`, `Rendered`.
+
+## src/components/common
+
+| Component      | Props                                                                                                                                                                    |
+| -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `Dialog`       | `open`, `onClose`, `title`, `description?`, `children?`, `footer?`, `size?: 'sm'\|'md'\|'lg'\|'xl'`, `initialFocusRef?`, `closeOnBackdrop?` (default true), `className?` |
+| `Drawer`       | `open`, `onClose`, `title`, `children?`, `actions?`, `side?: 'right'\|'left'`, `width?: 'sm'\|'md'\|'lg'`, `initialFocusRef?`, `className?`                              |
+| `Tabs`         | `label`, `items: TabItem[]` (`{ id, label, badge?, disabledReason? }`), `value`, `onChange(id)`, `children?`, `className?`, `panelClassName?`                            |
+| `DiffView`     | `before`, `after`, `beforeLabel?`, `afterLabel?`, `context?` (default 3), `className?`                                                                                   |
+| `NoteLink`     | `name`, `path?: string \| null` (string opens it, null draws unresolved, undefined resolves `name` on click), `from?`, `children?`, `className?`                         |
+| `NoteCombobox` | `value`, `onChange`, `label`, `types?`, `kind?`, `showType?`, `placeholder?`, `disabled?`, `onSelect?(hit)`, `id?`, `className?`                                         |
+| `SlideImage`   | `path: string \| null`, `slideNumber?`, `text?`, `alt?`, `className?`                                                                                                    |
+| `PathText`     | `value`, `root?`, `copyable?` (default true), `warnAbsolute?` (default false), `className?`                                                                              |
+| `EmptyState`   | `title`, `description?`, `action?: { label, to?, onClick?, disabledReason? }`, `icon?: LucideIcon`, `className?`                                                         |
+| `ErrorPanel`   | `error: unknown`, `onRetry?`, `title?`, `className?`                                                                                                                     |
+
+Other exports: `NAME_SUGGEST_DELAY_MS`, `suggestionValue(hit)` (NoteCombobox); `formatSlideNumber(n)`
+(SlideImage); `isAbsolutePathValue(value)`, `hostPath(root, value)` (PathText); prop types `DialogProps`,
+`DrawerProps`, `TabItem`, `TabsProps`, `DiffViewProps`, `NoteLinkProps`, `NoteComboboxProps`, `SlideImageProps`,
+`PathTextProps`, `EmptyStateAction`, `EmptyStateProps`, `ErrorPanelProps`.
+Helpers: `styles.ts` (`buttonClass.{primary,secondary,ghost,danger}`, `iconButtonClass`, `inputClass`, `linkClass`,
+`toneClass.{info,success,warning,critical}`, type `Tone`); `useModalFocus(open, containerRef, onClose,
+initialFocusRef?)`; `useDebouncedValue(value, delayMs)`.
+
+## src/components/shell
+
+- `AppShell.tsx`: `AppShell` (route component), `ShellLoading`.
+- `NavRail.tsx`: `NavRail`, `NAV_ITEMS`, type `NavItem`.
+- `StatusBanner.tsx`: `StatusBanner({ status, events })`, `statusBanners(status, events, language, reload?)`,
+  `writesSuspendedCause(status, language)`, `PROFILE_SETTINGS_URL`, types `Banner`, `BannerAction`,
+  `StatusBannerProps`.
+- `NotificationCenter.tsx`: `NotificationCenter({ count })`, `NotificationList({ limit?, className? })` (Overview
+  uses `limit={5}`), `NotificationItem({ notification })`, `notificationText(language, n)`, `pendingIdOf(n)`.
+- `JobTray.tsx`: `JobTray`, `JobRow({ job })`, `trackJob(client, job, language)` (put a job a screen just started
+  into the tray), `announceSettledJob(language, job)`, `settledJobNotice(language, job)`, `jobKindLabel`,
+  `jobStateLabel`, `isActiveJob`.
+- `CommandPalette.tsx`: `CommandPalette`, `usePaletteCommands(query)`, `filterCommands(commands, query)`,
+  `isPaletteShortcut(event, mac?)`, `isMacPlatform()`, `setPaletteSave(handler)`, `usePaletteSave(handler)` (the
+  editor registers its save action), `NOTE_QUERY_MIN`, type `PaletteCommand`.
+- `AdoptionGate.tsx`: `AdoptionGate`, `dirtyPathsOf(preview, error)`.
+- `ModalHost.tsx`: `ModalHost` (renders `ui.modal`; later cards replace the placeholder dialogs), `linkName(target)`.
+- `Notices.tsx`: `Notices`, `NOTICE_TIMEOUT_MS`.
+- `useShellData.ts`: `useStatus()`, `useCapabilities()`, `statusQuery()`, `capabilitiesQuery()`.
+- `useFeatureGates.ts`: `useFeatureGates(): FeatureGates`, `featureGates(status, capabilities, language)`,
+  `FEATURE_GATE_NAMES`. Each gate is `string | null` (null = enabled, string = disabled reason):
+  `write`, `index`, `quickCapture`, `batchImport`, `templateValidate`, `webClip`, `presets`, `lineage`, `analysis`,
+  `auditRun`, `pptRescan`, `assistant`, `suggest`, `pptRender`.
+
+## src/lib
+
+- `store.ts` (UI state outside TanStack, persisted under `UI_STORAGE_KEY = 'lsb-ui'` except `paletteOpen`, `modal`,
+  `notices`): `getUi()`, `setUi(patch)`, `useUi(select)`, `subscribeUi(listener)`, `initUi(overrides?)`,
+  `resolveTheme(theme)`, `applyTheme(theme?)`, `applyLanguage(language?)`, `watchSystemTheme()`, `toggleTheme()`,
+  `toggleLanguage()`, `pushNotice(tone, text): id`, `dismissNotice(id)`. Types: `Theme` (`'light'|'dark'|'system'`),
+  `ResolvedTheme`, `NoticeTone`, `Notice`, `UiState` (`theme`, `language`, `panelWidths`, `paletteOpen`, `modal`,
+  `notices`), `ModalState` (`quickCapture { form? }`, `webClip`, `batchImport`, `pendingDiff { pendingId,
+notificationId }`, `rollbackPreview { batchId }`, `noteChooser { target }`, or `null`).
+- `streaming.ts`: `createSseParser()`, `parseAssistantEvent(message)`, `applyAssistantEvent(state, event)`,
+  `EMPTY_ANSWER`, `badgeKey(badge)`, `openFence(source)` (06 3.5; the preview and assistant cards reuse it); types
+  `SseMessage`, `SseParser`, `AnswerSegment`, `StreamingAnswer`.
+- `diff.ts`: `diffLines(before, after)`, `splitLines(text)`, `exceedsDiffLimit(a, b)`, `DIFF_MAX_LINES`; types
+  `DiffOp`, `DiffHunk`.
+
+## src/nav.ts
+
+`bindNavigation(router)` (main.tsx and test helpers), `navigateTo(to)`, `workspaceUrl(path)`, `canvasUrl(path)`,
+`openNote(path)`, `openVaultPath(path): boolean` (.md to Workspace, .canvas to Lineage),
+`openNoteByName(target, from?): Promise<OpenByNameResult>` (GET /api/notes/resolve; ambiguous opens the chooser
+modal, others report a notice). Types `NavigationTarget`, `OpenByNameResult`.
+
+## src/i18n/index.ts
+
+`useT(): Translate` (`t(key, params?)`, type-checked keys and placeholders), `useLanguage()`,
+`translate(language, key, ...args)`, `codeMessage(language, namespace, code, params?)`,
+`errorMessage(language, error)`, `hasCodeMessage(namespace, code)`, `localize(text, language)` (for `LocalizedText`),
+`isMessageKey(key)`, `placeholdersOf(text)`, `LANGUAGES`. Types: `Language` (`'ko'|'en'`), `Messages`,
+`MessageKey`, `PlainMessageKey`, `ParamsOf`, `ParamValue`, `MessageParams`, `TranslateArgs`, `Translate`.
+New strings go into both `ko.ts` and `en.ts` with the same placeholders (`i18n.test.ts` checks it).

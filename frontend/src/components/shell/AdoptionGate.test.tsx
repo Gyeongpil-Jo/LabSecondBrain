@@ -1,0 +1,81 @@
+import { screen, waitFor, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { keys } from '@/api/keys'
+import type { ProfileInfo, VaultAdoption } from '@/api/types'
+import { AdoptionGate } from '@/components/shell/AdoptionGate'
+import { createTestQueryClient, renderWithProviders, statusFixture } from '@/components/shell/testing'
+import { initUi } from '@/lib/store'
+import { envelope, json, mockApi } from '@/test/api'
+
+function profile(id: string, overrides: Partial<ProfileInfo> = {}): ProfileInfo {
+  return {
+    id,
+    name: { ko: `${id} 한국어`, en: `${id} English` },
+    description: null,
+    source: 'builtin',
+    valid: true,
+    errors: [],
+    cloned_from: null,
+    active: false,
+    editable: false,
+    trust: 'not_required',
+    ...overrides,
+  }
+}
+
+function adoption(dirty: string[] = []): VaultAdoption {
+  return {
+    preview: { md_files: 42, canvas_files: 1, git: 'directory', branch: 'main', dirty_paths: dirty },
+    profiles: [profile('evidence-lab'), profile('broken', { valid: false, source: 'user' })],
+  }
+}
+
+beforeEach(() => {
+  localStorage.clear()
+  initUi({ language: 'en' })
+})
+
+describe('AdoptionGate', () => {
+  it('test_adoption_gate_dirty_worktree_lists_paths_and_disables_confirm', async () => {
+    mockApi({ 'GET /api/vault/adoption': json(adoption(['notes/a.md', '20_Measurements/b.md'])) })
+    renderWithProviders(<AdoptionGate />)
+    const list = await screen.findByRole('list', { name: 'The Git working tree has uncommitted changes' })
+    expect(
+      within(list)
+        .getAllByRole('listitem')
+        .map((item) => item.textContent),
+    ).toEqual(['notes/a.md', '20_Measurements/b.md'])
+    expect(screen.getByText('Commit or revert these changes first, then try again.')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Use as vault' })).toBeDisabled()
+  })
+
+  it('test_adoption_gate_409_dirty_worktree_redraws_paths_from_details', async () => {
+    const api = mockApi({
+      'GET /api/vault/adoption': json(adoption()),
+      'POST /api/vault/adoption': envelope(409, 'adoption_dirty_worktree', { details: { paths: ['late.md'] } }),
+    })
+    renderWithProviders(<AdoptionGate />)
+    const confirm = await screen.findByRole('button', { name: 'Use as vault' })
+    expect(confirm).toBeEnabled()
+    await userEvent.click(confirm)
+    const list = await screen.findByRole('list', { name: 'The Git working tree has uncommitted changes' })
+    expect(within(list).getByText('late.md')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Use as vault' })).toBeDisabled()
+    expect(api.last('POST /api/vault/adoption')?.body).toEqual({ profile_id: 'evidence-lab' })
+  })
+
+  it('test_adoption_gate_confirm_stores_returned_status', async () => {
+    const adopted = statusFixture({ index: 'building' })
+    mockApi({
+      'GET /api/vault/adoption': json(adoption()),
+      'POST /api/vault/adoption': json(adopted),
+      'GET /api/status': json(adopted),
+    })
+    const client = createTestQueryClient()
+    renderWithProviders(<AdoptionGate />, { client })
+    expect(await screen.findByText('evidence-lab English')).toBeInTheDocument()
+    expect(screen.getByRole('radio', { name: /broken/ })).toBeDisabled()
+    await userEvent.click(screen.getByRole('button', { name: 'Use as vault' }))
+    await waitFor(() => expect(client.getQueryData(keys.status())).toEqual(adopted))
+  })
+})

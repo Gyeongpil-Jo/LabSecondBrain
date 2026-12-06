@@ -1,0 +1,93 @@
+import { ApiError } from '@/api/client'
+import { CODE_NAMESPACES, ERROR_CODES } from '@/api/codes'
+import { en } from '@/i18n/en'
+import {
+  codeMessage,
+  errorMessage,
+  isMessageKey,
+  localize,
+  placeholdersOf,
+  translate,
+  type MessageKey,
+  type Messages,
+} from '@/i18n'
+import { ko } from '@/i18n/ko'
+
+function leafKeys(node: object, prefix = ''): string[] {
+  return Object.entries(node).flatMap(([key, value]) =>
+    typeof value === 'string' ? [`${prefix}${key}`] : leafKeys(value as object, `${prefix}${key}.`),
+  )
+}
+
+function get(messages: Messages, key: string): string | undefined {
+  const value = key.split('.').reduce<unknown>((node, part) => (node as Record<string, unknown>)?.[part], messages)
+  return typeof value === 'string' ? value : undefined
+}
+
+describe('i18n', () => {
+  it('test_i18n_ko_and_en_have_same_placeholders', () => {
+    const enKeys = leafKeys(en)
+    expect(leafKeys(ko).sort()).toEqual([...enKeys].sort())
+    for (const key of enKeys) {
+      expect(placeholdersOf(get(ko, key) ?? ''), key).toEqual(placeholdersOf(get(en, key) ?? ''))
+    }
+  })
+
+  it('test_i18n_every_known_code_has_message', () => {
+    for (const [namespace, codes] of Object.entries(CODE_NAMESPACES)) {
+      for (const code of codes) {
+        const key = `${namespace}.${code}`
+        expect(get(en, key), `en ${key}`).toMatch(/\S/)
+        expect(get(ko, key), `ko ${key}`).toMatch(/\S/)
+      }
+    }
+  })
+
+  it('test_codes_lists_have_no_duplicates', () => {
+    for (const codes of Object.values(CODE_NAMESPACES)) expect(new Set(codes).size).toBe(codes.length)
+    expect(ERROR_CODES).toEqual(expect.arrayContaining(['client_network', 'client_timeout', 'client_bad_response']))
+  })
+
+  it('test_translate_fills_placeholders_in_each_language', () => {
+    expect(translate('en', 'palette.goTo', { page: 'Lineage' })).toBe('Go to Lineage')
+    expect(translate('ko', 'palette.goTo', { page: '계보' })).toBe('계보(으)로 이동')
+    expect(translate('ko', 'nav.workspace')).toBe('작업 공간')
+  })
+
+  it('test_translate_wrong_keys_and_params_are_compile_errors', () => {
+    const key: MessageKey = 'palette.goTo'
+    expect(isMessageKey(key)).toBe(true)
+    expect(isMessageKey('nav.nope')).toBe(false)
+    // @ts-expect-error unknown key
+    translate('en', 'nav.nope')
+    // @ts-expect-error missing params object
+    translate('en', 'palette.goTo')
+    // @ts-expect-error wrong placeholder name
+    translate('en', 'palette.goTo', { pag: 'x' })
+    // @ts-expect-error message takes no params
+    translate('en', 'nav.workspace', { extra: 1 })
+  })
+
+  it('test_code_message_unknown_code_falls_back_with_code', () => {
+    expect(codeMessage('en', 'error', 'write_conflict')).toBe('The file changed on disk since you opened it.')
+    expect(codeMessage('en', 'error', 'brand_new_code')).toBe('Unexpected error (brand_new_code).')
+    expect(codeMessage('ko', 'error', 'constructor')).toBe('알 수 없는 오류입니다(constructor).')
+    expect(codeMessage('en', 'notification', 'ppt_failed', { code: 'encrypted' })).toBe(
+      'A slide deck could not be imported: encrypted',
+    )
+    expect(codeMessage('en', 'notification', 'ppt_failed')).toBe('A slide deck could not be imported: —')
+  })
+
+  it('test_error_message_uses_api_error_code_not_message', () => {
+    const error = new ApiError({ status: 409, code: 'name_conflict', message: 'English server text' })
+    expect(errorMessage('ko', error)).toBe('같은 이름의 노트가 이미 있습니다.')
+    expect(errorMessage('en', new TypeError('x'))).toBe('Unexpected error (TypeError).')
+  })
+
+  it('test_localize_picks_language_or_keeps_string', () => {
+    expect(localize({ ko: '시료', en: 'Sample' }, 'ko')).toBe('시료')
+    expect(localize({ ko: '', en: 'Sample' }, 'ko')).toBe('Sample')
+    expect(localize('Raman', 'ko')).toBe('Raman')
+    expect(localize(null, 'en')).toBe('')
+  })
+})

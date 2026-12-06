@@ -1,0 +1,62 @@
+import { getUi, initUi } from '@/lib/store'
+import { bindNavigation, canvasUrl, openNote, openNoteByName, workspaceUrl } from '@/nav'
+import { envelope, json, mockApi } from '@/test/api'
+
+let navigate: ReturnType<typeof vi.fn<(to: string) => void>>
+let unbind: () => void
+
+beforeEach(() => {
+  initUi({ language: 'en' })
+  navigate = vi.fn<(to: string) => void>()
+  unbind = bindNavigation({ navigate })
+})
+
+afterEach(() => unbind())
+
+describe('nav', () => {
+  it('test_open_note_navigates_to_workspace_with_encoded_path', () => {
+    openNote('10_Samples/S #1 시료.md')
+    expect(navigate).toHaveBeenCalledWith(`/workspace?path=${encodeURIComponent('10_Samples/S #1 시료.md')}`)
+    expect(workspaceUrl('a.md')).toBe('/workspace?path=a.md')
+    expect(canvasUrl('b/c.canvas')).toBe('/lineage?canvas=b%2Fc.canvas')
+  })
+
+  it('test_open_note_by_name_md_opens_path_from_resolve_with_from', async () => {
+    const api = mockApi({ 'GET /api/notes/resolve': json({ path: '10_Samples/S-001.md', ambiguous: false }) })
+    await expect(openNoteByName('S-001', 'notes/a.md')).resolves.toEqual({ kind: 'note', path: '10_Samples/S-001.md' })
+    expect(Object.fromEntries(api.last()?.query ?? [])).toEqual({ target: 'S-001', from: 'notes/a.md' })
+    expect(navigate).toHaveBeenCalledWith(workspaceUrl('10_Samples/S-001.md'))
+  })
+
+  it('test_open_note_by_name_canvas_goes_to_lineage', async () => {
+    mockApi({ 'GET /api/notes/resolve': json({ path: 'boards/plan.canvas', ambiguous: false }) })
+    await openNoteByName('plan.canvas')
+    expect(navigate).toHaveBeenCalledWith(canvasUrl('boards/plan.canvas'))
+  })
+
+  it('test_open_note_by_name_other_file_only_notifies', async () => {
+    mockApi({ 'GET /api/notes/resolve': json({ path: 'files/paper.pdf', ambiguous: false }) })
+    await expect(openNoteByName('paper.pdf')).resolves.toEqual({ kind: 'file', path: 'files/paper.pdf' })
+    expect(navigate).not.toHaveBeenCalled()
+    expect(getUi().notices.at(-1)?.text).toContain('files/paper.pdf')
+  })
+
+  it('test_open_note_by_name_ambiguous_opens_chooser', async () => {
+    mockApi({ 'GET /api/notes/resolve': json({ path: null, ambiguous: true }) })
+    await expect(openNoteByName('Plan')).resolves.toEqual({ kind: 'ambiguous', path: null })
+    expect(getUi().modal).toEqual({ kind: 'noteChooser', target: 'Plan' })
+    expect(navigate).not.toHaveBeenCalled()
+  })
+
+  it('test_open_note_by_name_missing_reports_not_found', async () => {
+    mockApi({ 'GET /api/notes/resolve': json({ path: null, ambiguous: false }) })
+    await openNoteByName('Nothing')
+    expect(getUi().notices.at(-1)).toMatchObject({ tone: 'warning', text: 'No note named “Nothing” was found.' })
+  })
+
+  it('test_open_note_by_name_api_error_reports_code_message', async () => {
+    mockApi({ 'GET /api/notes/resolve': envelope(503, 'index_not_ready') })
+    await expect(openNoteByName('S-001')).resolves.toEqual({ kind: 'error', path: null })
+    expect(getUi().notices.at(-1)?.text).toBe('The search index is still being built.')
+  })
+})
