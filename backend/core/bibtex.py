@@ -125,8 +125,19 @@ def clean_text(raw: str) -> str:
     return _WHITESPACE.sub(" ", strip_braces(raw)).strip()
 
 
+def _space_run_end(text: str, position: int) -> int:
+    """Index after the whitespace run that starts at ``position``."""
+    found = _WHITESPACE.match(text, position)
+    return found.end() if found is not None else position + 1
+
+
 def _top_level_split(text: str, separator: re.Pattern[str]) -> list[str]:
-    """Split ``text`` where ``separator`` matches outside braces."""
+    """Split ``text`` where ``separator`` matches outside braces.
+
+    Inside a whitespace run the separator is tried at the run's start only, so
+    a pattern that begins with ``\\s+`` costs one scan of the run, not one per
+    character (the separators here either begin with ``\\s+`` or match no space).
+    """
     parts: list[str] = []
     depth = 0
     start = 0
@@ -143,6 +154,9 @@ def _top_level_split(text: str, separator: re.Pattern[str]) -> list[str]:
                 parts.append(text[start:position])
                 start = position = match.end()
                 continue
+            if char.isspace():
+                position = _space_run_end(text, position)
+                continue
         position += 1
     parts.append(text[start:])
     return parts
@@ -158,12 +172,19 @@ class _Scanner:
         self.text = text
         self.position = 0
         self.entry_line = 1
+        self._counted_to = 0
+        self._newlines = 0
 
     def fail(self, message: str) -> BibtexError:
         return BibtexError(message, self.entry_line)
 
     def line_at(self, position: int) -> int:
-        return self.text.count("\n", 0, position) + 1
+        """Line of ``position``; counts only the newlines since the last call."""
+        if position < self._counted_to:
+            self._counted_to = self._newlines = 0
+        self._newlines += self.text.count("\n", self._counted_to, position)
+        self._counted_to = position
+        return self._newlines + 1
 
     def skip_space(self) -> None:
         while self.position < len(self.text) and self.text[self.position].isspace():
