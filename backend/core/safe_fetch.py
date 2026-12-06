@@ -198,7 +198,7 @@ def _literal_address(host: str) -> IPAddress | None:
         return address
     try:
         return ipaddress.IPv4Address(socket.inet_aton(host))
-    except OSError:
+    except (OSError, ValueError):
         return None
 
 
@@ -220,15 +220,15 @@ def _has_forbidden_char(url: str) -> bool:
 
 
 def _ascii_host(hostname: str) -> str:
+    """The host in IDNA form; ``UnicodeError`` for an empty or over-long label.
+
+    ASCII names are encoded too, so the label checks that ``getaddrinfo()`` would
+    otherwise fail with run here, before any lookup.
+    """
     host = hostname.rstrip(".").lower()
     if not host:
         raise _bad_input("the URL has no host")
-    if host.isascii():
-        return host
-    try:
-        return host.encode("idna").decode("ascii")
-    except UnicodeError as error:
-        raise _bad_input("the host name is not valid") from error
+    return host.encode("idna").decode("ascii")
 
 
 def _request_path(path: str, query: str) -> str:
@@ -238,24 +238,56 @@ def _request_path(path: str, query: str) -> str:
     return f"{quoted}?{quote(query, safe=QUERY_SAFE_CHARS)}"
 
 
-def check_url(url: str) -> _Target:
-    """Step one of 7.2: a ``bad_input`` ``ClipError`` unless the URL is acceptable."""
+def _check_url_text(url: str) -> None:
     if not url or len(url) > MAX_URL_CHARS:
         raise _bad_input(f"the URL must have 1 to {MAX_URL_CHARS} characters")
     if _has_forbidden_char(url):
         raise _bad_input("the URL contains whitespace or control characters")
+
+
+def _parse_target(url: str) -> _Target:
+    """Split and check one URL whose text passed ``_check_url_text``.
+
+    A URL that cannot be parsed raises ``ValueError`` (``UnicodeError`` included):
+    a bracketed host that is no IP address, a bad port, a netloc that changes under
+    NFKC, an empty or over-long host label, a lone surrogate. A parsed URL that is
+    not allowed raises ``ClipError`` ``bad_input``.
+    """
     parts = urlsplit(url)
     scheme = parts.scheme.lower()
     if scheme not in ALLOWED_SCHEMES:
         raise _bad_input("only http and https URLs can be clipped")
     if "@" in parts.netloc:
         raise _bad_input("the URL must not carry user information")
-    try:
-        port = parts.port or DEFAULT_PORTS[scheme]
-    except ValueError as error:
-        raise _bad_input("the URL has an invalid port") from error
+    port = parts.port or DEFAULT_PORTS[scheme]
     host = _ascii_host(parts.hostname or "")
     return _Target(url, scheme, host, port, _request_path(parts.path, parts.query))
+
+
+def check_url(url: str) -> _Target:
+    """Step one of 7.2: a ``bad_input`` ``ClipError`` unless the URL is acceptable."""
+    _check_url_text(url)
+    try:
+        return _parse_target(url)
+    except ValueError as error:
+        raise _bad_input("the URL is not valid") from error
+
+
+def _redirect_target(current: str, location: str) -> _Target:
+    """The checked URL a ``Location`` points to, resolved against ``current``.
+
+    A ``Location`` that cannot be parsed is the page's fault, not the person's:
+    ``fetch_failed``. A parsed one runs step one again (``bad_input`` for a
+    scheme other than ``http``/``https``).
+    """
+    try:
+        url = urljoin(current, location)
+        _check_url_text(url)
+        return _parse_target(url)
+    except ValueError as error:
+        raise ClipError("fetch_failed", "the page redirects to an invalid URL") from (
+            error
+        )
 
 
 def _check_host_name(host: str) -> None:
@@ -415,9 +447,8 @@ class SafeFetcher:
         """Fetch one HTML page, following at most ``max_redirects`` redirects."""
         deadline = _Deadline(self._timeout_s)
         redirects: list[str] = []
-        current = url
+        target = check_url(url)
         while True:
-            target = check_url(current)
             address = self._checked_address(target)
             location = self._exchange(target, address, deadline)
             if isinstance(location, FetchedPage):
@@ -429,8 +460,8 @@ class SafeFetcher:
                 )
             if len(redirects) >= self._max_redirects:
                 raise ClipError("fetch_failed", "the page redirects too many times")
-            redirects.append(current)
-            current = urljoin(current, location)
+            redirects.append(target.url)
+            target = _redirect_target(target.url, location)
 
     # --- steps 2-3: names and addresses ------------------------------------------
 
@@ -450,7 +481,7 @@ class SafeFetcher:
     def _resolve(self, target: _Target) -> list[IPAddress]:
         try:
             answers = self._resolver(target.host, target.port)
-        except OSError as error:
+        except (OSError, UnicodeError) as error:
             raise ClipError("fetch_failed", "the host name cannot be resolved") from (
                 error
             )
