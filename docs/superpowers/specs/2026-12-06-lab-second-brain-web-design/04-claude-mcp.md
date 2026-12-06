@@ -35,7 +35,7 @@ class ClaudeService:
 | `ANTHROPIC_API_KEY` | 앞뒤 공백과 개행을 지운 값이 비어 있으면 비활성이다. 값이 있으면 `api_key=`로 명시해 넘긴다. SDK에 맡기지 않는 이유: 키가 없으면 SDK는 인증 오류가 아니라 호출 시점의 `TypeError`를 내고, 공백이 섞인 키는 `APIConnectionError`로 보인다. |
 | 다른 자격 증명 | `ANTHROPIC_AUTH_TOKEN`, `ANTHROPIC_PROFILE`, `ant auth login` 프로필은 쓰지 않는다. 비활성이면 SDK 클라이언트 객체를 만들지 않으므로 SDK의 자격 증명 탐색이 일어나지 않는다. |
 | `base_url` | `https://api.anthropic.com`을 명시한다. `ANTHROPIC_BASE_URL`로 요청과 키가 다른 호스트로 가는 것을 막는다. |
-| `CLAUDE_MODEL` | 기본값 `claude-sonnet-5-5`. 빈 값이면 기본값을 쓴다. 최신 모델을 따라가는 별칭이 없으므로 `.env.example`에 고정 id를 적고 수동으로 올린다. |
+| `CLAUDE_MODEL` | 기본값 `claude-sonnet-5-5`. 빈 값이면 기본값을 쓴다. 최신 모델을 따라가는 별칭이 없으므로 `env.example`에 고정 id를 적고 수동으로 올린다. |
 | 클라이언트 | 활성일 때만, 기동 시 동기 `anthropic.Anthropic`(Track B)과 `anthropic.AsyncAnthropic`(Q&A)을 하나씩 만든다. 키 확인용 호출은 하지 않는다. |
 | 설정 화면 | 모델, 활성 여부, 마지막 오류 코드를 표시만 한다. 키와 모델은 `.env`를 고치고 컨테이너를 다시 시작해 바꾼다. (검토 필요) |
 
@@ -192,7 +192,7 @@ def verify_candidates(candidates: list[LinkCandidate], slides: list[SlideInput],
 
 | 입력 | 내용 | 한도 |
 |---|---|---|
-| 명시 참조 | 질문 속 `[[이름]]`과 활성 프로파일의 `id_pattern`에 맞는 토큰을 노트로 해석한 것. 가장 먼저 채운다. | 노트 4개 (검토 필요) |
+| 명시 참조 | 질문 속 `[[이름]]`과 활성 프로파일의 `id_pattern`(`ProfileRegistry.id_patterns()`, `01` 1.2)에 맞는 토큰을 노트로 해석한 것. 가장 먼저 채운다. | 노트 4개 (검토 필요) |
 | 색인 검색 | 질문을 NFKC·소문자로 만들고 공백과 구두점으로 나눈 2자 이상 토큰(최대 12개)으로 `02`의 전문 검색을 "하나라도 일치" 방식으로 부른다. | 상위 노트 8개 (검토 필요) |
 | 속성 | 선택된 노트마다 `props` 뷰의 값을 `key: value` 줄로 만든 발췌 하나 | 키 40개 (검토 필요) |
 | 계보 이웃 | 선택된 노트가 계보 엔티티면 깊이 1의 부모·자식을 `parent (stack): STK-A, via stack` 같은 줄로 만든 발췌 하나 | 엣지 20개 (검토 필요) |
@@ -212,9 +212,9 @@ def verify_candidates(candidates: list[LinkCandidate], slides: list[SlideInput],
 ```python
 {"role": "user", "content": [
     {"type": "search_result",
-     "source": "vault://30_Analysis/PPT_Imports/TBG/S-01/GroupMeeting.import.md#slide-3",
-     "title": "GroupMeeting, Slide 03 [generated: worker:ppt_watcher]",
-     "content": [{"type": "text", "text": "Tc rises to 1.7 K at the magic angle."}],   # 블록 하나가 인용의 최소 단위
+     "source": "vault://30_Analysis/PPT_Imports/TBG/S-261006-01/LabMeeting-261006.import.md#slide-2",
+     "title": "LabMeeting-261006, Slide 02 [generated: worker:ppt_watcher]",
+     "content": [{"type": "text", "text": "Linewidth grows from 26 to above 40 cm⁻¹ below 1.3°"}],   # 블록 하나가 인용의 최소 단위
      "citations": {"enabled": True}},
     {"type": "text", "text": question}]}
 ```
@@ -253,7 +253,7 @@ type Badge =
 1. 인용의 `source`를 이 대화에서 백엔드가 보낸 발췌 목록에서 찾는다. 없으면 그 인용을 버리고 경고를 남긴다.
 2. `#slide-<n>`이면 `slide` 배지 하나를 만든다. `slide_number`는 정수 `n` 그대로이고 화면이 `Slide 07`처럼 두 자리 이상으로 채워 보여 준다. `image_path`는 `parse_import_note()`가 돌려준 그 슬라이드의 `image`(`…/slide-07.png`)이고, 렌더링되지 않았으면 `null`이다.
 3. 그 밖의 `source`는 `note` 배지 하나를 만든다.
-4. 인용된 노트의 색인 속성에 `raw_path` 또는 `data_path`가 있으면 `raw_path` 배지를 하나 더 만든다. 화면이 D-13의 규칙으로 호스트 경로를 붙여 보여 준다.
+4. 인용된 노트의 색인 속성에 `raw_path` 또는 `data_path`가 있으면 `raw_path` 배지를 하나 더 만든다. 배지의 `value`는 노트에 적힌 값 그대로이고, 화면이 그 앞에 호스트 표시 경로(`RAW_DATA_HOST_PATH`의 값. env 파일에 적힌 문자열 그대로라 상대 경로일 수 있다)를 붙여 보여 준다(D-13).
 
 배지의 모든 필드는 색인에서 읽는다. 모델이 쓴 문자열(답변 텍스트, 인용의 `title`)은 배지의 경로, 번호, 값이 되지 않는다. `cited_text`는 배지의 툴팁에 평문으로만 쓴다. 한 답변 안의 중복 배지는 화면이 합친다.
 
@@ -283,7 +283,7 @@ type Badge =
 
 코드로 강제하는 것:
 
-- 볼트 내용은 `search_result`(Q&A)와 `document`(Track B) 블록에만 넣는다. `system`에는 넣지 않고, 사용자 `text` 블록에는 질문(Q&A)이나 고정 지시문(Track B)만 넣는다. 프롬프트에는 API 키, 환경 변수, 호스트 절대 경로를 넣지 않는다.
+- 볼트 내용은 `search_result`(Q&A)와 `document`(Track B) 블록에만 넣는다. `system`에는 넣지 않고, 사용자 `text` 블록에는 질문(Q&A)이나 고정 지시문(Track B)만 넣는다. 프롬프트에는 API 키, 환경 변수, 호스트 경로(`*_HOST_PATH`의 값)를 넣지 않는다.
 - 요청에 `tools` 키가 없다. 쓰기, URL 가져오기, 클립, 검색 도구 어느 것도 주지 않는다. 답변 텍스트를 해석해 쓰기나 요청을 일으키는 코드 경로도 없다.
 - 이 조치들은 인젝션을 줄일 뿐 없애지 못한다. 최상위 `search_result` 블록이 `tool_result`만큼 의심받는지는 문서에서 확인하지 못했다. 피해 범위는 쓰기 능력이 없다는 것, 백엔드 검증, 사람 승인, 정화된 렌더링이 정한다.
 
@@ -291,9 +291,10 @@ type Badge =
 
 - **전송 계층 모의.** `anthropic.DefaultHttpxClient(transport=httpx2.MockTransport(handler))`와 `anthropic.DefaultAsyncHttpxClient(...)`를 `ClaudeService`의 `http_client`, `async_http_client`로 주입한다. `respx`, `pytest-httpx`는 `httpx2` 트래픽을 가로채지 못하므로 쓰지 않는다. 테스트의 서비스는 항상 `api_key="sk-ant-test"`, `max_retries=0`으로 만든다. 스트림은 `content-type: text/event-stream` 본문을 `event: <type>\ndata: <json>\n\n` 프레임으로 만드는 헬퍼 `claude_sse(events: list[dict]) -> bytes`(`backend/tests/claude_fakes.py`)로 모의한다.
 - **스키마와 요청 검사.** 보낸 스키마를 `jsonschema.Draft202012Validator.check_schema()`로 검사하고, 모든 객체가 `additionalProperties: false`이고 모든 속성이 `required`이며 지원되지 않는 키워드(`minimum`, `maximum`, `minLength`, `maxLength`, `oneOf`, `not`)가 없음을 확인한다. 모의 응답은 캡처한 요청의 스키마로 `jsonschema.validate()`한다. 캡처한 본문의 키가 `{temperature, top_p, top_k, thinking, tools, tool_choice}`와 겹치지 않고 `anthropic-beta` 헤더가 없음을 확인한다.
-- **소켓 차단.** `backend/tests/conftest.py`의 autouse 픽스처가 `socket.socket.connect`와 `connect_ex`를 감싸, 루프백과 `AF_UNIX`가 아닌 주소로의 연결에 `RuntimeError`를 던진다. `live` 마커가 붙은 테스트만 예외다.
+- **소켓 차단.** `backend/tests/conftest.py`의 autouse 픽스처가 `socket.socket.connect`와 `connect_ex`를 감싸, 루프백(IP 리터럴과 이름 `localhost`)과 `AF_UNIX`가 아닌 주소로의 연결에 `RuntimeError`를 던진다. 다른 호스트 이름은 DNS 조회 없이 거절한다. `live` 마커가 붙은 테스트만 예외다.
+- **환경과 시계.** 같은 파일의 autouse 픽스처가 `TZ`를 `Asia/Seoul`로 두고 `ANTHROPIC_API_KEY`와 `ANTHROPIC_AUTH_TOKEN`을 환경에서 지운다(`live` 테스트 제외). 자격 증명 변수가 필요한 테스트는 `monkeypatch.setenv`로 직접 넣는다. 시계는 `frozen_clock`(2026-10-06 09:00 KST, `advance()`와 `set()`)으로 고정되므로 대화 기록의 `created_at`, `updated_at`은 테스트에서 정해진 값이다.
 - **비동기 테스트.** anyio pytest 플러그인(`@pytest.mark.anyio`, `anyio_backend`는 `"asyncio"`)을 쓴다. `pytest-asyncio`는 넣지 않는다.
-- **실호출 스모크.** `backend/tests/live/test_claude_live.py`(`live` 마커)는 `LSB_LIVE_CLAUDE=1`이고 키가 있을 때만 돈다. CI에서는 돌지 않는다. Track B 요청 한 번과 한국어 발췌를 넣은 Q&A 요청 한 번이 400 없이 받아들여지고, 스키마에 맞는 JSON과 `citation` 이벤트가 오는지 본다. 비용이 드므로 사용자가 직접 실행한다.
+- **실호출 스모크.** `backend/tests/live/test_claude_live.py`(`live` 마커)는 `LSB_LIVE_CLAUDE=1`이고 키가 있을 때만 돈다(아니면 `conftest.py`의 `pytest_runtest_setup`이 건너뛴다). CI에서는 돌지 않는다. Track B 요청 한 번과 한국어 발췌를 넣은 Q&A 요청 한 번이 400 없이 받아들여지고, 스키마에 맞는 JSON과 `citation` 이벤트가 오는지 본다. 비용이 드므로 사용자가 직접 실행한다.
 
 반드시 두는 테스트: `test_service_without_key_is_disabled_and_builds_no_client`(`ANTHROPIC_AUTH_TOKEN`이 있어도 같다), `test_suggest_links_refusal_returns_refused_status`, `test_suggest_links_truncated_batch_is_split_once`, `test_verify_candidates_rejects_empty_short_and_missing_evidence`(`""`, `" "`, 7자 이하, 다른 슬라이드의 문장), `test_verify_candidates_rejects_target_outside_retrieved_set`, `test_find_evidence_span_matches_across_soft_line_breaks`, `test_ask_without_key_emits_single_disabled_event`, `test_ask_midstream_overload_emits_error_and_persists_nothing`, `test_ask_refusal_emits_error_with_discard_partial`, `test_citation_with_unknown_source_is_dropped`, `test_badges_use_index_values_not_model_text`, `test_claude_and_mcp_modules_do_not_import_vault_writer`, `test_log_filter_masks_api_key_pattern`.
 
@@ -392,7 +393,7 @@ MCP 테스트: `test_list_tools_exposes_exactly_five_read_only_tools`, `test_rea
 | 앱 저장소, 볼트, `.labsb/audit_log.jsonl`, `app.sqlite` | 어떤 코드도 키를 파일에 쓰지 않는다. 대화 기록에는 메시지 내용만 저장한다. |
 | API 응답과 프론트엔드 | 상태 조회는 `enabled`, `model`, `reason`, `last_error`만 돌려준다. 키를 읽거나 바꾸는 엔드포인트와 화면이 없다. |
 | 로그 | 로깅 필터가 `sk-ant-[A-Za-z0-9_-]+`를 `sk-ant-***`로 가린다. 요청 본문과 헤더는 INFO로 남기지 않는다. |
-| 자식 프로세스(`knap`, clip-bridge, `soffice`, `pdftoppm`, `git`)와 분석 플러그인 | 앱은 기동 시 키를 읽은 뒤 `os.environ`에서 `ANTHROPIC_API_KEY`와 `ANTHROPIC_AUTH_TOKEN`을 지운다. 자식 프로세스는 허용 목록 환경으로만 띄운다(`02`, `03`). |
+| 자식 프로세스(`knap`, clip-bridge, `soffice`, `pdftoppm`, `git`)와 분석 플러그인 | 앱은 기동 시 키를 읽은 뒤 `os.environ`에서 `ANTHROPIC_API_KEY`와 `ANTHROPIC_AUTH_TOKEN`을 지운다. 자식 프로세스는 허용 목록으로 새로 만든 환경으로만 띄운다(`backend/core/proc.py`의 `run_tool()`은 `03` 1.4, `git`은 `02` 7.1). 자식의 `HOME`은 `<STATE_PATH>/home`이다. |
 | Claude에 보내는 프롬프트, MCP 도구 출력, 연결 스니펫 | 프롬프트와 도구 출력은 볼트 내용과 상수로만 만든다. 스니펫에는 키가 필요 없다. |
 | stdio MCP 프로세스 | `docker exec`가 컨테이너 환경을 물려주지만 이 프로세스는 키를 읽지 않고 `claude_client`를 import하지 않는다. |
 

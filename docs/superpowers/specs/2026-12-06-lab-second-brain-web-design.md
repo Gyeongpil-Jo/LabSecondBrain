@@ -87,7 +87,7 @@ flowchart LR
 
   | `WriteOrigin` | 해당 경로 | 명세의 `actor` |
   |---|---|---|
-  | `human_edit` | 에디터 저장, Properties 편집, 승인·거절, 캔버스 저장, Quick-Capture(폼 1건), 소자 상태 변경, 휴지통 이동 | `human` |
+  | `human_edit` | 에디터 저장, Properties 편집, 승인·거절, 자동 연결 해제, 캔버스 저장, Quick-Capture(폼 1건), 소자 상태 변경, 휴지통 이동 | `human` |
   | `human_triggered` | 일괄 가져오기, 웹 클립 저장, 분석·점검·재스캔 버튼, 롤백 | `agent` 규칙 + 새 노트 생성 허용 |
   | `agent` | 주기 실행 워커, 플러그인 결과 기록, LLM 후보 저장 | `agent` |
 
@@ -121,24 +121,24 @@ flowchart LR
   - 기계 소유 파일(`.import.md`, PPT 지식 노트, 주간 점검 보고서, 연결 후보)은 frontmatter에 `generated_by`, `body_sha256`(정규화한 본문의 해시)을 갖는다. 현재 본문 해시가 다르면 사람이 고친 것으로 보고 덮어쓰지 않는다. 막힌 새 내용은 `.labsb/pending/`에 두고 알림을 올린다.
   - 경로와 이름은 NFC로 통일한다. 디스크의 원래 표기는 따로 보관해 기존 파일은 그 표기로 연다.
 - **D-09 동시 편집은 해시로 막는다.** 노트를 읽을 때 내용 해시를 주고, 저장 요청은 그 해시를 조건으로 한다. 디스크 내용이 달라졌으면 409를 돌려주고 화면에서 차이를 보여 준다. 쓰기는 경로별 잠금 안에서 임시 파일에 쓴 뒤 원자적으로 교체한다.
-- **D-13 원본 경로는 루트 기준 상대 경로로 적는다.** `raw_path`와 `data_path`는 `RAW_DATA_PATH` 루트 기준, `/` 구분자로 저장한다(예: `raw_path: "Raman/2026-10-06/S12.csv"`). 백엔드는 `/data/raw`에 붙여 해석하고 루트 밖으로 나가는 경로는 거부한다. 화면에는 호스트 루트를 붙인 전체 경로를 보여 준다. 절대 경로가 적힌 기존 노트는 그대로 표시하되 분석은 실행하지 않고 경고한다.
+- **D-13 원본 경로는 루트 기준 상대 경로로 적는다.** `raw_path`와 `data_path`는 `RAW_DATA_PATH` 루트 기준, `/` 구분자로 저장한다(예: `raw_path: "Raman/2026-10-06/S12.csv"`). 백엔드는 `/data/raw`에 붙여 해석하고 루트 밖으로 나가는 경로는 거부한다. 화면에는 호스트 쪽 루트 문자열(`RAW_DATA_HOST_PATH`, 6장)을 앞에 붙여 보여 준다. 이 문자열은 `.env`에 적은 값 그대로라 상대 경로일 수 있고, 화면은 받은 대로 쓴다. 절대 경로가 적힌 기존 노트는 그대로 표시하되 분석은 실행하지 않고 경고한다.
 - **D-29 시간은 한 곳에서 구한다.** 컨테이너 기본 시간대는 `TZ=Asia/Seoul`이다. "오늘"과 "지금"은 `now_local()` 하나로 구하고 테스트에서 고정한다.
 - **D-30 삭제와 이름 바꾸기.** 사람은 노트를 볼트의 `.trash/`로 옮길 수 있다(Obsidian 관례). 이름 바꾸기는 v1에 없다.
 
 ### Git, 상태, 색인
 
 - **D-10 Git은 자식 프로세스로 호출한다.** `GitPython`은 쓰지 않는다.
-  - 에이전트 배치마다 커밋을 최대 두 개 만든다. 작업 트리에 변경이 있으면 먼저 `[agent-snapshot] <action>`으로 지금 상태를 보존하고, 배치가 끝나면 그 배치가 쓴 경로만 담아 `[agent] <action> (batch <id>)`로 커밋한다.
+  - 에이전트 배치마다 커밋을 최대 두 개 만든다. 작업 트리에 변경이 있으면 먼저 `[agent-snapshot] <action>`으로 지금 상태를 보존하고, 배치가 끝나면 그 배치가 쓴 경로 중 Git이 추적하는 것만 담아 `[agent] <action> (batch <id>)`로 커밋한다. 추적 제외 폴더 아래의 첨부 경로는 `git`을 부르기 전에 앱이 목록에서 빼고(롤백 커밋도 같다), 남는 경로가 없으면 커밋을 만들지 않으며 그 배치는 롤백 대상이 아니다. 사람의 편집은 마지막 저장 뒤 10분 유휴가 지나거나 앱이 종료될 때 `[human]` 커밋으로 묶는다.
   - 롤백은 배치 하나를 되돌리는 새 커밋(`[rollback] …`)이다. 배치가 쓴 파일 중 그 뒤로 바뀌지 않은 것만 이전 내용으로 되돌리고, 사람이 고친 파일은 건드리지 않고 충돌 목록으로 보여 준다. `reset`, 히스토리 재작성, push는 하지 않는다.
   - 커밋 주체는 앱 프로세스의 직렬 큐 하나다. 커밋 식별자는 호출마다 `-c user.name=… -c user.email=…`로 준다.
   - 추적 제외는 `.git/info/exclude`로 한다: `.labsb/`, `.trash/`, `.obsidian/workspace*.json`, 그리고 기본값으로 `_attachments/PPT_Imports/`, `_attachments/Analysis_Plots/`(9장 검토 항목).
-  - 볼트가 이미 Git 저장소면 그 저장소의 현재 브랜치에 커밋한다. 원격은 건드리지 않는다. 이런 볼트는 작업 트리가 깨끗할 때만 편입한다(커밋하지 않은 변경이 첫 스냅샷에 섞이지 않게).
+  - 볼트가 이미 Git 저장소면 그 저장소의 현재 브랜치에 커밋한다. 원격은 건드리지 않는다. 이런 볼트는 작업 트리가 깨끗할 때만 편입한다(커밋하지 않은 변경이 첫 스냅샷에 섞이지 않게). 판정할 때 앱의 제외 목록을 임시 파일로 적용하므로(`-c core.excludesFile`, 저장소에는 아무것도 쓰지 않는다) 앱이 어차피 제외할 추적되지 않은 파일은 변경으로 세지 않고, 추적 중인 파일의 수정은 센다.
 - **D-11 상태 저장 위치.**
 
   | 위치 | 내용 | 성격 |
   |---|---|---|
-  | 볼트 `.labsb/` | `vault.yaml`(형식 버전, 활성 프로파일), `audit_log.jsonl`, `pending/` | 볼트와 함께 이동, Git 제외, API로 접근 불가 |
-  | 상태 볼륨 `/data/state` | `index.sqlite`(색인), `app.sqlite`(알림, 대화 기록), `plugin_trust.json`(플러그인 신뢰 확인 기록), LibreOffice 프로파일, 캐시 | 색인은 재구축 가능 |
+  | 볼트 `.labsb/` | `vault.yaml`(형식 버전, 활성 프로파일), `audit_log.jsonl`, `pending/`, `rollback_holds.json`(롤백 보류) | 볼트와 함께 이동, Git 제외, API로 접근 불가 |
+  | 상태 볼륨 `/data/state` | `index.sqlite`(색인), `app.sqlite`(알림, 대화 기록, 분석 실행 기록 `analysis_runs`), `plugin_trust.json`(플러그인 신뢰 확인 기록), LibreOffice 프로파일, 캐시, 임시 폴더 `tmp/`(기존 저장소 편입 판정용 제외 목록 파일도 여기에 쓴다) | 색인은 재구축 가능 |
 
 - **D-12 색인과 검색.** SQLite에 노트, 타입 있는 평면 속성, 링크(frontmatter 필드 링크와 본문 링크 구분), 전문(FTS5 trigram)을 둔다. 한두 글자 검색어는 `LIKE`로 처리한다. 파일 감시 이벤트는 "다시 보라"는 힌트로만 쓰고, 시작 시 전체 재스캔과 60초 주기 대조를 기준으로 삼는다. `.git/`, `.obsidian/`, `.trash/`, `.labsb/`, 템플릿 폴더는 색인·감시·점검에서 제외한다.
 
@@ -147,7 +147,7 @@ flowchart LR
 - **D-14 knap은 CLI로, 볼트에는 직접 쓰지 않게.** 호출마다 자식 프로세스를 띄운다. 단일 노트는 표준 출력으로 받아 VaultWriter가 쓰고, 일괄 생성은 임시 폴더에 만든 뒤 VaultWriter가 하나씩 옮긴다. `--overwrite`는 쓰지 않는다. CSV 해석, 타입 변환, 헤더 매핑, 파일명 생성, 행 단위 사전 검증은 Python이 한다. 렌더 결과의 frontmatter는 다시 파싱해 평면 YAML인지 확인한 뒤 쓴다. 템플릿 확장자는 `.knap.md`다.
 - **D-15 웹 클리퍼는 가져오기와 파싱을 나눈다.** 페이지는 Python이 가져온다(http/https만, 사설·루프백 주소 거부, 리다이렉트마다 재검사, 시간·크기 제한). 가져온 HTML은 Node 브리지(`defuddle/node` + `linkedom`, `useAsync: false`)가 표준 입력으로 받아 파싱한다. 결과는 `{literature}/@<citekey>.import.md`(상태 `imported`) 또는 `{inbox}`에 저장한다. `@citekey.md`는 만들지 않는다. Zotero에는 직접 접속하지 않고, Zotero 내보내기 파일(BibTeX, CSL-JSON)을 일괄 가져오기로 받는다(9장 검토 항목).
 - **D-16 PPT 수집.** 감시 폴더의 파일이 안정되면 컨테이너 안 임시 폴더로 복사해 그 사본으로 처리한다. 해시는 둘이다: 파일 바이트의 `source_sha256`(이미 처리했는지 판단)과 슬라이드 내용의 `content_hash`(버전 판단, 첨부 폴더 이름). 텍스트 추출은 항상 하고, 이미지 렌더링(LibreOffice → PDF → `pdftoppm`)은 도구가 있을 때만 한다. 없으면 가져오기 노트에 `slides_rendered: false`를 적는다. 슬라이드 번호는 슬라이드마다 두 자리 이상으로 채워 적는다(`slide-07.png`, `## Slide 07`, 100번째부터는 `slide-100.png`). 프로젝트는 감시 폴더의 첫 하위 폴더 이름, 대상 ID는 프로파일의 `ppt_target_entities` 패턴 중 볼트에 실제로 있는 것이다. 정하지 못하면 `_Unassigned`와 `⟦?⟧`로 표시한다.
-- **D-17 지식 연결.** 후보는 파일 하나가 하나다(`{ppt_review}`에 저장, 사람은 `decision`만 바꾼다). PPT마다 지식 노트 하나를 `{ppt_knowledge}`에 두고, 자동 연결(명시 링크, DOI·제목 정확 일치)과 승인된 후보로 다시 생성한다. 자동 연결은 파일로 저장하지 않고 동기화할 때마다 다시 계산한다. 자동 연결을 풀 때는 사람이 그 연결에 대한 `decision: rejected` 후보 레코드를 만들고(승인 화면의 "연결 해제"), 지식 노트는 거절된 연결을 빼고 다시 생성된다. 파일 삭제는 필요 없다. 슬라이드 내용이 바뀌면 그 슬라이드의 `pending` 후보에 `invalidated: true`를 적는다.
+- **D-17 지식 연결.** 후보는 파일 하나가 하나다(`{ppt_review}`에 저장, 사람은 `decision`만 바꾼다). PPT마다 지식 노트 하나를 `{ppt_knowledge}`에 두고, 자동 연결(명시 링크, DOI·제목 정확 일치)과 승인된 후보로 다시 생성한다. 자동 연결은 파일로 저장하지 않고 동기화할 때마다 다시 계산한다. 자동 연결을 풀 때는 사람이 그 연결에 대한 `decision: rejected` 후보 레코드를 만들고(Workspace의 관련 슬라이드 패널의 "연결 해제"), 지식 노트는 거절된 연결을 빼고 다시 생성된다. 이 후보는 승인 화면의 `rejected` 탭에 나오고 "다시 승인"으로 연결을 되돌린다. 파일 삭제는 필요 없다. 슬라이드 내용이 바뀌면 그 슬라이드의 `pending` 후보에 `invalidated: true`를 적는다.
 - **D-18 측정 분석.** 플러그인(`BaseAnalysisPlugin`)이 `{fields, plots, quality, quality_reasons}`를 반환한다. 품질 기준은 플러그인이 정하고 임계값은 프로파일에 적는다. 분석기는 선언된 출력 필드 중 유한한 숫자와 상태·품질 필드만 노트에 기록한다. 분석 출처(플러그인 id와 버전, 입력 해시, 실행 시각)는 `app.sqlite`의 `analysis_runs` 표, 감사 로그, 커밋 트레일러에 남기고 노트에는 쓰지 않는다(`schema.md`의 측정 노트 키를 그대로 유지한다). 플롯은 `{attachments}/Analysis_Plots/<노트 이름>.<플롯 이름>.png`에 저장하고 노트 본문은 고치지 않는다. 경로 누락이나 이미 `processed`인 노트는 자동 실행하지 않고 알림에 확인 요청을 올린다.
 
 ### Claude와 MCP
@@ -157,17 +157,17 @@ flowchart LR
 
 ### 질의, 캔버스, 화면
 
-- **D-21 교차 질의 프리셋은 네 종류다.** `table`(필터·정렬·그룹·상위 N), `sql`(읽기 전용 연결에서 문서화한 뷰에 대한 매개변수 SELECT; 타입 간 조인과 비율 집계용), `lineage`(루트 노트를 받아 계보도로 표시), `backlinks`(대상 노트를 받아 역링크 목록).
+- **D-21 교차 질의 프리셋은 네 종류다.** `table`(필터·정렬·그룹·상위 N), `sql`(읽기 전용 연결에서 문서화한 뷰에 대한 매개변수 SELECT; 타입 간 조인과 비율 집계용), `lineage`(루트 노트를 받아 계보도로 표시), `backlinks`(대상 노트를 받아 역링크 목록). `table`과 `sql`의 결과는 표이고, 프리셋의 `view` 키가 `{type: bar, x, y}`이면 막대그래프로도 보여 준다.
 - **D-22 JSON Canvas는 무손실로 다룬다.** 네 가지 노드 타입(`text`, `file`, `link`, `group`)과 모든 엣지 속성을 지원한다. 파싱한 JSON을 유지하고 화면에서 바뀐 필드만 갱신하며, 모르는 타입과 키는 그대로 다시 쓴다. 저장 전에 스키마로 검증해 새로 생긴 위반은 거부하고(디스크에 이미 있던 내용은 그대로 둔다), 저장에도 해시 조건(D-09)을 적용한다. 계보 뷰는 항상 노트에서 계산하고, "`.canvas`로 저장"은 자동 배치한 결과를 새 파일로 쓴다.
-- **D-23 프론트엔드 스택.** React 19, Vite 8, TypeScript 6, Tailwind 4, react-router 8, `@tanstack/react-query`, `@tanstack/react-table` 9, `@xyflow/react` 12.x(고정), `@dagrejs/dagre`, CodeMirror 6(직접 통합), `react-markdown` + sanitize, KaTeX, `pele` 1.13.0(고정), `cmdk`, `lucide-react`. 다국어는 타입 있는 메시지 객체 두 벌로, 테마는 CSS 변수로 한다.
+- **D-23 프론트엔드 스택.** React 19, Vite 8, TypeScript 6.0.3(정확히 이 버전. 7.x는 JS API가 없어 `typescript-eslint`가 동작하지 않는다), Tailwind 4, react-router 8, `@tanstack/react-query`, `@tanstack/react-table` 9, `@xyflow/react` 12.x(고정), `@dagrejs/dagre`, CodeMirror 6(직접 통합), `knap` 0.6.0(`knap/codemirror`의 템플릿 강조용. `backend/node_tools/`의 `knap`과 같은 버전), `react-markdown` + sanitize, KaTeX, `pele` 1.13.0(고정. 따로 불러오는 청크에서 전체 진입점을 쓴다), `cmdk`, `lucide-react`. 클라이언트 상태 라이브러리는 넣지 않고, 브라우저에만 있는 UI 상태는 자체 저장소(`src/lib/store.ts`)가 갖는다. 다국어는 타입 있는 메시지 객체 두 벌로, 테마는 CSS 변수로 한다.
 - **D-24 화면에 그리는 내용은 정화한다.** Markdown은 먼저 정화하고 그다음 위키링크·콜아웃을 입힌다. KaTeX는 `trust: false`, pele는 고정 옵션(원격 이미지 금지, 링크 스킴 제한)으로 그린다. 응답에 CSP 헤더를 붙인다.
 
 ### 패키징, 개발 환경, 검증
 
-- **D-25 Docker.** `python:3.11-slim` 기반에 Node 24를 넣는다. `knap`, `defuddle`, `linkedom`은 `backend/node_tools/`의 lockfile로 고정 설치한다(`npm ci --ignore-scripts`). LibreOffice, `poppler-utils`, 한글 폰트, `git`을 넣고 비루트 사용자로 실행한다. 원본 데이터와 PPT 폴더는 읽기 전용으로 마운트한다.
+- **D-25 Docker.** `python:3.11-slim-trixie`(배포판 이름까지 고정한 태그) 기반에 Node 24를 넣는다. `knap`, `defuddle`, `linkedom`은 `backend/node_tools/`의 lockfile로 고정 설치한다(`npm ci --ignore-scripts`). LibreOffice, `poppler-utils`, 한글 폰트, `git`을 넣고 비루트 사용자로 실행한다. 원본 데이터와 PPT 폴더는 읽기 전용으로 마운트한다. compose는 `stop_grace_period: 30s`를 두어 종료 때의 워커 대기와 `[human]` 커밋이 잘리지 않게 한다.
 - **D-26 로컬 개발.** 저장소 루트에 `uv venv --python 3.11`로 `.venv`를 만들어 쓴다. 의존성은 `backend/requirements.in`에서 `uv pip compile`로 고정한 `backend/requirements.txt`와 `requirements-dev.txt`로 관리한다.
 - **D-27 샘플 볼트는 시드다.** `sample_vault/` 안에서는 `git init`을 하지 않는다. `VAULT_PATH`가 빈 폴더일 때 시드를 그곳으로 복사하고 거기서 저장소를 만든다. 기본 경로는 `./data/vault`이고 `data/`는 앱 저장소의 `.gitignore`에 넣는다. 샘플 볼트에는 세 프로파일의 노트를 모두 넣는다.
-- **D-28 검증은 세 층이다.** (1) pytest·vitest 단위·통합 테스트(실제 knap CLI와 클립 브리지 사용, Claude는 모의), (2) 기동한 컨테이너에 대한 API 수준 종단 테스트로 Step 5의 여섯 시나리오 확인, (3) Playwright 헤드리스 스모크 테스트와 화면 캡처. 사람이 눈으로 볼 항목은 체크리스트로 남긴다.
+- **D-28 검증은 세 층이다.** (1) pytest·vitest 단위·통합 테스트(실제 knap CLI와 클립 브리지 사용, Claude는 모의), (2) 기동한 컨테이너에 대한 API 수준 종단 테스트로 Step 5의 여섯 시나리오 확인(키 없이 돌리므로 ③의 추론 후보는 샘플 볼트에 넣어 둔 `llm_inferred` 대기 후보 한 건으로 검토·승인 경로를 확인한다), (3) Playwright 헤드리스 스모크 테스트와 화면 캡처. 사람이 눈으로 볼 항목은 체크리스트로 남긴다.
 - **D-32 발표자료.** 개발이 끝나면 Figma Slides로 발표자료를 만든다(Step 7). 개발 중에 구성안, 서식 규칙, 화면 캡처 목록을 준비한다.
 
 ## 5. 명세와 달라지는 점
@@ -190,10 +190,21 @@ flowchart LR
 | 포트 `8080:8080` | `127.0.0.1:8080:8080` | 기본 매핑은 같은 네트워크의 모든 기기에 인증 없는 쓰기 API를 연다. |
 | Step 5를 브라우저에서 확인 | API 종단 테스트 + 헤드리스 스모크 + 사람용 체크리스트 | 사람이 화면을 봐야만 확인되는 항목을 자동화할 수 있는 만큼 자동화한다. |
 | 저장소 이름 `lab-second-brain-web/` | 현재 저장소 `LabSecondBrain` 그대로 | 이미 등록된 원격 저장소 이름을 쓴다. |
+| `folders`에 `samples`, `measurements`, `instruments`, `ideas` | 공통 역할 11개. `samples`·`measurements`는 엔티티 `folder`로, `instruments`·`ideas`는 `evidence-lab`의 추가 역할로 둔다 | 시료와 측정은 `evidence-lab`에만 있는 엔티티라 폴더를 엔티티 정의가 갖는다(D-06). 공통 역할에는 코어 워커와 가드레일이 쓰는 `ppt_review`, `ppt_imports`, `ppt_knowledge`, `attachments`가 더 필요하다(`01` 2.2). |
+| `lineage_chain`이 방향성 엣지 정의 | 열 순서만 정하고 엣지는 `parent_link_fields`에서 나온다 | 계보가 일직선이 아니다(`flake`와 `protocol`이 모두 `stack`의 부모다). 목록 하나로는 엣지의 필드, 단일/목록, 필수 여부를 적을 수 없다(D-07, `01` 5장). |
+| `ACTIVE_PROFILE`로 프로파일 로드 | `.labsb/vault.yaml`을 처음 만들 때만 쓰고 그 뒤에는 화면에서만 전환한다 | 활성 프로파일은 볼트와 함께 옮겨지는 상태다(D-06, D-11). 환경 변수를 매번 읽으면 화면에서 한 전환이 다시 시작할 때 되돌아간다. |
+| `POST /api/clip` 하나, 사용자가 고른 knap 템플릿 | `/api/clip/preview` + `/api/clip/save`, 템플릿은 저장 위치가 정한다 | 사람이 미리보기에서 본 추출 결과를 그대로 저장하고 페이지를 두 번 가져오지 않는다(`05` 3.5). 저장 위치는 `{literature}`와 `{inbox}` 둘뿐이고 위치마다 노트 형식이 하나다(D-15). |
+| 새 버전 감지 시 이전 버전 `pending` 후보 무효화 | 내용이 바뀐 슬라이드의 `pending` 후보만 무효화한다 | 후보에 적힌 `slide_hash`로 판정하므로 텍스트가 그대로인 슬라이드의 후보는 다시 검토하지 않아도 된다(D-17, `03` 5.5). |
+| 모든 에이전트 배치 직전 `[agent-snapshot]` 커밋 | 작업 트리에 변경이 있을 때만 만든다 | 변경이 없으면 직전 커밋이 이미 그 상태를 담고 있어 빈 커밋만 쌓인다(D-10, `02` 7.3). |
+| 사람 편집 시 Git 스냅샷 | 10분 유휴 뒤 또는 종료 때 `[human]` 커밋을 만든다 | 저장할 때마다 커밋하면 기록이 저장 횟수만큼 늘어난다. 그사이의 편집은 다음 `[agent-snapshot]`에도 담기므로 에이전트가 쓰기 전의 상태는 항상 남는다(`02` 7.3). |
+| Step 1에 시드 Git 초기화 부트스트랩 | Step 2에서 구현한다 | `VaultWriter`와 `GitSnapshotManager`가 있어야 한다. Step 1에서는 시드의 내용만 만든다(`07` 7장). |
+| Step 6에 `git init`과 깔끔한 초기 커밋 | 기존 저장소에 단계별로 커밋하고 기록을 다시 쓰지 않는다 | 저장소가 이미 있고, 초기 커밋 하나로 정리하는 것은 단계별 병합 기록, 히스토리 재작성 금지와 함께 둘 수 없다(`07` 7장). |
+| Settings의 Git 푸시, Claude 모델 설정 | 상태 표시와 명령 안내만 한다. 값은 `.env`에서 바꾼다 | 앱은 원격에 push하지 않는다(1장, D-10). 키와 모델은 환경 변수로만 받고, 키를 읽거나 바꾸는 엔드포인트와 화면을 두지 않는다(`04` 1.2, 6장). |
+| 1-Click Rollback | 버튼 → 미리보기 → 확인 | 롤백은 여러 파일을 한 번에 되돌린다. 되돌릴 파일과 사람이 고쳐서 건너뛸 파일을 실행 전에 보여 준다(D-10, `06` 6.3). |
 
 ## 6. 공통 이름 규칙
 
-- **환경 변수**: `ANTHROPIC_API_KEY`, `CLAUDE_MODEL`, `ACTIVE_PROFILE`, `VAULT_PATH`, `RAW_DATA_PATH`, `PPT_WATCH_PATH`, `USER_PROFILES_PATH`(이상 명세), `STATE_PATH`, `TZ`, `APP_PORT`, `PUID`, `PGID`, `WATCH_MODE`(`auto`|`poll`), `ALLOWED_HOSTS`, `SEED_SAMPLE_VAULT`. 화면에 호스트 기준 전체 경로를 보여 주기 위해 compose가 `RAW_DATA_PATH`와 `PPT_WATCH_PATH`의 값을 컨테이너에 `RAW_DATA_HOST_PATH`, `PPT_WATCH_HOST_PATH`로 넘긴다. 전체 표는 `07`이 소유한다.
+- **환경 변수**: `ANTHROPIC_API_KEY`, `CLAUDE_MODEL`, `ACTIVE_PROFILE`, `VAULT_PATH`, `RAW_DATA_PATH`, `PPT_WATCH_PATH`, `USER_PROFILES_PATH`(이상 명세), `STATE_PATH`, `TZ`, `APP_PORT`, `PUID`, `PGID`, `WATCH_MODE`(`auto`|`poll`), `ALLOWED_HOSTS`, `SEED_SAMPLE_VAULT`. 화면에 호스트 쪽 경로를 보여 주기 위해 compose가 `VAULT_PATH`, `RAW_DATA_PATH`, `PPT_WATCH_PATH`, `USER_PROFILES_PATH`의 값을 컨테이너에 `VAULT_HOST_PATH`, `RAW_DATA_HOST_PATH`, `PPT_WATCH_HOST_PATH`, `USER_PROFILES_HOST_PATH`로 넘긴다. 이 네 값은 `.env`에 적은 문자열 그대로라 상대 경로일 수 있고, 화면은 받은 대로 보여 준다. 환경 파일의 템플릿은 `env.example`이다(`cp env.example .env`). 전체 표는 `07`이 소유한다.
 - **컨테이너 경로**: `/data/vault`, `/data/raw`(읽기 전용), `/data/ppt_watch`(읽기 전용), `/data/user_profiles`, `/data/state`, `/app/profiles`(내장).
 - **폴더 역할 표기**: 문서에서 `{literature}`처럼 중괄호로 쓴다. 내장 프로파일의 실제 값은 `01`의 표가 소유한다.
 - **생성 파일의 공통 frontmatter 키**: `generated_by`, `body_sha256`, `source_path`, `source_sha256`, `content_hash`.
@@ -225,7 +236,7 @@ flowchart LR
 3. 워커 4종, 웹 클리퍼, MCP 서버
 4. React 워크스페이스
 5. Docker 패키징과 종단 검증
-6. 문서화와 커밋 정리
+6. 문서화, CI, 최종 보고(커밋 기록은 다시 쓰지 않는다)
 7. 발표자료(Figma Slides)
 
 단계마다 구현 계획을 따로 쓰고, 브랜치에서 작업해 테스트 통과 후 `main`에 병합한다. 원격 push는 요청이 있을 때만 한다.

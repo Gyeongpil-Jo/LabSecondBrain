@@ -29,7 +29,7 @@
 3. 테스트를 실행해 실패를 확인하고, 통과할 만큼 구현한 뒤 다시 실행한다.
 4. 자기 파일에 `.venv/bin/ruff check`와 `.venv/bin/black`(프런트엔드는 `npm run lint`, `npx prettier --write`)을 돌린다.
 5. 카드에 없는 파일은 고치지 않는다. `git add`, `commit`, `stash`, `checkout`은 하지 않는다(통합 담당만 커밋한다).
-6. 설계 문서가 모호하면 개요와 맞는 가장 단순한 해석을 고르고 결과에 적는다. 설계와 다르게 구현해야 하면 이유와 함께 보고한다.
+6. 테스트 이름, 메서드 이름, 오류 코드는 카드가 아니라 설계 문서의 것을 따른다(카드는 읽을 절과 파일만 정한다). 설계 문서가 모호하면 개요와 맞는 가장 단순한 해석을 고르고 결과에 적는다. 설계와 다르게 구현해야 하면 이유와 함께 보고한다.
 
 공통 제약: 전역 설치 금지(`.venv`, `backend/node_tools/node_modules`, `frontend/node_modules`만 쓴다), `.env`와 키 파일은 읽지 않는다, 삭제는 자기가 만든 임시 파일에만 한다, 모든 Python 함수에 타입 힌트를 붙인다, 시간은 `backend/core/clock.py`로만 구한다.
 
@@ -48,7 +48,7 @@
 
 ## 2. Step 1 — 저장소 골격, 프로파일 3종, 샘플 데이터 (`step-1-skeleton`)
 
-완료 조건(`07` 7장): 설치 명령, `ruff check .`, `black --check .`, `pytest backend/tests/test_builtin_templates.py backend/tests/test_sample_data.py`, `npm --prefix frontend run build`.
+완료 조건(`07` 7장): 설치 명령, `ruff check .`, `black --check .`, `pytest backend/tests/test_builtin_templates.py backend/tests/test_builtin_profiles_static.py backend/tests/test_sample_data.py`, `npm --prefix frontend run build`.
 
 ### 웨이브 1A (동시 2)
 
@@ -91,7 +91,7 @@
 
 - [ ] **T2.1 노트 파일 모델.** `02` 2장, 4장(본문 정규화와 해시), 10.2. 파일: `backend/core/note_file.py`, `backend/tests/note_corpus.py`, `test_note_file.py`.
 - [ ] **T2.2 knap 실행기.** `03` 2.1. 파일: `backend/core/knap_runner.py`, `test_knap_runner.py`(실제 CLI).
-- [ ] **T2.3 JSON Canvas.** `05` 5장, `07` 5.3. 파일: `backend/core/jsoncanvas.py`, `backend/core/schemas/jsoncanvas-1.0.schema.json`, `backend/tests/data/{ofm,canvas}/`(`.research/formats-assets/fixtures`에서 복사), `test_jsoncanvas.py`.
+- [ ] **T2.3 JSON Canvas.** `05` 5장, `07` 5.3. 파일: `backend/core/jsoncanvas.py`, `backend/tests/data/ofm/ofm_vectors.json`, `backend/tests/data/canvas/{official-sample.canvas,canvas_cases.json}`(`.research/formats-assets/fixtures`에서 복사), `test_jsoncanvas.py`. 스키마 파일 `backend/core/schemas/jsoncanvas-1.0.schema.json`은 T1.7에서 이미 만들었다.
 - [ ] **T2.4 프로파일 로더.** `01` 1~7, 11, 12장. 파일: `backend/core/profile_loader.py`(필요하면 `profile_*.py`로 나눈다), `test_profile_loader.py`, `test_filter_expr.py`.
 - [ ] **T2.5 Git 관리자.** `02` 7장. 파일: `backend/core/git_manager.py`, `test_git_manager.py`(임시 저장소, 실제 git).
 - [ ] **T2.6 Claude 클라이언트와 클립 브리지.** `04` 1, 4, 6장, `03` 7.3. 파일: `backend/core/claude_client.py`, `backend/tests/claude_fakes.py`, `test_claude_client.py`, `backend/node_tools/clip-bridge.mjs`, `test_clip_bridge.py`.
