@@ -1,1 +1,153 @@
-/* markdown styles: filled by a later step (06 1.2). Imported from index.css. */
+/* Markdown preview (06 3). Colours come only from the tokens of 06 2.5.
+   Rules sit in the utilities layer with two-class selectors so they win over the
+   typography plugin's `.prose` rules in either layer. */
+
+@layer utilities {
+  /* Typography colours follow the theme tokens instead of prose's own palette. */
+  .markdown-preview.prose {
+    --tw-prose-body: var(--fg);
+    --tw-prose-headings: var(--fg);
+    --tw-prose-lead: var(--muted);
+    --tw-prose-links: var(--accent);
+    --tw-prose-bold: var(--fg);
+    --tw-prose-counters: var(--muted);
+    --tw-prose-bullets: var(--muted);
+    --tw-prose-hr: var(--border);
+    --tw-prose-quotes: var(--fg);
+    --tw-prose-quote-borders: var(--border);
+    --tw-prose-captions: var(--muted);
+    --tw-prose-kbd: var(--fg);
+    --tw-prose-code: var(--fg);
+    --tw-prose-pre-code: var(--fg);
+    --tw-prose-pre-bg: var(--surface-alt);
+    --tw-prose-th-borders: var(--border);
+    --tw-prose-td-borders: var(--border);
+    color: var(--fg);
+    overflow-wrap: anywhere;
+  }
+
+  .markdown-preview .internal-link {
+    color: var(--accent);
+    cursor: pointer;
+    text-decoration: underline;
+    text-decoration-color: color-mix(in srgb, var(--accent) 40%, transparent);
+    text-underline-offset: 2px;
+  }
+
+  .markdown-preview .internal-link:hover {
+    text-decoration-color: var(--accent);
+  }
+
+  .markdown-preview .internal-link.is-unresolved {
+    color: var(--muted);
+    text-decoration-style: dashed;
+  }
+
+  .markdown-preview .internal-link-icon {
+    display: inline-block;
+    width: 0.9em;
+    height: 0.9em;
+    margin-right: 0.15em;
+    vertical-align: -0.1em;
+  }
+
+  .markdown-preview .embed-image {
+    display: inline-block;
+    max-width: 100%;
+    height: auto;
+    margin: 0;
+  }
+
+  .markdown-preview .embed-missing {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35em;
+    padding: 0.15em 0.5em;
+    border: 1px dashed var(--border);
+    border-radius: 4px;
+    color: var(--muted);
+    font-size: 0.875em;
+  }
+
+  .markdown-preview .embed-missing-icon {
+    width: 1em;
+    height: 1em;
+  }
+
+  /* Callouts: one accent colour per canonical type (06 3.3). */
+  .markdown-preview .callout {
+    --callout-color: var(--accent);
+    margin: 1em 0;
+    padding: 0.6em 0.9em;
+    border-left: 3px solid var(--callout-color);
+    border-radius: 4px;
+    background: color-mix(in srgb, var(--callout-color) 8%, var(--surface));
+  }
+
+  .markdown-preview .callout[data-callout='abstract'],
+  .markdown-preview .callout[data-callout='todo'] {
+    --callout-color: var(--canvas-color-5);
+  }
+
+  .markdown-preview .callout[data-callout='tip'],
+  .markdown-preview .callout[data-callout='success'] {
+    --callout-color: var(--success);
+  }
+
+  .markdown-preview .callout[data-callout='question'],
+  .markdown-preview .callout[data-callout='warning'] {
+    --callout-color: var(--warning);
+  }
+
+  .markdown-preview .callout[data-callout='failure'],
+  .markdown-preview .callout[data-callout='danger'],
+  .markdown-preview .callout[data-callout='bug'] {
+    --callout-color: var(--critical);
+  }
+
+  .markdown-preview .callout[data-callout='example'] {
+    --callout-color: var(--canvas-color-6);
+  }
+
+  .markdown-preview .callout[data-callout='quote'] {
+    --callout-color: var(--muted);
+  }
+
+  .markdown-preview .callout-title {
+    color: var(--callout-color);
+    font-weight: 600;
+  }
+
+  .markdown-preview summary.callout-title {
+    cursor: pointer;
+  }
+
+  .markdown-preview .callout-content > :first-child {
+    margin-top: 0.4em;
+  }
+
+  .markdown-preview .callout-content > :last-child {
+    margin-bottom: 0;
+  }
+
+  .markdown-preview .math-display {
+    overflow-x: auto;
+    overflow-y: hidden;
+  }
+
+  .markdown-preview .math-fallback {
+    color: var(--muted);
+  }
+
+  /* A ```mermaid fence of a streaming answer before its closing fence (06 3.5). */
+  .markdown-preview .mermaid-pending-label {
+    margin: 0 0 0.25em;
+    color: var(--muted);
+    font-size: 0.8em;
+  }
+
+  .markdown-preview .mermaid-pending pre {
+    margin-top: 0;
+    opacity: 0.8;
+  }
+}
