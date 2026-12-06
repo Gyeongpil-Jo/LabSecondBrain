@@ -16,40 +16,45 @@ class ResolvedPath:
     disk_rel: str   # 디스크에 저장된 표기(NFD일 수 있다). 아직 없는 성분은 NFC
     abs_path: Path  # realpath(VAULT_PATH) / disk_rel
     exists: bool; ext: str   # ext는 소문자, 점 포함. 없으면 ""
-def resolve_vault_path(rel: str, *, purpose: Literal["read", "write", "create"] = "read") -> ResolvedPath: ...
+@dataclass(frozen=True)
+class VaultPathConfig:      # root는 만들 때 한 번 realpath로 푼다
+    root: Path; attachment_dirs: tuple[str, ...] = ()   # 모든 프로파일의 {attachments} 폴더(3.4의 합집합)
+    writable_anywhere: frozenset[str] = frozenset({".md", ".canvas"}); writable_in_attachments: frozenset[str] = frozenset({".png"})
+def resolve_vault_path(rel: str, *, purpose: Literal["read", "write", "create"] = "read", config: VaultPathConfig) -> ResolvedPath: ...
+def is_safe_name(name: str) -> bool: ...   # 아래 "새 이름" 규칙의 판정. 공개 함수다
 ```
 
-거부는 `VaultPathError(code, rel)`이다. 쓰기 요청에서 난 거부는 감사 로그에 남긴다(5장).
+거부는 `VaultPathError(code, rel)`이다. 쓰기 요청에서 난 거부는 감사 로그에 남긴다(5장). `create`는 대상이 이미 있어도 거부하지 않고 `exists=True`를 돌려준다. 배타 생성의 판정은 `VaultWriter`가 한다(6.3).
 
 | `code` | 거부 조건 | 적용 |
 |---|---|---|
-| `path_empty`, `path_too_long` | 빈 문자열. 전체가 1024바이트 또는 한 성분이 255바이트(UTF-8)를 넘음 | 전부 |
+| `path_empty`, `path_too_long` | 빈 문자열. 전체가 1024바이트 또는 한 성분이 255바이트를 넘음(NFC로 바꾼 뒤의 UTF-8 바이트) | 전부 |
 | `path_control_char`, `path_backslash` | U+0000–U+001F나 U+007F가 있음. `\`가 있음 | 전부 |
 | `path_absolute` | `/`나 `~`로 시작하거나 `X:` 드라이브 접두가 있음 | 전부 |
 | `path_traversal` | 성분이 `.` 또는 `..`, 빈 성분(`a//b`), 끝의 `/` | 전부 |
 | `path_dot_component` | 성분이 `.`으로 시작(`.git`, `.obsidian`, `.trash`, `.labsb`, 숨김 파일). 모든 주체에 적용한다 | 전부 |
 | `path_symlink`, `path_outside_root` | 존재하는 성분 중 하나가 심링크(성분마다 `lstat`). `realpath(abs_path)`가 `realpath(VAULT_PATH)` 밖(이중 검사) | 전부 |
 | `path_ambiguous` | 같은 폴더에 NFC가 같은 이름이 둘 이상 | 전부 |
-| `path_not_found` | 대상이 없음 | `read`, `write` |
+| `path_not_found` | 대상이 없음(`read`, `write`에서만). 파일을 디렉터리 성분으로 씀(`a.md/b.md`) | 전부 |
 | `path_is_directory` | 대상이 디렉터리 | 전부 |
 | `ext_not_writable` | 쓰기 확장자가 아님 | `write`, `create` |
 | `path_unsafe_name`, `path_case_conflict` | 새 성분이 아래 이름 규칙을 어김. 새 성분과 NFC+casefold가 같고 표기가 다른 형제가 있음 | `create` |
 
 - **심링크**는 읽기에서도 따라가지 않는다. 색인기도 건너뛰고 점검 보고서가 개수를 알린다. `VAULT_PATH` 자체가 심링크인 것은 허용하고 기동 시 한 번 `realpath`로 푼다. 쓰기는 마지막 성분을 `O_NOFOLLOW`로 연다.
-- **NFC와 디스크 표기**(D-08): `rel`, 색인 키, 링크 대상, 정책 판정은 NFC로 한다. 앱이 만드는 이름은 항상 NFC다. 기존 파일은 디스크 표기로 연다. 성분마다 색인의 `path_raw`(9.1)를 `lstat`으로 확인하고, 맞지 않으면 부모 디렉터리 목록에서 NFC가 같은 항목을 찾는다. 요청 경로의 대소문자는 디스크 표기와 같아야 하고, 대소문자를 무시하는 것은 정책 판정(3.2)과 링크 해석(9.3)뿐이다. NFD 이름을 NFC로 바꾸는 기능은 v1에 없고(D-30) 점검 보고서가 개수만 알린다.
-- **쓰기 확장자**: `.md`, `.canvas`(볼트 어디든)와 `.png`(`{attachments}` 아래)다. v1에는 사용자 첨부 업로드가 없어 `.png`를 쓰는 것은 워커뿐이다.
+- **NFC와 디스크 표기**(D-08): `rel`, 색인 키, 링크 대상, 정책 판정은 NFC로 한다. 앱이 만드는 이름은 항상 NFC다. 기존 파일은 디스크 표기로 연다. 성분마다 부모 폴더의 목록을 읽어 NFC가 같은 이름을 찾고 색인은 쓰지 않는다. 그래서 대소문자를 구분하지 않는 파일 시스템에서도 요청 경로의 대소문자가 디스크 표기와 같아야 하고, NFC가 같은 이름이 둘이면 `path_ambiguous`다. 대소문자를 무시하는 것은 정책 판정(3.2)과 링크 해석(9.3)뿐이다. NFD 이름을 NFC로 바꾸는 기능은 v1에 없고(D-30) 점검 보고서가 개수만 알린다.
+- **쓰기 확장자**: `.md`, `.canvas`(볼트 어디든)와 `.png`(`{attachments}` 아래)다. 3.3의 `writable_extensions`가 `VaultPathConfig`로 들어온 값이다. v1에는 사용자 첨부 업로드가 없어 `.png`를 쓰는 것은 워커뿐이다.
 - **새 이름**: 새로 만드는 성분(파일과 폴더)에는 금지 문자(`< > : " / \ | ? * # ^ [ ]`, 제어 문자)가 없어야 하고, `.`·`-`·공백으로 시작하거나 공백·`.`으로 끝나면 안 되며, Windows 장치 이름이면 안 된다. 이미 있는 파일은 이 규칙을 어겨도 읽고 고칠 수 있다. 외부 문자열(PPT 파일 이름, 웹 페이지 제목)로 이름을 만드는 코드는 `safe_filename(text: str, *, fallback: str = "untitled") -> str`을 거친다. NFC로 바꾸고, 금지 문자를 공백으로 바꾸고, 이어진 공백을 하나로 줄이고, 앞의 `.`·`-`·공백을 뗀 뒤 UTF-8 120바이트에서 코드 포인트 경계로 자르고 끝의 공백과 `.`을 뗀다. 비었거나 장치 이름이면 `fallback`을 돌려준다. 이 이름 규칙과 함수는 이 문서가 소유하고 `01` 4장의 파일 이름 생성이 그대로 쓴다.
 
 ### 1.2 원본 루트 아래의 경로 (D-13)
 
-`path` 타입 필드(`raw_path`, `data_path`)와 생성 파일의 `source_path`는 `resolve_external_path(root: Literal["raw", "ppt_watch"], value: str) -> ExternalPath`로만 연다. 값은 루트 기준 상대 경로, `/` 구분, NFC다. 결과는 `ExternalPath(rel, abs_path, kind, display)`이고 `kind`는 `file` 또는 `dir`, `display`는 호스트 루트 문자열에 `rel`을 붙인 화면 표시용 경로다. 루트 안에서 끝나는 심링크는 허용한다. 두 루트 아래를 쓰기 모드로 여는 코드는 없다.
+`path` 타입 필드(`raw_path`, `data_path`)와 생성 파일의 `source_path`는 `resolve_external_path(root: Literal["raw", "ppt_watch"], value: str, *, roots: ExternalRoots) -> ExternalPath`로만 연다. `ExternalRoots(raw, ppt_watch)`의 두 값은 `ExternalRoot(path, host_display)`다. 값은 루트 기준 상대 경로, `/` 구분, NFC다. `.` 성분과 빈 성분(`a//b`, `./a`)은 거부하지 않고 지운다. 결과는 `ExternalPath(rel, abs_path, kind, display)`이고 `kind`는 `file` 또는 `dir`, `display`는 호스트 루트 문자열에 `rel`을 붙인 화면 표시용 경로다. 루트 안에서 끝나는 심링크는 허용한다. 두 루트 아래를 쓰기 모드로 여는 코드는 없다.
 
-호스트 루트 문자열은 환경 변수 `RAW_DATA_HOST_PATH`와 `PPT_WATCH_HOST_PATH`에서 읽는다. compose가 `RAW_DATA_PATH`와 `PPT_WATCH_PATH`의 호스트 값을 이 이름으로 컨테이너에 넘긴다(개요 6장, D-13). 값이 없으면(로컬 실행) 그 루트의 절대 경로를 쓴다. 이 문자열은 전체 경로 표시(Status, 설정 화면, `raw_path` 배지)에만 쓰고 파일을 여는 데는 쓰지 않는다.
+호스트 루트 문자열(`host_display`)은 환경 변수 `RAW_DATA_HOST_PATH`와 `PPT_WATCH_HOST_PATH`에서 읽는다. 화면 표시용 호스트 경로 변수는 `VAULT_HOST_PATH`, `USER_PROFILES_HOST_PATH`까지 넷이고, compose가 env 파일의 `VAULT_PATH`, `RAW_DATA_PATH`, `PPT_WATCH_PATH`, `USER_PROFILES_PATH` 값을 이 이름으로 컨테이너에 넘긴다(개요 6장, D-13). 값은 env 파일에 적힌 문자열 그대로라서 상대 경로일 수 있고(`./sample_raw_data`) 화면은 받은 대로 보여 준다. 값이 없으면(로컬 실행) 그 루트의 절대 경로를 쓴다. 이 문자열은 경로 표시(`05` 3.1의 `Capabilities.roots`, 3.14의 `Settings.paths`, `raw_path` 배지)에만 쓰고 파일을 여는 데는 쓰지 않는다.
 
 | `ExternalPathError.code` | 조건 | 처리 |
 |---|---|---|
-| `raw_missing` | 빈 값, 공백만, `⟦?⟧` | 분석하지 않고 알림에 확인 요청을 올린다(D-18) |
-| `raw_absolute` | `/`, `~`, `X:\`, `\\`로 시작 | 값을 그대로 표시하고 경고한다. 분석은 실행하지 않는다 |
+| `raw_missing` | 빈 값, 공백만, `⟦?⟧`, `.`과 빈 성분뿐인 값 | 분석하지 않고 알림에 확인 요청을 올린다(D-18) |
+| `raw_absolute` | `/`, `~`, `X:`(드라이브 접두, 뒤 문자와 무관), `\\`로 시작 | 값을 그대로 표시하고 경고한다. 분석은 실행하지 않는다 |
 | `raw_backslash`, `raw_traversal`, `raw_control_char` | `\`가 있음, `..` 성분, 제어 문자 | 거부하고 경고한다 |
 | `raw_outside_root` | `realpath`가 루트의 `realpath` 밖 | 거부하고 경고한다 |
 | `raw_not_found` | 파일도 폴더도 없음(NFC로 없으면 1.1처럼 목록에서 찾는다) | 경고한다 |
@@ -174,7 +179,7 @@ def patch_frontmatter(text: str, changes: Mapping[str, PatchValue], *, types: Ma
 - **P(선언 키)**: 노트의 `type`을 `entity_for_type()`으로 찾은 프로파일에서 그 타입이 `analysis.entity`여야 하고, 모든 키가 그 프로파일의 `analysis.state_field`, `analysis.quality_field`, `analysis_plugins[].output_fields` 안에 있어야 한다. 이 집합은 `ProfileRegistry.agent_patch_keys(note_type)`(`01` 1.2)와 같고 `EffectivePolicy.agent_patch_keys(note_type)`가 그대로 돌려준다. 출력 필드, 상태 필드, 품질 필드가 전부이고 그 밖의 엔티티에서는 비어 있다. 플러그인 id와 버전, 입력 해시, 실행 시각은 노트에 쓰지 않으므로(D-18) 이 집합에 넣을 키가 없다.
 - **`llm:` 제한**: `origin_detail`이 `llm:`로 시작하는 배치는 `candidate`의 C만 한다. LLM 출력이 `entity_note`의 P에 닿는 길이 없다(`test_llm_origin_patch_entity_note_denied`).
 - **위조 방지**: 사람이 아닌 주체가 만드는 `candidate`는 `decision: pending`이어야 한다. 사람이 아닌 주체가 쓰는 `.md` 내용은 2.1의 오류가 없고 중첩 값이 없어야 한다.
-- **연결 해제**: `human_edit`의 `candidate` 생성에는 `decision` 제한이 없다. 자동 연결을 풀 때 `POST /api/approvals/unlink`(`origin_detail`은 `api:approvals.unlink`)가 `decision: rejected`인 후보 레코드를 `human_edit`으로 만든다(D-17, `03` 5.2). 자동 연결 자체는 파일이 아니므로 지울 것이 없다.
+- **연결 해제**: `human_edit`의 `candidate` 생성에는 `decision` 제한이 없다. 자동 연결을 풀 때(관련 슬라이드 패널의 "연결 해제", `06` 6.2) `POST /api/approvals/unlink`(`origin_detail`은 `api:approvals.unlink`)가 `decision: rejected`인 후보 레코드를 `human_edit`으로 만든다(D-17, `03` 5.2). 자동 연결 자체는 파일이 아니므로 지울 것이 없다.
 - **후보와 가져오기 노트의 기계 키**: 후보 레코드의 키는 개요 6장의 것이고 `slide_hash`를 포함한다. 사람 소유 키는 `decision` 하나다. 워커는 P(기계 키)로 `invalidated`와, 후보를 다시 유효로 돌릴 때의 `slide_hash`, `source_sha256`, `content_hash`를 바꾼다(`03` 5.3). 가져오기 노트의 `source_missing`도 `agent`가 P(기계 키)로 바꾼다(`03` 4.6).
 - **`{projects}` 아래**: 사람이 아닌 주체는 frontmatter도 본문도 쓰지 못하고 새 파일도 만들지 못한다(D-05). `.md`는 `project_hub`, `.canvas`는 `canvas`이고 둘 다 `human_edit`만 쓴다.
 - **그 밖**: 롤백 보류가 걸린 경로의 `agent` 쓰기는 거부한다(7.4). `human_edit`의 O, P, T와 기존 파일 W는 `if_match`가 필수다(6.4). 크기는 `limits` 이하여야 한다.
@@ -218,13 +223,13 @@ content_checks: {candidate_initial: {decision: pending}}   # human_edit이 아�
 generated:
   classes: [lit_import, candidate, ppt_import, ppt_knowledge, audit_report]
   stamp_keys: [generated_by, body_sha256]
-  human_owned_keys: {"*": [tags, aliases, cssclasses], candidate: [decision], ppt_import: [project, target]}
+  human_owned_keys: {"*": [tags, aliases, cssclasses], candidate: [decision], ppt_import: [project, target], lit_import: [status]}
 patch: {never_keys: [type, decision, tags, aliases, cssclasses]}
 limits: {max_note_bytes: 5242880, max_attachment_bytes: 20971520}
 ```
 
 - `{role}`은 `ProfileRegistry.role_paths(role)`의 모든 값으로(3.4의 합집합), `{entity:*}`는 유효한 모든 프로파일의 엔티티 `folder`에서 첫 `{필드키}` 세그먼트 앞까지(예: `20_Measurements`)로 펼친다. `**`는 0개 이상의 폴더, `*`는 한 성분 안의 임의 문자열이다. `PPT_Imports`, `Analysis_Plots`, `Weekly_Audit_`는 코어 상수다. `when`의 값은 코드에 있는 조건 판정기의 이름이고 예시의 넷이 전부다. 모르는 이름은 로드 오류다.
-- `human_owned_keys`의 `project`, `target`은 `03`이 정하는 가져오기 노트의 키를 따르고, `limits`는 5 MiB와 20 MiB다. (검토 필요)
+- `human_owned_keys`의 `project`, `target`은 `03`이 정하는 가져오기 노트의 키를 따르고, `lit_import`의 `status`는 `01` 2.5가 `literature.import_entity`에 허용하는 하나뿐인 사람 소유 필드다. `limits`는 5 MiB와 20 MiB다. (검토 필요)
 
 ### 3.4 유효 정책은 합집합이다
 
@@ -255,10 +260,10 @@ limits: {max_note_bytes: 5242880, max_attachment_bytes: 20971520}
 
 - **스탬프**: 사람이 아닌 주체가 이 클래스에 C나 O를 하면 `VaultWriter`가 frontmatter에 `generated_by`(값은 `origin_detail`)와 `body_sha256`을 넣는다(없으면 끝에 추가). 호출자는 해시를 계산하지 않는다.
 - **정규화**: 해시 대상은 닫는 울타리 뒤의 본문이다. CRLF와 CR을 LF로 → NFC → 줄마다 끝의 공백·탭 제거 → 앞뒤의 빈 줄 제거 → 비어 있지 않으면 끝에 LF 하나 → UTF-8 바이트의 SHA-256(소문자 16진 64자). Git의 줄바꿈 변환, 동기화 도구, 에디터의 마지막 줄바꿈 차이는 사람 편집으로 잡히지 않는다.
-- **사람 소유 키**: frontmatter는 해시 밖이다. 덮어쓸 때 기존 파일의 사람 소유 키 값을 새 내용에 옮겨 적고, 나머지 키는 새 내용으로 바뀐다. 사람 소유 키는 `generated.human_owned_keys`의 `"*"`와 그 클래스의 키, 그리고 노트의 `type`이 `generated: true`인 프로파일 엔티티이면 그 엔티티의 `owner: human` 필드다(예: `literature_import.status`).
+- **사람 소유 키**: frontmatter는 해시 밖이다. 덮어쓸 때 기존 파일의 사람 소유 키 값을 새 내용에 옮겨 적고, 나머지 키는 새 내용으로 바뀐다. 사람 소유 키는 `generated.human_owned_keys`의 `"*"`와 그 클래스의 키다(`lit_import`의 `status`는 `01` 2.5의 `literature.import_entity`가 갖는 사람 소유 필드다). 프로파일의 엔티티 선언에서 따로 읽는 키는 없다. `test_regenerated_literature_import_keeps_human_status`: 사람이 `status`를 `annotated`로 올린 가져오기 노트를 다시 만들면 본문은 새 내용이고 `status`는 `annotated`다.
 - **덮어쓰기 전 검사**: (1) 기존 파일의 frontmatter가 정상이고 `generated_by`가 비어 있지 않고 `body_sha256`이 64자 16진수여야 한다. 아니면 `reason="stamp_missing"`이다. (2) 현재 본문의 정규화 해시가 `body_sha256`과 같아야 한다. 아니면 `reason="body_edited"`다. (3) 통과하면 사람 소유 키를 옮기고 스탬프를 찍은 뒤, 결과 바이트가 디스크와 같으면 쓰지 않는다(`changed=False`, 감사 기록 없음). 60초 루프가 같은 내용을 다시 쓰지 않게 하는 장치다.
 - **막힌 쓰기**: 검사에 실패하면 원본은 두고 새 내용 전체를 `.labsb/pending/<pending_id>.md`에, 메타데이터 `{id, path, reason, created_at, origin, origin_detail, batch_id, action, current_sha256, new_sha256, dismissed}`를 `<pending_id>.json`에 저장한 뒤 `generated_file_edited`를 낸다. `pending_id`는 NFC 경로의 SHA-256 앞 16자라서 경로 하나에 대기 항목은 하나이고, 더 새로운 내용이 오면 교체한다.
-- **알림**: `(path, new_sha256)`이 처음일 때만 감사 로그에 `blocked`를 남기고 `generated_blocked` 알림을 올린다. 같은 내용으로 다시 막히면 반복하지 않는다. 이 문서가 올리는 알림은 `generated_blocked`, `writes_suspended`, `snapshot_failed`, `batch_commit_failed` 넷이고, 모두 `03` 8.1의 `NotificationService.notify(type, params, fingerprint)`로 올린다(종류와 `params`는 `03` 8.2). `fingerprint`는 `generated_blocked`가 `new_sha256`, 나머지 셋이 원인 코드(`params.reason`)다.
+- **알림**: `(path, new_sha256)`이 처음일 때만 감사 로그에 `blocked`를 남기고 `generated_blocked` 알림을 올린다. 같은 내용으로 다시 막히면 반복하지 않는다. 이 문서가 올리는 알림은 `generated_blocked`, `writes_suspended`, `snapshot_failed`, `batch_commit_failed` 넷이고, 모두 `03` 8.1의 `NotificationService.notify(type, params, fingerprint, path=…)`로 올린다(종류, 수준, `params`는 `03` 8.2). `fingerprint`는 `generated_blocked`가 `new_sha256`, 나머지 셋이 원인 코드(`params.reason`)다. `path`는 `generated_blocked`가 막힌 파일의 경로, 나머지 셋이 `None`이다.
 - **해소**: "내 것 유지"는 `PendingStore.dismiss(pending_id)`로 `dismissed: true`를 적고 같은 `new_sha256`에 대해 더 묻지 않는다. "새 것 채택"은 `WriteBatch.adopt_pending()`(`human_edit`, `if_match` 필수)으로 대기 내용을 써서 파일을 다시 기계 소유 상태로 돌리고 항목을 지운다. 병합은 에디터에서 직접 저장하는 것이고 그 파일은 사람 편집 상태로 남는다. 읽기는 `PendingStore.list()`와 `PendingStore.get(pending_id)`다.
 
 ## 5. 감사 로그
@@ -274,7 +279,7 @@ limits: {max_note_bytes: 5242880, max_attachment_bytes: 20971520}
 | `rule`, `code` | string \| null | 일치한 규칙 id, 거부 코드 |
 | `keys` | string[] \| null | P에서 바꾼 키 이름(값은 넣지 않는다) |
 | `before_sha256`, `after_sha256` | string \| null | 파일 바이트의 해시. 생성은 `before`가, 휴지통 이동은 `after`가 `null`이다 |
-| `commit`, `details` | string \| null, object \| null | 커밋 sha(`batch_committed`, `rollback`). 건수(`paths`, `excluded`, `conflicts`)와 `pending_id` |
+| `commit`, `details` | string \| null, object \| null | 커밋 sha(`batch_committed`, `rollback`). 커밋할 경로가 남지 않은 배치는 `null`이다(7.3). 건수(`paths`, `excluded`, `conflicts`)와 `pending_id` |
 
 - **기록 대상**: 성공한 모든 쓰기(`human_edit` 포함, `allowed`), 모든 `GuardrailViolationError`와 쓰기 요청의 `VaultPathError`(`denied`), 막힌 생성 파일 쓰기(`blocked`), 배치 커밋과 그 실패, 스냅샷 실패, 롤백 요약, 오래된 잠금 제거다. 내용이 같아 쓰지 않은 no-op과 `If-Match` 충돌은 기록하지 않는다.
 - **쓰기**: 전용 잠금 안에서 추가 모드로 한 레코드를 한 번의 `write()`로 쓴다. 거부 레코드와 배치 종료 레코드는 `fsync`한다. 기록에 실패하면 이미 끝난 쓰기는 되돌리지 않고, 상태를 `audit: degraded`로 바꿔 다시 기록할 수 있을 때까지 사람이 아닌 배치를 `writes_suspended`로 거부한다.
@@ -315,7 +320,7 @@ class WriteBatch:
 
 - **진입**: 사람이 아닌 배치는 배치 뮤텍스를 잡는다(한 번에 하나). 정책, 감사 로그, Git 상태(7.5), 볼트 상태(8.3)를 확인해 이상이 있으면 `writes_suspended`다. `human_edit` 배치는 뮤텍스 없이 들어온다.
 - **스냅샷**: 사람이 아닌 배치가 디스크를 실제로 바꾸는 첫 쓰기 직전에, 작업 트리에 변경이 있으면 `[agent-snapshot] <action>`을 커밋한다. 실패하면 `SnapshotFailedError`를 내고 그 배치는 아무것도 쓰지 않는다.
-- **종료**: 바뀐 경로가 있으면 `[agent]` 커밋을 만든다(7.3). 예외로 끝나도 이미 쓴 파일은 되돌리지 않고, 그때까지 쓴 경로로 `[agent]` 커밋을 만들어 롤백할 수 있게 한 뒤 예외를 다시 던진다. `human_edit` 배치는 유휴 타이머만 다시 시작한다(7.3).
+- **종료**: 바뀐 경로 가운데 Git이 추적하는 것이 있으면 `[agent]` 커밋을 만든다(7.3). 예외로 끝나도 이미 쓴 파일은 되돌리지 않고, 그때까지 쓴 경로로 `[agent]` 커밋을 만들어 롤백할 수 있게 한 뒤 예외를 다시 던진다. `human_edit` 배치는 유휴 타이머만 다시 시작한다(7.3).
 - **범위**: 배치는 쓰기 단계만 감싼다. 렌더링, 플러그인 실행, Claude 호출 같은 느린 계산은 배치를 열기 전에 끝낸다. 배치가 열려 있는 동안 다른 배치는 기다리지만 사람의 저장은 기다리지 않는다.
 
 ### 6.3 쓰기 한 건의 순서
@@ -367,24 +372,28 @@ git -C <vault> -c safe.directory=<vault> -c core.quotepath=false -c core.hooksPa
 | `<vault>/.git` | 동작 |
 |---|---|
 | 없음 | `git init -q -b main`. 저장소 로컬 설정에 `core.autocrlf=false`, `core.quotepath=false`를 쓴다. 제외 블록을 쓰고 `git add -A -- .` 뒤 `git commit --allow-empty -m "[agent-snapshot] bootstrap"`으로 HEAD를 만든다 |
-| 디렉터리 | 편입한다. `rev-parse --show-toplevel`이 볼트와 같아야 하고 작업 트리가 깨끗해야 한다(`status --porcelain=v1 -z --untracked-files=all`의 출력이 비어 있음, D-10). 깨끗하지 않으면 아무것도 쓰지 않고 `adoption_dirty_worktree`로 거절한다(8.3). 커밋하지 않은 변경이 첫 스냅샷에 섞이지 않게 하기 위해서다. 통과하면 제외 블록만 더하고 설정, 브랜치, 원격, 사용자의 `.gitignore`는 건드리지 않는다. 현재 브랜치에 커밋한다. 첫 커밋은 만들지 않는다 |
+| 디렉터리 | 편입한다. `rev-parse --show-toplevel`이 볼트와 같아야 하고 작업 트리가 깨끗해야 한다(D-10). 판정은 아래 제외 블록의 내용을 `<STATE_PATH>/tmp/`의 임시 파일에 쓰고 `-c core.excludesFile=<그 파일>`을 더한 `status --porcelain=v1 -z --untracked-files=all`의 출력이 비어 있는 것이다. 이때 저장소에는 아무것도 쓰지 않는다. 앱이 편입 뒤 제외할 경로의 추적되지 않은 파일(`.DS_Store`, `.trash/`)은 변경으로 세지 않고, 추적 중인 파일의 수정은 센다. 깨끗하지 않으면 아무것도 쓰지 않고 `adoption_dirty_worktree`로 거절한다(8.3). 커밋하지 않은 변경이 첫 스냅샷에 섞이지 않게 하기 위해서다. 통과하면 제외 블록만 더하고 설정, 브랜치, 원격, 사용자의 `.gitignore`는 건드리지 않는다. 현재 브랜치에 커밋한다. 첫 커밋은 만들지 않는다 |
 | 파일(서브모듈, 연결된 작업 트리) | 지원하지 않는다. 상태 `git: unsupported_layout` |
 
 추적 제외는 `.git/info/exclude`의 `# >>> labsb`와 `# <<< labsb` 표식 사이 블록으로 관리하고 기동할 때마다 블록 안만 다시 쓴다. 내용은 `.labsb/`, `.trash/`, `.obsidian/workspace*.json`, `.lsb-*.tmp`, `.DS_Store`, 그리고 `vault.yaml`의 `git.track_generated_attachments`가 `false`(기본, 개요 9장 2번)일 때 유효한 모든 프로파일의 `<attachments>/PPT_Imports/`와 `<attachments>/Analysis_Plots/`다. `.lsb-*.tmp`와 `.DS_Store`는 D-10의 목록에 이 문서가 더한 것이다. (검토 필요)
+
+편입 판정의 테스트는 `test_adopt_repo_with_only_app_excluded_untracked_files_is_clean`과 `test_adopt_repo_with_modified_tracked_file_is_refused`다.
 
 ### 7.3 커밋 방식
 
 | 커밋 | 시점 | 담는 것 | 명령 |
 |---|---|---|---|
 | `[agent-snapshot] <action>` | 사람이 아닌 배치의 첫 유효 쓰기 직전, 작업 트리에 변경이 있을 때 | 작업 트리 전체(제외 규칙 적용) | `status --porcelain=v1 -z --untracked-files=all` → `add -A -- .` → `commit -q --no-verify -m` |
-| `[agent] <action> (batch <id>)` | 배치 종료, 바뀐 경로가 있을 때 | 그 배치가 쓴 경로만 | `add -A --pathspec-from-file` → `commit -q --no-verify --only --pathspec-from-file -m <제목> -m <트레일러>` |
+| `[agent] <action> (batch <id>)` | 배치 종료, 커밋할 경로가 남을 때 | 그 배치가 쓴 경로 가운데 Git이 추적하는 것만 | `add -A --pathspec-from-file` → `commit -q --no-verify --only --pathspec-from-file -m <제목> -m <트레일러>` |
 | `[human] edits (<n> files)` | 마지막 `human_edit` 쓰기 뒤 유휴 시간이 지났을 때와 앱 종료 때 | 작업 트리 전체 | 스냅샷과 같다 |
-| `[rollback] <action> (batch <id>)` | 롤백(7.4) | 되돌린 경로만 | `[agent]`와 같다 |
+| `[rollback] <action> (batch <id>)` | 롤백(7.4) | 되돌린 경로만(같은 거름) | `[agent]`와 같다 |
 
 - `[agent]` 커밋의 본문은 트레일러 다섯 줄이다: `Lsb-Batch: <batch id>`, `Lsb-Origin: <WriteOrigin>`, `Lsb-Origin-Detail: <origin_detail>`, `Lsb-Snapshot: <[agent-snapshot] 커밋의 sha 또는 none>`, `Lsb-Excluded: <n>`. 목록과 롤백은 제목이 아니라 `Lsb-Batch`로 배치를 찾는다. 분석 배치에서는 `Lsb-Origin-Detail`의 `plugin:<id>`가 노트 밖에 남기는 출처 기록의 하나다(D-18).
 - 배치 커밋은 그 배치의 경로 잠금을 모두 잡고 한다. 경로마다 디스크의 해시가 배치가 마지막으로 쓴 해시와 같은지 보고, 다르면(쓰기와 커밋 사이에 사람이 저장했다) 그 경로를 커밋에서 뺀다. 뺀 수는 `Lsb-Excluded`와 감사 로그에 남고, 그 파일은 다음 `[human]`이나 `[agent-snapshot]` 커밋에 들어간다. 그래서 `[agent]` 커밋에는 사람의 편집이 섞이지 않고 롤백이 사람의 편집을 되돌리지 않는다.
 - 작업 트리 전체를 담는 커밋(`[agent-snapshot]`, `[human]`)은 배치 뮤텍스 안에서만 만든다. 열려 있는 배치의 쓰다 만 결과가 `[human]` 커밋에 들어가지 않는다. Obsidian에서 한 편집은 `VaultWriter`를 거치지 않으므로 다음 `[agent-snapshot]`이나 `[human]` 커밋에 함께 들어간다. 제외된 첨부(PNG)는 어떤 커밋에도 없다.
-- `[human]` 커밋의 유휴 시간은 10분이다. (검토 필요)
+- **Git에서 제외된 경로 거르기**: 배치 커밋과 롤백 커밋에 넘길 경로 목록에서, 7.2의 제외 블록에 든 폴더 아래의 경로(`git.track_generated_attachments`가 `false`일 때 클래스 `generated_attachment`의 경로)를 `git`을 부르기 전에 앱 코드에서 뺀다. 제외된 경로가 하나라도 섞이면 `add`와 `commit --only`가 모두 실패하기 때문이다. 판정은 제외 블록에 펼쳐 쓴 것과 같은 폴더 목록으로 하고 `git check-ignore`는 쓰지 않는다(`GIT_LITERAL_PATHSPECS=1`에서 동작하지 않는다). 이렇게 뺀 경로는 `Lsb-Excluded`에 세지 않는다. 남는 경로가 없으면 커밋을 만들지 않고 배치를 정상 종료하며 감사 레코드 `batch_committed`의 `commit`은 `null`이다. 그런 배치는 스냅샷 목록에 없고 롤백할 수 없다. 테스트는 `test_batch_commit_leaves_out_git_excluded_attachments`(노트와 플롯을 쓴 배치의 `[agent]` 커밋에 노트만 있다)와 `test_batch_with_only_excluded_paths_makes_no_commit`이다.
+- `[human]` 커밋의 유휴 시간은 10분이고 생성자 인자 `human_idle_seconds: float = 600`으로 받는다. (검토 필요)
+- 유휴 타이머와 종료 훅은 `commit_human_edits()`(7.4)를 부른다. 테스트는 타이머를 기다리지 않고 이 메서드를 직접 부른다(`test_human_edit_allowed_and_human_commit_created`: 사람의 저장이 허용되고 `[human]` 커밋이 생긴다).
 
 ### 7.4 목록, 차이, 롤백
 
@@ -395,6 +404,7 @@ def changed_files(self, sha: str) -> list[FileChange]: ...          # FileChange
 def patch(self, sha: str, path: str) -> str: ...                    # unified diff, 문맥 3줄
 def rollback_preview(self, batch_id: str) -> RollbackResult: ...    # 쓰지 않고 아래 표의 분류만 돌려준다
 def rollback(self, batch_id: str) -> RollbackResult: ...            # RollbackResult(batch_id, commit, reverted: list[str], skipped, conflicts)
+def commit_human_edits(self) -> SnapshotInfo | None: ...            # [human] 커밋(7.3). 작업 트리가 깨끗하면 None
 ```
 
 - `RollbackResult.skipped`와 `conflicts`의 항목은 `{path, reason}`이다. `reason`은 아래 표의 값이고 `skipped`는 `already_gone`, `already_reverted`, `conflicts`는 `modified_after_batch`, `missing`, `unsupported_change`다. 미리보기에서는 `commit`이 `None`이다.
@@ -409,7 +419,7 @@ def rollback(self, batch_id: str) -> RollbackResult: ...            # RollbackRe
 3. 작업 트리에 변경이 있으면 `[agent-snapshot] rollback <batch_id>`로 먼저 보존한다(배치의 표준 동작).
 4. `diff-tree`로 `C`의 경로와 상태를 얻고, `ls-tree -r -z C`의 blob id와 `hash-object --no-filters --stdin-paths`로 구한 현재 파일의 blob id를 비교한다.
 5. 경로마다 잠금 안에서 아래 표대로 처리한다. 쓰기는 `restore` 연산이다.
-6. 되돌린 경로만 담아 `[rollback] <C의 action> (batch <batch_id>)`를 커밋한다. 트레일러는 `Lsb-Batch`(롤백 배치의 id), `Lsb-Reverts: <batch_id>`, `Lsb-Conflicts: <n>`이다. 되돌린 경로가 없으면 커밋하지 않는다.
+6. 되돌린 경로만 담아(7.3의 거름을 거친다) `[rollback] <C의 action> (batch <batch_id>)`를 커밋한다. 트레일러는 `Lsb-Batch`(롤백 배치의 id), `Lsb-Reverts: <batch_id>`, `Lsb-Conflicts: <n>`이다. 되돌린 경로가 없으면 커밋하지 않는다.
 7. 되돌린 경로에 롤백 보류를 걸고 색인을 바로 갱신한 뒤 감사 로그에 `rollback` 레코드를 남긴다.
 
 | `C`에서의 상태 | 현재 파일 | 처리 | 결과 |
@@ -463,8 +473,8 @@ git:
 | `index.sqlite`(+`-wal`, `-shm`) | 색인(9장) | 다시 만든다 |
 | `app.sqlite` | 알림, 대화 기록, 분석 실행 기록(`analysis_runs`, D-18). 표는 `03`, `04`가 소유한다 | 알림과 대화가 사라진다. 분석 기록은 재분석으로 다시 생긴다 |
 | `plugin_trust.json` | 플러그인 신뢰 확인 기록. 위치는 이 문서가, 내용의 형식은 `01` 11장이 소유한다 | 다시 확인받는다 |
-| `home/` | 자식 프로세스의 `HOME`, `XDG_CACHE_HOME`, `MPLCONFIGDIR` | 다시 만든다 |
-| `libreoffice/`, `cache/`, `tmp/` | LibreOffice 프로파일, PPT 작업 사본, 일괄 가져오기의 임시 폴더(`tmp/`는 기동 시 비운다). 내용은 `03`이 소유한다 | 다시 만든다 |
+| `home/` | 자식 프로세스의 `HOME`. 그 아래 `.cache`가 `XDG_CACHE_HOME`, `.matplotlib`이 `MPLCONFIGDIR`이다(`03` 1.4) | 다시 만든다 |
+| `libreoffice/`, `cache/`, `tmp/` | LibreOffice 프로파일, PPT 작업 사본, 일괄 가져오기의 임시 폴더와 편입 판정의 임시 제외 파일(7.2. `tmp/`는 기동 시 비운다). 내용은 `03`이 소유한다 | 다시 만든다 |
 | `instance.lock` | `flock`으로 잡는 단일 인스턴스 잠금. 못 잡으면 두 번째 프로세스는 오류로 끝난다 | 다시 만든다 |
 
 - `index.sqlite`의 `idx_meta`에 `schema_version`(코드 상수), `vault_id`, `profile_fingerprint`(활성 프로파일 id와 유효한 모든 프로파일의 필드 타입 선언의 SHA-256)를 둔다. 기동할 때와 프로파일이 바뀔 때 하나라도 다르면 파일을 지우고 전체를 다시 만든다. 선언 타입이 `idx_props`의 값에 들어가기 때문이다.
@@ -477,11 +487,11 @@ git:
 | `unavailable` | 없음, 디렉터리 아님, 쓸 수 없음 | 쓰지 않는다. 워커를 띄우지 않고 원인을 보여 준다 |
 | `initialized` | `.labsb/vault.yaml`이 있고 읽힌다 | 정상 기동 |
 | 빈 폴더 | 항목이 없다(`.DS_Store`는 무시) | `SEED_SAMPLE_VAULT`가 참(기본)이면 `vault_state.py`가 `sample_vault/`(이미지에서는 `/app/sample_vault`)를 NFC 이름으로 복사하고 `bootstrap: seeded`, 아니면 `bootstrap: empty`다. 이어서 `vault.yaml` 작성 → 7.2의 저장소 초기화 → 전체 색인 |
-| `adoption_required` | 비어 있지 않고 `vault.yaml`이 없다 | 아무것도 쓰지 않는다. 미리보기를 보여 주고 사용자가 프로파일을 골라 확인하면 `vault.yaml`(`bootstrap: adopted`) 작성 → 7.2 → 전체 색인. `.git`이 디렉터리인데 작업 트리가 깨끗하지 않으면 거절한다 |
+| `adoption_required` | 비어 있지 않고 `vault.yaml`이 없다 | 아무것도 쓰지 않는다. 미리보기를 보여 주고 사용자가 프로파일을 골라 확인하면 `vault.yaml`(`bootstrap: adopted`) 작성 → 7.2 → 전체 색인. `.git`이 디렉터리인데 작업 트리가 깨끗하지 않으면(7.2의 판정) 거절한다 |
 
 - 편입 함수는 `vault_state.py`의 `VaultState.adoption_preview() -> AdoptionPreview`와 `VaultState.adopt(profile_id: str) -> VaultStatus`이고 `05` 3.1이 부른다. 상태가 `adoption_required`가 아니면 둘 다 `VaultAdoptionError("vault_not_adoptable")`다. 기존 Git 저장소의 작업 트리가 깨끗하지 않으면(7.2) `adopt()`는 아무것도 쓰지 않고 `VaultAdoptionError("adoption_dirty_worktree", paths=…)`를 낸다(HTTP 409, `details.paths`). 사용자가 호스트에서 커밋하거나 되돌린 뒤 다시 시도한다.
-- 편입 미리보기의 항목: `.md` 수, `.canvas` 수, `.git`의 종류(없음, 디렉터리, 파일)와 현재 브랜치·미커밋 변경 수, 미커밋 변경이 있으면 그 경로 목록(`dirty_paths`, 앞 200개)과 편입할 수 없다는 표시, `.obsidian` 유무, `.git`이 없을 때 첫 커밋이 추가할 파일 수와 총 바이트와 가장 큰 파일 5개, NFD 이름 수, 심링크 수, frontmatter 오류 노트 수.
-- 편입은 폴더를 만들지 않는다. 역할 폴더는 그 안에 첫 파일을 쓸 때 생긴다. `sample_vault/` 안에서는 저장소를 만들지 않는다(D-27).
+- 편입 미리보기의 항목: `.md` 수, `.canvas` 수, `.git`의 종류(없음, 디렉터리, 파일)와 현재 브랜치·미커밋 변경 수, 미커밋 변경이 있으면 그 경로 목록(`dirty_paths`, 앞 200개)과 편입할 수 없다는 표시(변경 수와 목록은 7.2의 편입 판정과 같은 `status` 호출에서 얻으므로 앱이 제외할 파일은 들어가지 않는다), `.obsidian` 유무, `.git`이 없을 때 첫 커밋이 추가할 파일 수와 총 바이트와 가장 큰 파일 5개, NFD 이름 수, 심링크 수, frontmatter 오류 노트 수.
+- 편입은 폴더를 만들지 않는다. 역할 폴더는 그 안에 첫 파일을 쓸 때 생긴다. `sample_vault/` 안에서는 저장소를 만들지 않는다(D-27). 시드의 기계 소유 노트(문헌 가져오기 노트 둘)는 4장의 스탬프(`generated_by`, `body_sha256`)를 가진 채 복사되므로 다시 클립해도 `stamp_missing`으로 막히지 않는다(`07` 6.3).
 - 상태 요약 `VaultStatus`: `vault`(`initialized` \| `adoption_required` \| `unavailable` \| `read_only`), `git`(`ok` \| `locked` \| `detached_head` \| `operation_in_progress` \| `unsupported_layout`), `index`(`building` \| `ready`), `audit`(`ok` \| `degraded`), `policy`(`ok` \| `error`), `watch_mode`. `05`가 상태 응답에 싣는다.
 
 ## 9. 색인기
@@ -588,19 +598,21 @@ def find_by_name(self, basename: str) -> list[str]: ...             # name_key�
 ```
 
 - `tree`는 `idx_files`에서 파일 트리를 만든다. 파일이 없는 폴더와 제외 폴더(9.5)는 나오지 않는다. `suggest_names`는 `name_key`의 접두 일치, 부분 일치 순이고 같은 순위에서는 `mtime_ns`가 큰 것이 먼저다. `unique`는 그 `name_key`의 파일이 하나뿐인지다. `links_of`는 `idx_links`에서 나가는 링크와 들어오는 링크를 읽는다. 응답 형태와 한도는 `05` 3.2가 소유한다.
-- `resolve_link`는 임의의 대상 문자열을 9.3의 절차로 푼다. 폼의 링크 값, PPT의 명시 링크(`03` 5.2), 첨부 이름 조회(`05` 3.3)가 쓴다. `find_by_name`은 새 노트의 이름 유일성 검사(6.3)와 미리보기의 충돌 표시가 쓴다.
+- `resolve_link`는 임의의 대상 문자열을 9.3의 절차로 푼다. 폼의 링크 값, PPT의 명시 링크(`03` 5.2), 첨부 이름 조회(`05` 3.3), 미리보기의 위키링크 이동(`05` 3.2의 `GET /api/notes/resolve`)이 쓴다. 9.3의 절차는 링크를 가진 노트의 위치를 쓰지 않으므로 인자는 대상 문자열 하나다. `find_by_name`은 새 노트의 이름 유일성 검사(6.3)와 미리보기의 충돌 표시가 쓴다.
 
 ## 10. 공용 헬퍼
 
 ### 10.1 시간
 
-`backend/core/clock.py`. "지금"과 "오늘"은 이 모듈로만 구한다(D-29). ruff의 banned-api 규칙으로 `clock.py` 밖의 `datetime.now`, `datetime.today`, `date.today`를 금지한다. 표기는 frontmatter의 날짜가 `YYYY-MM-DD`, 감사 로그와 `vault.yaml`이 오프셋을 포함한 ISO-8601, 파일 이름의 시각이 `YYYYMMDD-HHMMSS`, 배치 id가 `YYYYMMDDTHHMMSS-<6 hex>`다.
+`backend/core/clock.py`. "지금"과 "오늘"은 이 모듈로만 구한다(D-29). ruff의 banned-api 규칙으로 `clock.py` 밖의 `datetime.datetime.now`, `datetime.datetime.today`, `datetime.date.today`를 금지한다. 표기는 frontmatter의 날짜가 `YYYY-MM-DD`, 감사 로그와 `vault.yaml`이 오프셋을 포함한 ISO-8601, 파일 이름의 시각이 `YYYYMMDD-HHMMSS`, 배치 id가 `YYYYMMDDTHHMMSS-<6 hex>`다.
 
 ```python
 def now_local() -> datetime: ...    # TZ 환경 변수의 시간대(기본 Asia/Seoul), tz-aware
 def today_local() -> date: ...
 def set_clock(source: Callable[[], datetime] | None) -> None: ...   # 테스트 전용. None이면 실제 시계
 ```
+
+`TZ`가 없거나 모르는 이름이면 `Asia/Seoul`이다. `source`가 돌려준 값에 시간대가 없으면 로컬 시각으로 읽는다. 테스트는 `backend/tests/conftest.py`의 autouse 픽스처 `frozen_clock`(2026-10-06 09:00 KST, `advance()`와 `set()`)이 `set_clock()`으로 시계를 고정한 상태에서 돈다.
 
 ### 10.2 필수 필드와 `⟦?⟧`
 
@@ -612,6 +624,7 @@ def fill_required(text: str, required: Sequence[str], *, list_keys: Collection[s
 - 렌더링이 끝난 노트 텍스트를 받아, `required`의 키 가운데 빈 값(`01` 3.1)인 것을 패처로 `key: "⟦?⟧"`(목록 키는 `- "⟦?⟧"` 한 항목)로 바꾸고 채운 키 이름을 함께 돌려준다. 필드 타입과 상관없이 같은 표기를 쓴다. `link`와 `link_list`도 따옴표로 감싼 문자열 `"⟦?⟧"`이고 `[[ ]]`로 감싸지 않는다. 값을 추측해 넣는 코드는 두지 않는다(D-05).
 - 적용 대상은 모든 생성이다. `VaultWriter`는 주체와 경로 클래스에 상관없이 `create`, `create_with_sequence`, `write_generated`에서, 내용의 `type`이 유효한 프로파일의 엔티티이면 이 함수를 부르고 결과를 `WriteResult.filled_keys`에 돌려준다. 사람이 `{literature}`나 `{projects}` 아래에 만드는 엔티티 노트(클래스 `lit_human`, `project_hub`)도 채운다. 필수 키는 렌더된 텍스트에서 읽은 값으로 `ProfileRegistry.required_keys(note_type, values)`(`01` 1.2)를 불러 얻는다. 엔티티의 `required_fields`와 조건이 참인 `required_when` 필드다(식은 `01` 3.3). 이미 채운 텍스트에는 아무 일도 하지 않으므로 호출자가 미리보기를 위해 먼저 불러도 된다.
 - 사람의 Quick-Capture도 필수 필드가 비었다고 거부하지 않는다. `⟦?⟧`로 채워 저장하고 채운 키를 응답의 `filled_keys`로 알린다(D-05, `01` 3.2). 파일 이름 토큰에 쓰이는 필드가 빈 경우만 422 `name_token_missing`이다(`01` 4장). 단일 노트의 순서는 입력 검증 → knap 렌더 → `check_rendered()`(평면 YAML 확인, `03` 2.1) → `fill_required()` → `VaultWriter.create()`다(`03` 2.2).
+- 기존 노트를 고치는 빠른 동작의 `patch` 폼에서는 `VaultWriter`가 이 함수를 부르지 않고 호출자가 채운다. 패치 값을 적용한 뒤의 값으로 `required_keys(type, values)`를 구해, 폼의 필드이면서 빈 필수 키를 `"⟦?⟧"`로 패치하고 `filled_keys`로 알린다(`03` 2.2).
 - 코어가 만드는 타입(`01` 2.3의 예약 타입 다섯)은 `03`의 워커가 자기 필수 키로 직접 부른다. `⟦?⟧`가 든 링크 필드는 링크가 아니므로 색인에 링크 행이 생기지 않고 점검이 `missing_parent`로 보고한다.
 
 ### 10.3 순번 할당

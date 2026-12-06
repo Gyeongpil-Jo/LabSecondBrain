@@ -22,7 +22,7 @@
 
 ```json
 {"error": {"code": "name_conflict", "message": "A note with this name already exists.",
-           "details": {"path": "10_Samples/S-261006-03.md"}, "request_id": "0f3c9a1e5b7d4c22"}}
+           "details": {"path": "10_Samples/S-261006-01.md"}, "request_id": "0f3c9a1e5b7d4c22"}}
 ```
 
 - `code`는 기계가 읽는 식별자이고 화면 문구는 `06`의 메시지 객체가 `code`로 고른다. `message`는 로그와 개발자용 영어 문장이다. `details`는 객체 또는 `null`이다. `request_id`는 16자 hex이고 `X-Request-ID` 응답 헤더와 서버 로그에도 같은 값을 쓴다.
@@ -32,7 +32,7 @@
 
 | HTTP | `code` | 원인 |
 |---|---|---|
-| 400 | `invalid_if_match`, `path_*`(`02` 1.1의 코드 중 아래에 따로 적지 않은 것) | 헤더 형식 오류, `VaultPathError` |
+| 400 | `invalid_if_match`, `path_*`(`02` 1.1의 코드 중 아래에 따로 적지 않은 것), `ext_not_writable` | 헤더 형식 오류, `VaultPathError` |
 | 403 | `origin_not_allowed`, `csrf_header_missing` | 2.2의 검사 |
 | 403 | `02` 3.5의 코드 중 아래에 따로 적지 않은 것, `profile_read_only`, `file_not_editable` | 가드레일 거부, 내장 프로파일 쓰기, 편집 대상이 아닌 프로파일 파일 |
 | 404 | `not_found`(없는 API 경로), `path_not_found`, `profile_not_found`, `form_not_found`, `preset_not_found`, `job_not_found`, `notification_not_found`, `conversation_not_found`, `snapshot_not_found`, `pending_not_found`, `attachment_not_found`, `slide_not_rendered`, `deck_not_found`, `clip_expired`, `import_expired` | 대상이 없음 |
@@ -81,7 +81,7 @@
 워커를 깨우는 경로는 `WorkerSupervisor.submit()`(`03` 1.1)에 작업을 넣고 끝날 때까지 기다리지 않는다. 202와 `{"job": Job}`을 돌려준다.
 
 ```json
-{"job": {"id": "20261206T101200-3fa9c1", "kind": "analyze", "key": "20_Measurements/Raman/Raman-261006-01.md", "state": "queued",
+{"job": {"id": "20261206T101200-3fa9c1", "kind": "analyze", "key": "20_Measurements/Raman/Raman-261007-01.md", "state": "queued",
          "deduplicated": false, "created_at": "2026-12-06T10:12:00+09:00", "started_at": null, "finished_at": null,
          "batch_ids": [], "result": null, "error": null}}
 ```
@@ -96,7 +96,7 @@
 |---|---|---|
 | `VaultStatus.vault`가 `adoption_required` 또는 `unavailable`(`02` 8.3) | 3.1 전부, 3.12의 GET, `GET /api/settings`를 뺀 모든 경로 | 503 `vault_not_ready`(`details.vault`) |
 | `vault`가 `read_only`, 또는 `git`·`audit`·`policy`가 정상이 아님 | 읽기는 그대로다. 쓰기는 `VaultWriter`가 `02` 6.2의 규칙으로 거부한다 | 503 `writes_suspended` |
-| `index`가 `building` | 색인을 읽는 경로(트리, 검색, 이름 제안, 링크, 승인 목록, 표, 계보), 순번이 있는 이름의 생성 | 503 `index_not_ready` |
+| `index`가 `building` | 색인을 읽는 경로(트리, 검색, 이름 제안, 링크와 링크 해석, 승인 목록, 표, 계보), 새 `.md`를 만드는 모든 요청(노트 생성, 템플릿 렌더, 클립 저장, 일괄 가져오기 확정, 연결 해제). 이름 유일성 검사와 순번 할당이 색인을 읽는다(`02` 6.3, 10.3) | 503 `index_not_ready` |
 | 활성 프로파일 없음(`01` 1.2) | 3.4, 3.7, 3.8의 프리셋, 3.9, 계보 내보내기, 점검 실행 | 409 `no_active_profile` |
 
 ## 2. 보안 미들웨어
@@ -161,7 +161,7 @@ base-uri 'none'; form-action 'self'; frame-ancestors 'none'
 ### 2.5 API 키와 비밀 값이 응답에 드러나는 범위
 
 - `ANTHROPIC_API_KEY`에 관해 응답이 말하는 것은 `ClaudeStatus`의 네 필드(`enabled`, `model`, `reason`, `last_error`)뿐이다(`04` 1.2, 6장). 키의 값, 일부, 길이, 해시, 읽어 온 위치를 내는 경로는 없다. 키나 모델을 받는 경로도 없다. 바꾸려면 `.env`를 고치고 다시 시작한다.
-- `GET /api/settings`와 `GET /api/capabilities`는 정해진 항목만 낸다: `CLAUDE_MODEL`, `TZ`, `WATCH_MODE`, `ALLOWED_HOSTS`, 화면 표시용 호스트 경로(D-13). 환경 변수 전체를 내는 경로는 없다. Git 원격은 이름만 낸다(URL에는 토큰이 들어 있을 수 있다).
+- `GET /api/settings`와 `GET /api/capabilities`는 정해진 항목만 낸다: `CLAUDE_MODEL`, `TZ`, `WATCH_MODE`, `ALLOWED_HOSTS`, 화면 표시용 호스트 경로 넷(`*_HOST_PATH`, D-13, 3.14). 환경 변수 전체를 내는 경로는 없다. Git 원격은 이름만 낸다(URL에는 토큰이 들어 있을 수 있다).
 - 테스트 `test_api_responses_never_contain_api_key`: 키를 `sk-ant-test-SENTINEL`로 띄우고 모든 GET 경로와 대표 오류 응답에 `SENTINEL`이 없음을 확인한다.
 
 ## 3. 경로 표
@@ -186,8 +186,8 @@ Capabilities = { version, dev: boolean, tools: { knap: boolean, clip_bridge: boo
 ```
 
 - `tools`는 기동할 때 만든 `03` 1.4의 값이다. 거짓인 도구에 기대는 경로는 503(`knap_unavailable`, `bridge_unavailable`)으로 답하고 화면은 이 값으로 버튼을 미리 끈다. Claude 사용 가능 여부는 `Status.claude.enabled`다. Overview의 KPI는 3.14의 `GET /api/audit/summary`가 준다.
-- `roots.raw.host_display`와 `roots.ppt_watch.host_display`는 compose가 넘긴 `RAW_DATA_HOST_PATH`, `PPT_WATCH_HOST_PATH`의 값이다(개요 6장). 호스트 기준 전체 경로를 화면에 보여 주는 데만 쓰고(상태 표시, 설정 화면, `raw_path` 배지, D-13) 서버는 이 값으로 파일을 열지 않는다. 변수가 없으면(로컬 실행) 그 루트의 절대 경로다(`02` 1.2).
-- 편입은 `adoption_required` 상태에서만 된다. POST는 `vault.yaml`을 만들고 저장소를 초기화하거나 편입한 뒤 색인을 시작한다(`02` 8.3). 볼트가 이미 Git 저장소이면 작업 트리가 깨끗해야 한다(`git status --porcelain`의 출력이 비어 있음, D-10). 아니면 POST는 아무것도 쓰지 않고 409 `adoption_dirty_worktree`로 거부하며 `details.paths`에 바뀐 경로를 싣는다. GET은 이때도 200이고 `preview`에 같은 경로 목록이 있다. 화면은 그 목록을 보여 주고 먼저 커밋하거나 되돌리라고 안내한다.
+- `roots.raw.host_display`와 `roots.ppt_watch.host_display`는 compose가 넘긴 `RAW_DATA_HOST_PATH`, `PPT_WATCH_HOST_PATH`의 값이다(개요 6장). 값은 `.env`에 적힌 문자열 그대로라서 상대 경로일 수 있고, 화면은 받은 대로 보여 준다(`07` 2장). 호스트 쪽 경로를 화면에 보여 주는 데만 쓰고(상태 표시, 설정 화면, `raw_path` 배지, D-13) 서버는 이 값으로 파일을 열지 않는다. 변수가 없으면(로컬 실행) 그 루트의 절대 경로다(`02` 1.2).
+- 편입은 `adoption_required` 상태에서만 된다. POST는 `vault.yaml`을 만들고 저장소를 초기화하거나 편입한 뒤 색인을 시작한다(`02` 8.3). 볼트가 이미 Git 저장소이면 작업 트리가 깨끗해야 한다(D-10). 판정은 `02` 7.2의 것이다. 앱의 제외 블록을 `<STATE_PATH>/tmp/`의 임시 파일에 쓰고 `-c core.excludesFile=<그 파일>`을 더한 `status --porcelain=v1 -z --untracked-files=all`의 출력이 비어야 하며, 이때 저장소에는 아무것도 쓰지 않는다. 앱이 편입 뒤 어차피 제외할 경로(`.DS_Store`, `.obsidian/workspace*.json`, `.trash/` 등)의 추적되지 않은 파일은 변경으로 세지 않고, 추적 중인 파일의 수정은 센다. 깨끗하지 않으면 POST는 아무것도 쓰지 않고 409 `adoption_dirty_worktree`로 거부하며 `details.paths`에 바뀐 경로를 싣는다. GET은 이때도 200이고 `preview.dirty_paths`(앞 200개, `02` 8.3)에 같은 판정의 경로 목록이 있다. 화면은 그 목록을 보여 주고 먼저 커밋하거나 되돌리라고 안내한다. 테스트는 `02`와 함께 쓴다: `test_adopt_repo_with_only_app_excluded_untracked_files_is_clean`, `test_adopt_repo_with_modified_tracked_file_is_refused`.
 
 ### 3.2 노트 (`notes.py`)
 
@@ -202,6 +202,7 @@ Capabilities = { version, dev: boolean, tools: { knap: boolean, clip_bridge: boo
 | GET | `/api/search` | `Q q`(1–200자), `mode?`(`all`\|`any`), `types?`, `folder?`, `limit?`(기본 20, 최대 100), `offset?` | 목록(`SearchHit`, `02` 9.4) | — | 없음 |
 | GET | `/api/notes/names` | `Q q, types?, kind?`(`note`\|`file`\|`any`, 기본 `note`), `limit?`(기본 20, 최대 50) | `{items: NameHit[]}` | — | 없음 |
 | GET | `/api/notes/links` | `Q path` | `{outlinks: Outlink[], backlinks: Backlink[], truncated}` | — | 없음 |
+| GET | `/api/notes/resolve` | `Q target`(링크 글자), `from?`(그 링크가 든 노트의 경로) | `{path: string \| null, ambiguous: boolean}` | — | 없음 |
 | GET | `/api/notes/related-slides` | `Q path` | `{items: RelatedSlide[]}` | — | 없음 |
 | GET | `/api/notes/lineage-summary` | `Q path` | `LineageSummary` | — | 없음 |
 | GET | `/api/pending/{pending_id}` | 없음 | `PendingDetail` | — | 404 `pending_not_found` |
@@ -219,14 +220,16 @@ PendingDetail = { id, path, reason: "stamp_missing" | "body_edited", created_at,
 ```
 
 - `Property`는 `02` 2.2의 속성 객체이고 파일의 키 순서로 온다. `FieldDef`는 `01` 2.4의 키를 그대로 쓰고 `status` 필드의 `values`에는 `status_enum`을 넣는다. `path_class`는 `02` 3.2의 클래스, `generated.edited`는 `02` 4장의 본문 해시 비교 결과다.
-- **트리**는 색인에서 만든다. 파일이 없는 폴더와 색인 제외 폴더(`02` 9.5)는 나오지 않는다. 파일 20,000개에서 자른다. (검토 필요)
+- **트리**는 `Indexer.tree()`(`02` 9.6)가 색인에서 만든다. 파일이 없는 폴더와 색인 제외 폴더(`02` 9.5)는 나오지 않는다. 파일 20,000개에서 자른다. (검토 필요)
 - **읽기**는 `.md`만 받는다. 색인에 없는 파일(템플릿 폴더)도 경로가 해석되면 읽는다. `fm_error`가 `encoding`이거나 크기가 `limits.max_note_bytes`를 넘으면 `text`는 `null`이고 `read_only`에 이유를 적는다.
 - **저장**(`PUT`)은 `overwrite(envelope="keep")`다(`02` 6.1). frontmatter가 오류 상태가 되는 텍스트도 저장하고 응답의 `fm_state`로 알린다(사람의 원문 편집, `02` 2.1). 디스크의 파일이 UTF-8이 아니면 422 `encoding`으로 거부한다.
 - **Properties 편집**(`PATCH`)은 `patch_frontmatter()`만 부른다. `set`의 항목은 속성 객체에서 `key`, `value`, `type`만 읽는다. 타입은 프로파일의 선언, 요청의 `type`, 값의 JSON 타입(문자열은 `text`, 전체가 `[[…]]`이면 `link`, 숫자는 `number`, 불리언은 `bool`, 배열은 `list`) 순으로 정한다. `fm_state`가 `error`인 노트와 `issue`가 `nested`, `multiline`, `unquoted_wikilink`인 키는 422다.
 - **생성**(`POST`)은 `.md` 경로와 선택적인 초기 텍스트를 받는 배타 생성이다. basename은 볼트에서 유일해야 한다(`01` 4장). `filled_keys`는 `WriteResult.filled_keys` 그대로이고, 내용의 `type`이 엔티티일 때 빈 필수 키에 `⟦?⟧`를 넣은 결과다(`02` 10.2). 값이 있으면 화면은 노트를 다시 읽는다. 템플릿으로 만드는 노트는 3.4를 쓴다. **휴지통**은 `.md`와 `.canvas`를 받는다(D-30). `trashed_to`는 `.trash/` 아래의 표시용 경로이고 복원 경로는 없다(`02` 6.1).
-- **이름 제안**은 `[[` 자동완성과 Properties의 링크 입력이 쓴다. `name_key`의 접두 일치, 부분 일치 순이고 같은 순위에서는 `mtime`이 최근인 것이 먼저다. `unique: false`면 편집기가 경로 형태(`[[폴더/이름]]`)로 넣는다. `kind=file`은 `.md`가 아닌 파일이다(`![[` 완성용). 폼의 선택지(`options_filter` 적용)는 3.4의 `link-options`가 맡는다.
-- **링크**는 `idx_links`에서 읽고 방향마다 500개에서 자른다. `Outlink.path`가 `null`이면 끊겼거나 모호한 링크다. **계보 요약**은 `entity_for_type()`으로 찾은 엔티티의 `parent_link_fields`와 이 노트를 부모로 가리키는 노트를 색인에서 읽는다. `children[].items`는 앞 20개이고 `warnings[].code`는 `01` 5장의 무결성 코드다. 활성 프로파일이 아닌 타입도 요약하고 `in_active_profile`로 구분한다.
-- **관련 슬라이드**는 두 가지를 합친다: 이 노트를 대상으로 적은 `ppt_import` 노트의 슬라이드, 그리고 `{ppt_knowledge}` 노트에서 이 노트로 연결된 슬라이드(자동 연결과 승인된 후보). 읽는 필드는 `03`의 생성 노트 형식을 따른다.
+- **이름 제안**(`Indexer.suggest_names()`)은 `[[` 자동완성과 Properties의 링크 입력이 쓴다. `name_key`의 접두 일치, 부분 일치 순이고 같은 순위에서는 `mtime`이 최근인 것이 먼저다. `unique: false`면 편집기가 경로 형태(`[[폴더/이름]]`)로 넣는다. `kind=file`은 `.md`가 아닌 파일이다(`![[` 완성용). 폼의 선택지(`options_filter` 적용)는 3.4의 `link-options`가 맡는다.
+- **링크**는 `Indexer.links_of()`가 `idx_links`에서 읽고 방향마다 500개에서 자른다. `Outlink.path`가 `null`이면 끊겼거나 모호한 링크다.
+- **링크 해석**(`resolve`)은 화면이 위키링크를 눌렀을 때 열 경로를 묻는 경로다(`06` 3.2). `target`은 `[[ ]]` 안의 글자이고, 서버가 `|` 뒤의 표시 이름과 `#` 뒤의 subpath를 떼고 NFC로 바꿔 `Indexer.resolve_link()`(`02` 9.6)에 넘긴다. 해석 절차는 색인기의 것 그대로다(`02` 9.3). 대상이 하나면 그 `path`(노트가 없으면 `.md`가 아닌 파일일 수 있다)이고, 없으면 `path: null`, 둘 이상이면 `path: null`에 `ambiguous: true`다. 찾지 못한 것은 오류가 아니라 200이다. `from`은 대상이 빈 링크(`[[#제목]]`)를 그 노트 자신으로 풀 때만 쓴다. 해석은 볼트 전체의 이름으로 하므로 그 밖의 결과는 `from`과 무관하다. 테스트: `test_notes_resolve_returns_path_null_or_ambiguous`.
+- **계보 요약**은 `entity_for_type()`으로 찾은 엔티티의 `parent_link_fields`와 이 노트를 부모로 가리키는 노트를 색인에서 읽는다. `children[].items`는 앞 20개이고 `warnings[].code`는 `01` 5장의 무결성 코드다. 활성 프로파일이 아닌 타입도 요약하고 `in_active_profile`로 구분한다.
+- **관련 슬라이드**는 두 가지를 합친다: 이 노트를 대상으로 적은 `ppt_import` 노트의 슬라이드, 그리고 `{ppt_knowledge}` 노트에서 이 노트로 연결된 슬라이드(자동 연결과 승인된 후보). 읽는 필드는 `03`의 생성 노트 형식을 따른다. 앞의 것은 `link_method`, `evidence_sentence`, `candidate_path`가 모두 `null`이다. 자동 연결(Track A)은 `link_method`가 있고 `candidate_path`가 `null`인 항목이고, 화면은 이 항목에 "연결 해제"를 둔다(3.6의 `unlink`).
 - **대기 항목**은 `02` 4장의 `PendingStore.get()`을 읽기만 하고 화면이 `current`와 `proposed`의 차이를 보여 준다. `pending_id`는 `NoteDoc.generated.pending_id`나 가드레일 오류의 `details.pending_id`에서 얻는다. "새 것 채택"과 "내 것 유지"는 `generated_blocked` 알림의 `confirm`과 `dismiss`다(3.14, `03` 8.2). 병합은 에디터에서 `PUT`으로 저장한다.
 
 ### 3.3 첨부 (`attachments.py`)
@@ -237,7 +240,7 @@ PendingDetail = { id, path, reason: "stamp_missing" | "body_edited", created_at,
 | GET | `/api/attachments/file` | `Q path` | 파일 바이트 | — | 404 `attachment_not_found` |
 | GET | `/api/attachments/slides/{content_hash}/{n}` | 없음 | PNG | — | 404 `slide_not_rendered` |
 
-- `by-name`은 `![[IV curve.png]]`의 대상을 `02` 9.3의 규칙으로 푼다. `/`가 있으면 경로, 없으면 파일 이름으로 `.md`가 아닌 색인 파일을 찾는다.
+- `by-name`은 `![[IV curve.png]]`의 대상을 `02` 9.3의 규칙으로 푼다(`Indexer.resolve_link()`, `02` 9.6). `/`가 있으면 경로, 없으면 파일 이름으로 `.md`가 아닌 색인 파일을 찾는다.
 - `file`은 색인에 있는 `.md`·`.canvas`가 아닌 파일만 `resolve_vault_path(purpose="read")`로 연다. 응답에 실린 `image_path`(슬라이드 이미지, 분석 플롯)는 이 경로로 가져온다.
 - `slides`는 `<attachments>/PPT_Imports/<content_hash>/slide-NN.png`를 설치된 모든 프로파일의 `{attachments}` 값에서 찾는다. `content_hash`는 64자 hex, `n`은 1 이상의 정수이고 주소에는 0을 채우지 않고 적는다. 파일 이름의 `NN`은 슬라이드마다 두 자리 이상으로 채운 번호다(D-16). `n`이 7이면 `slide-07.png`, 100이면 `slide-100.png`를 찾는다. 파일 이름은 `03` 4.3이 소유한다.
 - `Content-Type`은 내용을 보지 않고 확장자로만 정한다. `.png`, `.jpg`·`.jpeg`, `.gif`, `.webp`는 해당 이미지 타입과 `Content-Disposition: inline`, 그 밖(`.svg`, `.html`, `.pdf` 포함)은 `application/octet-stream`과 `attachment`다. 모든 첨부 응답의 CSP는 `sandbox; default-src 'none'`이다. 볼트의 파일이 앱 출처에서 스크립트를 실행하는 문서로 열리지 않는다.
@@ -268,11 +271,11 @@ RenderResult = { op: "create" | "patch", path, name, sha256, filled_keys: string
 
 - 폼은 활성 프로파일의 엔티티 선언에서 만든다(`01` 3.2). `name_input`은 `filename_template`이 없는 생성 폼에만, `target`은 `patch` 폼에만 있다. `values`의 값은 `01` 3.1의 "넘기는 값"이다(링크는 대괄호 없는 노트 이름). `default`는 `$today`, `$now`를 푼 값이다. `name_token`이 참인 필드는 파일 이름 토큰이라 비울 수 없다.
 - `link-options`는 `options_filter`를 적용한 선택지와 `default_query`의 결과를 돌려준다(`01` 3.3). `default`는 조건에 맞는 노트가 정확히 하나일 때의 이름이고, 둘 이상이면 `preferred`에 담아 선택지 맨 위에 올린다. 폼의 다른 값이 바뀔 때마다 화면이 다시 부른다.
-- `preview`와 `render`는 `03` 2.2의 같은 흐름을 거치고 `render`만 마지막의 배타 생성을 한다. `auto_filled`는 서버가 `default`와 `default_query`로 채운 키, `filled_keys`는 `⟦?⟧`를 넣은 필수 키다(D-05). `required_when`으로 필수가 된 키와 링크 필드도 들어간다. 필수 필드가 비어 있어도 거부하지 않으므로 화면은 `preview` 결과로 저장 전에 그 사실과 예상 이름을 보여 준다. 순번이 있는 이름은 `preview`에서 "지금 만들면 받을 번호"이고 `render`에서 달라질 수 있다.
+- `preview`와 `render`는 `03` 2.2의 같은 흐름을 거치고 `render`만 마지막의 배타 생성을 한다. `auto_filled`는 서버가 `default`와 `default_query`로 채운 키, `filled_keys`는 `⟦?⟧`를 넣은 필수 키다(D-05). `required_when`으로 필수가 된 키와 링크 필드도 들어간다. 필수 필드가 비어 있어도 거부하지 않으므로 화면은 `preview` 결과로 저장 전에 그 사실과 예상 이름을 보여 준다. 순번이 있는 이름은 `preview`에서 `VaultWriter.peek_sequence()`(`02` 10.3)가 준 "지금 만들면 받을 번호"이고 `render`에서 달라질 수 있다.
 - 선언에 없는 키와 `owner`가 `plugin`·`system`인 키가 `values`에 있으면 422 `param_invalid`(`details.field`)다(`03` 2.2의 1번).
-- `patch` 동작(`set_device_status` 등)은 `target`의 노트에서 폼의 키만 `patch_frontmatter()`로 바꾼다. `target`이 `target_filter`에 맞지 않으면 422 `param_invalid`다.
+- `patch` 동작(`set_device_status` 등)은 `target`의 노트에서 폼의 키만 `patch_frontmatter()`로 바꾼다. `target`이 `target_filter`에 맞지 않으면 422 `param_invalid`다. `fill_required()`는 생성에만 쓰이므로 기존 노트의 패치에서는 호출자가 채운다(`03` 2.2). 패치를 적용한 뒤의 값으로 `ProfileRegistry.required_keys(type, values)`를 구하고, 그 가운데 폼의 필드이면서 빈 키를 `"⟦?⟧"`로 적어 `filled_keys`에 담는다.
 - `develop.md` 5.6의 두 경로(`POST /api/templates/render`, `POST /api/templates/batch`)는 이름과 뜻을 그대로 두고 쓰지 않는 미리보기 경로 둘을 더했다. 테스트 `test_template_preview_routes_write_nothing`이 미리보기 뒤에 볼트와 Git이 그대로임을 확인한다.
-- 일괄 가져오기의 요청은 `BatchImportService.preview()`와 `commit()`(`03` 2.3)의 인자 그대로다. `format`의 기본값은 확장자(`.csv`, `.json`, `.bib`)로 정한다. `bibtex`와 `csl_json`은 `entity`를 받지 않고 `ProfileRegistry.literature()`의 `import_entity`로 만든다. `column_map`은 `{원본 열: 필드 키 | null}`의 JSON 문자열이다.
+- 일괄 가져오기의 요청은 `BatchImportService.preview()`와 `commit()`(`03` 2.3)의 인자 그대로다. `format`의 기본값은 확장자(`.csv`, `.json`, `.bib`)로 정한다. `bibtex`와 `csl_json`은 `entity`를 받지 않고 `ProfileRegistry.literature()`의 `import_entity`로 만든다. `column_map`은 `{원본 열: 필드 키 | null}`의 JSON 문자열이다. 미리보기의 `conflict` 행은 `Indexer.find_by_name()`(`02` 9.6)으로 미리 찾은 이름 충돌이다.
 - 여기의 `job_id`는 가져오기 미리보기의 id이고 1.6의 `Job`이 아니다. 미리보기는 만든 뒤 30분 동안 남고 그 시각이 `BatchPreview.expires_at`이다(`03` 2.3). `expires_at`이 지났거나 재시작으로 스테이징이 사라졌으면 404 `import_expired`다. 열 대응을 바꾸려면 `preview`를 다시 부른다.
 - `POST /api/templates/batch`는 끝날 때까지 기다려 200으로 답한다. 만든 노트는 배치 하나로 묶여 3.13의 롤백 대상이 된다. 행 검사, 스테이징, 순번 경합의 처리는 `03` 2.3이 소유한다(D-14).
 - `validate`는 편집 중인 템플릿 텍스트에 `KnapRunner.validate_text()`를 실행한다. 템플릿 오류는 HTTP 오류가 아니라 `diagnostics`다. 프로파일 전체의 검증은 3.12에 있다.
@@ -305,12 +308,12 @@ CandidateDetail = Candidate & { slide_text, evidence_span: [number, number] | nu
 ```
 
 - `decision`부터 `content_hash`까지는 후보 파일의 frontmatter 값 그대로다(개요 6장, `03` 5.3). 목록은 색인에서 `type: ppt_link_candidate` 노트를 읽는다. `invalidated: true`인 후보는 기본으로 빠지고 `counts.invalidated`로 따로 센다(`03` 5.5). 정렬은 `confidence` 내림차순, 경로 순이다. `q`는 근거 문장과 대상 이름의 부분 일치다.
-- `evidence_span`은 조회할 때 `find_evidence_span(slide_text, evidence_sentence)`로 구한다(`04` 2.4). `slide_text`는 가져오기 노트의 지금 내용이다. `target_excerpt`는 대상 노트 본문의 앞 1,200자이고 모델이 쓴 요약이 아니다. (검토 필요)
+- `evidence_span`은 조회할 때 `find_evidence_span(slide_text, evidence_sentence)`로 구한다(`04` 2.4). 값은 `slide_text`의 코드 포인트 오프셋 `[start, end)`이고 UTF-16 인덱스가 아니다. `slide_text`는 가져오기 노트의 지금 내용이다. `target_excerpt`는 대상 노트 본문의 앞 1,200자이고 모델이 쓴 요약이 아니다. (검토 필요)
 - `decide`는 후보 파일의 `decision` 줄만 `patch_frontmatter()`로 바꾼 뒤 `KnowledgeLinker.sync(source_path)` 작업을 넣어 돌려준다(`03` 5.1의 즉시 요청). 받는 값은 `approved`와 `rejected`뿐이고, `pending`으로 되돌리려면 에디터에서 고친다.
 - 근거 문장이 지금의 슬라이드에 없으면(`evidence_span`이 `null`) `approved`는 409 `evidence_not_found`다. `invalidated`만으로는 막지 않는다. 슬라이드의 다른 부분만 바뀐 후보는 승인할 수 있어야 하고 그 연결은 `stale`로 표시된다(`03` 5.5). `rejected`는 항상 받는다. (검토 필요)
 - `suggest`는 승인 화면의 "추천 실행" 버튼이고 `KnowledgeLinker.run_track_b(source_path, origin=human_triggered)`를 넣는다(`03` 5.4). `source_path`의 가져오기 노트가 없으면 404, `ClaudeStatus.enabled`가 거짓이면 아무것도 넣지 않고 409 `claude_disabled`다.
-- `unlink`는 승인 화면의 "연결 해제"이고, 후보 파일이 없는 Track A 자동 연결 하나를 푼다(D-17, `03` 5.2). `import_path`는 `ppt_import` 노트의 경로, `slide_number`는 0을 채우지 않은 1 이상의 정수, `target_note`는 대상 노트의 이름이나 경로다. 세 값은 3.2의 `RelatedSlide` 가운데 `candidate_path`가 `null`인 항목에 있다(대상은 조회한 노트다). 서버는 가져오기 노트의 `source_path`로 `KnowledgeLinker.links_for()`(`03` 5.1)를 불러 슬라이드와 대상이 같은 자동 연결을 찾는다. 가져오기 노트가 없으면 404 `deck_not_found`, 그런 자동 연결이 없으면(이미 해제한 경우 포함) 409 `auto_link_not_found`다.
-- 찾으면 `decision: rejected`인 후보 파일을 `human_edit` 배치에서 배타 생성한다. `link_method`, 근거 문장, 대상 이름, 해시는 요청이 아니라 찾은 연결에서 가져오고, 파일 이름과 키는 `03` 5.2와 5.3이 소유한다. 이어서 `decide`처럼 동기화 작업을 넣어 만든 후보와 함께 돌려준다. 같은 이름의 후보 파일이 이미 있으면 409 `note_exists`(`details.path`)이고, 그 후보를 `decide`로 거절하면 같은 결과가 된다. 지식 노트는 다음 동기화에서 이 연결을 빼고 다시 생성되며 지워지는 파일은 없다. 다시 연결하려면 만든 후보를 `decide`로 `approved`로 바꾼다.
+- `unlink`는 Workspace 관련 슬라이드 패널의 "연결 해제"이고(`06` 6.2), 후보 파일이 없는 Track A 자동 연결 하나를 푼다(D-17, `03` 5.2). 승인 화면의 목록은 후보 파일만 읽으므로 자동 연결은 거기에 나오지 않는다. `import_path`는 `ppt_import` 노트의 경로, `slide_number`는 0을 채우지 않은 1 이상의 정수, `target_note`는 대상 노트의 이름이나 경로다. 세 값은 3.2의 `RelatedSlide` 가운데 `link_method`가 있고 `candidate_path`가 `null`인 항목에 있다(대상은 조회한 노트다). 서버는 가져오기 노트의 `source_path`로 `KnowledgeLinker.links_for()`(`03` 5.1)를 불러 슬라이드와 대상이 같은 자동 연결을 찾는다. 가져오기 노트가 없으면 404 `deck_not_found`, 그런 자동 연결이 없으면(이미 해제한 경우 포함) 409 `auto_link_not_found`다.
+- 찾으면 `decision: rejected`인 후보 파일을 `human_edit` 배치에서 배타 생성한다. `link_method`, 근거 문장, 대상 이름, 해시는 요청이 아니라 찾은 연결에서 가져오고, 파일 이름과 키는 `03` 5.2와 5.3이 소유한다. 이어서 `decide`처럼 동기화 작업을 넣어 만든 후보와 함께 돌려준다. 같은 이름의 후보 파일이 이미 있으면 409 `note_exists`(`details.path`)이고, 그 후보를 `decide`로 거절하면 같은 결과가 된다. 지식 노트는 다음 동기화에서 이 연결을 빼고 다시 생성되며 지워지는 파일은 없다. 만든 후보는 승인 화면의 `rejected` 탭에 나오고, "다시 승인"(`decide`의 `approved`)이 연결을 되돌린다.
 
 ### 3.7 측정 분석 (`measurements.py`)
 
@@ -327,7 +330,7 @@ PendingMeasurement = { path, name, type, selector: string | null, plugin: string
 MeasurementResult = { path, name, state: string | null, quality: string | null, quality_reasons: string[], fields: [{ key, value: number | null, unit: string | null }], plots: [{ name, path }], data_path: DataPath, last_run: { id, plugin_id, origin, started_at, duration_ms: number, outcome: "written" | "rejected" | "failed" | "stale", error_code: string | null, batch_id: string | null } | null }
 ```
 
-- 대상은 활성 프로파일의 `analysis.entity`이고 `pending`은 `state_field`가 `pending_value`인 노트다. `blocked`는 `03` 3.2의 판정에서 걸린 조건이다: `no_plugin`, `plugin_untrusted`, `needs_path`, `missing_conditions`, `overwrite`, `rollback_hold`, 또는 `data_path.error`의 코드. `null`이면 다음 주기에 스캔이 실행한다.
+- 대상은 활성 프로파일의 `analysis.entity`이고 `pending`은 `state_field`가 `pending_value`인 노트다. `blocked`는 `03` 3.2의 판정에서 걸린 조건이다: `no_plugin`, `plugin_untrusted`, `needs_path`, `missing_conditions`, `overwrite`, `rollback_hold`, 또는 `data_path.error`의 코드. `null`이면 다음 주기에 스캔이 실행한다. 이 값은 스캔 쪽 판정이라 수동 실행의 판정과 다를 수 있다. `rollback_hold`만 걸린 노트는 수동 실행을 막지 않는다. `run`이 면제 없이 시작하고 성공하면 보류가 풀린다(`03` 3.2). 화면은 이 행의 "분석 실행"을 켜 두고 확인을 받은 뒤 보내며, `needs_path`인 행은 끈다(`06` 9.4).
 - 두 POST는 `03` 3.2의 "수동 실행" 판정을 요청 안에서 먼저 하고, 통과한 노트마다 `analyze()` 작업 하나를 넣는다(노트 하나가 배치 하나다, `03` 3.1).
 - `run`은 면제를 받지 않는다. 통과하지 못한 노트는 `rejected`에 조건의 이름(위 `blocked`의 값 또는 `not_analyzable`)과 함께 담고 나머지만 시작한다. 처리된 노트는 `overwrite`로 거부된다(D-18).
 - `reanalyze`는 화면이 확인을 받은 뒤 부르는 경로이고 `waive`가 사용자가 확인한 조건이다. 남은 조건이 있으면 409 `confirmation_required`와 그 목록을 돌려준다. `needs_path`는 면제할 수 없다. 알림의 "확인 후 실행"(3.14)은 서버에 저장된 `waive`로 같은 함수를 부른다.
@@ -349,8 +352,8 @@ PresetInfo = { id, title: LocalizedText, description: LocalizedText | null, kind
 PresetResult = { kind: "table" | "sql" | "backlinks", columns: [{ key, label, type, note: boolean }], rows: Json[][], total: number, truncated: boolean, view: PresetInfo["view"] } | { kind: "lineage", root, graph: LineageGraph }
 ```
 
-- `types`는 색인에 있는 모든 `type` 값과 그 개수다. 선언이 없는 타입은 `label`과 `profile_id`가 `null`이다.
-- `query`는 `TableService.query()`가 처리한다. MCP의 `query_table`(`04` 5.2)도 같은 함수를 쓰고 `limit`만 200 이하로 좁힌다. 필터는 AND로 묶는다. 연산자의 뜻은 `01` 3.3의 필터 식과 같다: `eq`는 `==`, `ne`는 `!=`, `lt`·`le`·`gt`·`ge`는 `<`·`<=`·`>`·`>=`, `contains`는 `contains`, `exists`는 `value: true`가 `is not empty`, `false`가 `is empty`다. `field`는 속성 키 또는 `name`이다. 타입에 맞지 않는 연산은 422다.
+- `types`는 색인에 있는 모든 `type` 값과 그 개수다. 선언이 없는 타입은 `label`과 `profile_id`가 `null`이다. 코어의 예약 타입(`ppt_import`, `ppt_knowledge` 등)도 여기에 나오고 `query`로 조회된다.
+- `query`는 `TableService.query()`가 처리한다. MCP의 `query_table`(`04` 5.2)도 같은 함수를 쓰고 `limit`만 200 이하로 좁힌다. 필터는 AND로 묶는다. 연산자의 뜻은 `01` 3.3의 필터 식과 같다: `eq`는 `==`, `ne`는 `!=`, `lt`·`le`·`gt`·`ge`는 `<`·`<=`·`>`·`>=`, `contains`는 `contains`, `exists`는 `value: true`가 `is not empty`, `false`가 `is empty`다. 비교는 `backend/core/filter_expr.py`의 평가기가 하고 같은 문법을 따로 구현하지 않는다. `field`는 속성 키 또는 `name`이다. 타입에 맞지 않는 연산은 422다.
 - `columns`의 기본값은 그 타입의 선언 필드에 선언 없는 키를 처음 나온 순서로 더한 것이다. `type: null`이면 모든 노트가 대상이고 기본 열은 없다. `values`의 값은 `02` 2.2의 `value`와 같다(링크는 대괄호 포함). 화면의 다중 필터, 정렬, 그룹은 받은 행에 대해 `06`이 한다.
 - 프리셋 실행의 `note` 파라미터는 노트 이름이나 경로를 받는다. `rows`는 `columns` 순서의 배열이다. `note: true`인 열의 셀은 `{name, path: string | null}` 객체이고 나머지 셀은 스칼라 또는 배열이다. 행 수와 시간의 한도는 `01` 6장의 값이다.
 
@@ -367,9 +370,9 @@ LineageGraph = { profile_id, columns: [{ type, label: LocalizedText }], nodes: L
 LineageNode = { path, name, type, title, status: string | null, color: "1" | "2" | "3" | "4" | "5" | "6" | null, column: number }
 ```
 
-- 그래프는 요청마다 색인에서 계산한다(D-22). 엣지는 활성 프로파일의 `parent_link_fields`(D-07)와 코어가 더하는 `ppt_import` 엣지(`01` 5장)이고 `source`가 부모, `target`이 자식의 경로다. `LineageService`가 계산하고 MCP의 `get_lineage`(`04` 5.2)도 같은 서비스를 쓴다.
+- 그래프는 요청마다 색인에서 계산한다(D-22). 엣지는 `ProfileRegistry.lineage_edges()`(`01` 1.2)가 준 활성 프로파일의 `parent_link_fields`(D-07)와 코어가 더하는 `ppt_import` 엣지(`01` 5장)이고 `source`가 부모, `target`이 자식의 경로다. `LineageService`가 계산하고 MCP의 `get_lineage`(`04` 5.2)도 같은 서비스를 쓴다.
 - `columns`는 `lineage_chain`의 순서이고 `ppt_import`는 마지막 열 뒤에 온다. `color`는 엔티티의 `status_colors`에서 온다.
-- `types`, `statuses`, `q`(이름의 부분 일치)는 노드를 거르고 양 끝이 남은 엣지만 남긴다. `root`가 있으면 그 노트에서 `direction`으로 `depth`까지 간 부분 그래프에 같은 필터를 건다. 노드는 2,000개에서 자른다. `trace`의 `ancestors`와 `descendants`는 노드 클릭 때 강조할 경로 목록이다. (검토 필요)
+- `types`, `statuses`, `q`(이름의 부분 일치)는 노드를 거르고 양 끝이 남은 엣지만 남긴다. 값의 비교는 3.8과 같은 `filter_expr.py`의 평가기를 쓴다(`01` 3.3). `root`가 있으면 그 노트에서 `direction`으로 `depth`까지 간 부분 그래프에 같은 필터를 건다. 노드는 2,000개에서 자른다. `trace`의 `ancestors`와 `descendants`는 노드 클릭 때 강조할 경로 목록이다. (검토 필요)
 
 ### 3.10 캔버스 (`canvas.py`, 5장)
 
@@ -424,11 +427,12 @@ ProfileInfo = { id, name: LocalizedText, description: LocalizedText | null, sour
 PluginTrust = { profile_id, trust: ProfileInfo["trust"], confirmed_at: string | null, files: [{ path, size: number, sha256 }] }
 ```
 
-- `profile`은 `ProfileSnapshot`(`01` 2장의 모델)을 JSON으로 낸 것이고 유효하지 않은 프로파일은 `null`이다. 화면은 여기서 엔티티, 필드, `lineage_chain`, `status_colors`를 읽는다.
+- `profile`은 `ProfileSnapshot`(`01` 2장의 모델)을 JSON으로 낸 것이고 유효하지 않은 프로파일은 `null`이다. 화면은 여기서 엔티티, 필드, `lineage_chain`, `status_colors`를 읽는다. 키 이름은 `01` 2장의 표 그대로이고(`model_dump(mode="json")`, `01` 1.2) `entities`는 타입 이름을 키로 한 맵이다. 그래서 `profile.entities[<type>].status_colors`와 `profile.analysis.{entity, state_field, pending_value, quality_field}`로 읽는다.
+- 이 절의 경로는 `ProfileRegistry`의 관리 함수(`01` 1.2)를 부른다: `clone`은 `clone()`, `files`는 `list_files()`, `file`의 GET과 PUT은 `read_file()`과 `save_file()`, `validate`는 `validate()`, `plugins`는 `trust_status()`, `trust`는 `confirm_trust()`, `reload`는 `reload()`다.
 - 파일의 내용을 읽고 쓰는 대상은 `profile.yaml`과 `templates/<이름>.knap.md`뿐이다(`01` 11장). `plugins/*.py`는 `files`와 `plugins` 목록에만 나오고 내용 요청은 403 `file_not_editable`이다. 내장 프로파일은 읽기만 되고 쓰기는 403 `profile_read_only`다. 그 밖의 `path`는 422다.
 - `PUT`은 `01` 1.2의 1·2단계 검증을 통과해야 저장한다. 실패하면 파일은 그대로다. 저장 뒤 레지스트리를 다시 읽고, 필드 타입 선언이 달라졌으면 색인을 다시 만든다. `validate`의 `files`는 저장하지 않은 초안이고 디스크의 파일 대신 그 내용으로 검증한다.
 - **활성 전환**: 대상이 `plugins/`에 `.py`가 있는 사용자 프로파일이고 `trust`가 `required`이면 409 `plugin_trust_required`와 파일 목록(`path`, `size`, `sha256`)을 돌려준다. 화면이 목록을 보여 주고 확인받아 `trust`를 부른 뒤 다시 전환한다. 취소하면 아무것도 바뀌지 않는다(`01` 11장).
-- `trust`의 `files`는 화면에 보여 준 목록이다. 디스크의 현재 목록이나 해시와 하나라도 다르면 기록하지 않고 409 `plugin_files_changed`와 현재 목록을 돌려준다. 확인한 것과 실행되는 것이 같아야 하기 때문이다.
+- `trust`의 `files`는 화면에 보여 준 목록이다. 디스크의 현재 목록이나 해시와 하나라도 다르면 신뢰 기록(`/data/state/plugin_trust.json`, `02` 8.2)에 적지 않고 409 `plugin_files_changed`와 현재 목록을 돌려준다. 확인한 것과 실행되는 것이 같아야 하기 때문이다.
 - 전환은 `vault.yaml`의 `active_profile`만 바꾸고 볼트의 노트를 건드리지 않는다(`01` 12장). 색인 재구축이 시작되어 응답의 `status.index`는 `building`이고, 끝나면 WebSocket의 `status.changed`가 알린다. 그동안 색인을 읽는 경로는 503 `index_not_ready`다(1.7). `reload`는 사용자가 호스트에서 프로파일 폴더를 넣거나 고친 뒤에 누른다.
 
 ### 3.13 Git (`git.py`)
@@ -449,6 +453,7 @@ RollbackResult = { batch_id, commit: string | null, reverted: string[], skipped:
 
 - `sha`는 `^[0-9a-f]{7,40}$`만 받는다. `patch`는 unified diff 텍스트이고 1 MiB에서 자른다. 화면은 평문으로 그린다.
 - `preview`는 쓰지 않고 `02` 7.4의 표대로 분류만 한다. 실행은 배치 뮤텍스 안에서 끝까지 하고 200으로 답한다. `conflicts`는 사람이 고쳐서 건드리지 않은 파일이고 강제로 되돌리는 옵션은 없다. `reason`은 `02` 7.4의 값(`already_gone`, `already_reverted`, `modified_after_batch`, `missing`, `unsupported_change`)이다.
+- 배치 커밋과 롤백 커밋은 Git이 추적하는 경로만 담는다(`02` 7.3). Git에서 제외된 첨부(슬라이드 PNG, 분석 플롯)는 `files`와 `reverted`에 나오지 않는다. 제외된 경로만 쓴 배치는 커밋이 없어서 스냅샷 목록에 없고, 그 `batch_id`의 `preview`와 롤백은 409 `rollback_not_applicable`이다.
 - `remotes`는 이름만이다(2.5). `ahead`는 `upstream`이 있을 때 로컬 참조만으로 센 값이고 fetch는 하지 않는다. push 경로는 없다. 화면은 명령을 안내만 한다.
 
 ### 3.14 점검, PPT, 가드레일, 알림, 설정 (`audit.py`, `ppt.py`, `guardrails.py`, `notifications.py`, `settings.py`)
@@ -474,7 +479,7 @@ Settings = { claude: ClaudeStatus, mcp: { http_path: "/mcp", snippets: [{ id: "c
 - `rules`는 `EffectivePolicy.describe()`(`02` 3.4)의 결과다: 읽기 전용 루트, 펼친 패턴별 허용 연산, 보호 클래스. `audit-log`는 `AuditLog.tail()`(`02` 5장)의 인자와 레코드를 그대로 쓴다. `rules.yaml`이나 감사 로그를 고치거나 지우는 경로는 없다.
 - 알림의 종류, `params`, 저장된 동작은 `03` 8장이 소유한다. `confirm`은 본문을 받지 않는다. 실행할 동작은 알림을 만들 때 서버가 저장한 것이고 클라이언트가 고르거나 바꿀 수 없다. `actions`에 `confirm`이 없는 알림은 422 `no_action`이다. 면제할 수 없는 조건이 남으면 200이고 알림은 `open`으로 남으며 이유는 `result`에 있다.
 - `generated_blocked`의 `confirm`은 `adopt_pending(pending_id, if_match=…)`이고 화면은 그 전에 `GET /api/pending/{pending_id}`로 차이를 보여 준다. `dismiss`는 `PendingStore.dismiss()`까지 부른다(`03` 8.2).
-- `snippets`는 `04` 5.5의 세 개다. 주소 자리에 `{origin}`을 두고 화면이 `window.location.origin`으로 바꾼다. `paths`는 화면 표시용 호스트 경로다(D-13). `raw`와 `ppt_watch`는 3.1의 `roots[].host_display`와 같은 값이다. 설정을 바꾸는 경로는 없다(`04` 1.2).
+- `snippets`는 `04` 5.5의 세 개다. 주소 자리에 `{origin}`을 두고 화면이 `window.location.origin`으로 바꾼다. `paths`의 네 값은 `VAULT_HOST_PATH`, `RAW_DATA_HOST_PATH`, `PPT_WATCH_HOST_PATH`, `USER_PROFILES_HOST_PATH`다(D-13, `07` 2장). `.env`에 적힌 문자열 그대로라서 상대 경로일 수 있고 화면은 받은 대로 보여 준다. 변수가 없으면(로컬 실행) 그 폴더의 절대 경로다. `raw`와 `ppt_watch`는 3.1의 `roots[].host_display`와 같은 값이다. 설정을 바꾸는 경로는 없다(`04` 1.2).
 
 ## 4. WebSocket
 
@@ -554,7 +559,7 @@ def build_lineage_canvas(graph: LineageGraph, positions: Mapping[str, Box] | Non
 - `json_equal`은 객체의 키 순서를 무시하고, 배열은 순서대로 비교하고, 숫자는 수치로 비교한다(`100`과 `100.0`은 같다). 불리언은 숫자와 같지 않다(Python의 `True == 1`을 쓰지 않는다).
 - 이 단계 때문에 브라우저가 정수 모양의 키를 앞으로 옮기거나 `100.0`을 `100`으로 보내도 손대지 않은 요소는 디스크 그대로 남는다. 편집 없이 저장하면 쓰기가 일어나지 않는 것과 노드 하나를 옮기면 한 줄만 바뀌는 것을 이 규칙의 시험 구현으로 확인했다.
 
-직렬화는 Obsidian이 쓰는 배치를 따른다. 공식 `sample.canvas`를 읽어 다시 쓰면 바이트가 같다. 아래는 배치의 예시이고 `→`는 탭 문자다.
+직렬화는 Obsidian이 쓰는 배치를 따른다. 공식 샘플(`official-sample.canvas`)을 읽어 다시 쓰면 바이트가 같다. 아래는 배치의 예시이고 `→`는 탭 문자다.
 
 ```text
 {
@@ -585,4 +590,4 @@ def build_lineage_canvas(graph: LineageGraph, positions: Mapping[str, Box] | Non
 8. **경로**: `path`가 없으면 활성 프로파일의 `{dashboards}/Lineage_<YYYYMMDD-HHMMSS>.canvas`다. 5.2의 새 파일 규칙으로 검증한 뒤 `write_canvas(path, text)`로 배타 생성한다. 이미 있으면 409 `note_exists`다.
 9. `missing`(끊긴 부모 링크)은 노드로 만들지 않는다. 저장한 파일은 그 시점의 보드이고 노트가 바뀌어도 따라가지 않는다. 캔버스를 편집해도 노트의 frontmatter는 바뀌지 않는다.
 
-테스트(`backend/tests/test_jsoncanvas.py`): 픽스처는 공식 `sample.canvas`와 조사의 `canvas_cases.json`(유효 22건, 무효 34건)을 `backend/tests/data/canvas/`로 옮긴 것이다. `test_dumps_official_sample_byte_identical`, `test_dumps_empty_document_and_empty_arrays`, `test_loads_rejects_duplicate_keys_and_nan`, `test_save_noop_after_browser_roundtrip_writes_nothing`(키 순서와 `100.0` → `100`이 바뀐 요청), `test_save_moved_node_changes_exactly_one_line`, `test_save_preserves_unknown_node_type_and_unknown_keys_at_three_levels`, `test_save_does_not_materialise_defaults`, `test_save_new_violation_rejected_and_preexisting_violation_carried`, `test_save_stale_if_match_returns_409_with_current_document`, `test_read_file_node_outside_vault_is_missing_and_not_opened`, `test_export_lineage_is_schema_valid_with_deterministic_ids`, `test_export_lineage_uses_given_positions_or_falls_back_entirely`, `test_export_lineage_existing_path_returns_409`.
+테스트(`backend/tests/test_jsoncanvas.py`): 픽스처는 `backend/tests/data/canvas/official-sample.canvas`(JSON Canvas 공식 샘플)와 `backend/tests/data/canvas/canvas_cases.json`(유효 22건, 무효 34건)이고 조사의 파일을 옮긴 것이다. 이름과 위치는 `07` 5.3이 소유하고 vitest도 같은 파일을 읽는다. `test_dumps_official_sample_byte_identical`, `test_dumps_empty_document_and_empty_arrays`, `test_loads_rejects_duplicate_keys_and_nan`, `test_save_noop_after_browser_roundtrip_writes_nothing`(키 순서와 `100.0` → `100`이 바뀐 요청), `test_save_moved_node_changes_exactly_one_line`, `test_save_preserves_unknown_node_type_and_unknown_keys_at_three_levels`, `test_save_does_not_materialise_defaults`, `test_save_new_violation_rejected_and_preexisting_violation_carried`, `test_save_stale_if_match_returns_409_with_current_document`, `test_read_file_node_outside_vault_is_missing_and_not_opened`, `test_export_lineage_is_schema_valid_with_deterministic_ids`, `test_export_lineage_uses_given_positions_or_falls_back_entirely`, `test_export_lineage_existing_path_returns_409`.

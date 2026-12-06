@@ -36,7 +36,7 @@ class WorkerSupervisor:
 | `analyze` | 노트 경로 | 분석 스캔, `05` 3.7의 두 경로, 알림의 확인 | `{outcome, error_code, quality, batch_id}`(3.3) |
 | `ppt_import` | `source_path` | 안정화 관문, 폴더 대조, 알림의 확인 | `{outcome: "imported" \| "unchanged" \| "failed", path, slides_rendered, error_code}` |
 | `ppt_rescan` | 빈 문자열 | "PPT 폴더 재스캔" 버튼 | `{scanned, queued}`. 파일마다 `ppt_import`를 넣는다 |
-| `knowledge_sync` | `source_path` 또는 빈 문자열(전체) | 틱, 승인·거절, 색인 변경, 가져오기 완료 | `{decks, written: [path], invalidated}` |
+| `knowledge_sync` | `source_path` 또는 빈 문자열(전체) | 틱, 승인·거절·연결 해제, 색인 변경, 가져오기 완료 | `{decks, written: [path], invalidated}` |
 | `track_b` | `source_path` | 가져오기 완료(자동), "추천 실행", 알림의 확인 | `{track_b: "done" \| "incomplete" \| "disabled", created}` |
 | `vault_audit` | 보고서 날짜 | 주간 예정, "주간 점검 즉시 실행" | `{path, written: boolean, summary: AuditSummary}` |
 | `analysis_scan` | 빈 문자열 | 틱, 분석 대상 노트의 색인 변경 | `null`. 판정을 통과한 노트마다 `analyze`를 넣는다 |
@@ -57,7 +57,7 @@ class WorkerSupervisor:
 ### 1.2 Git 큐와의 관계
 
 - 워커는 `git`을 부르지 않고 볼트 파일을 직접 열어 쓰지 않는다. 쓰기는 `VaultWriter.batch(origin, origin_detail, action)` 하나로만 한다(D-03).
-- 작업 하나는 계산 단계(렌더링, 플러그인, `soffice`, Claude)를 모두 끝낸 뒤 배치를 한 번 연다(`02` 6.2). 작업 하나가 만드는 커밋은 많아야 `[agent-snapshot]` 하나와 `[agent]` 하나다(D-10). `origin_detail`이 달라야 하는 `track_b`(5.4)만 배치를 둘 연다.
+- 작업 하나는 계산 단계(렌더링, 플러그인, `soffice`, Claude)를 모두 끝낸 뒤 배치를 한 번 연다(`02` 6.2). 작업 하나가 만드는 커밋은 많아야 `[agent-snapshot]` 하나와 `[agent]` 하나다(D-10). `origin_detail`이 달라야 하는 `track_b`(5.4)만 배치를 둘 연다. Git이 제외하는 첨부(슬라이드 PNG, 분석 플롯)는 `[agent]` 커밋에 들어가지 않고 롤백도 되돌리지 않는다. 그런 첨부만 쓴 배치(4.6의 막힌 덮어쓰기)는 커밋 없이 정상으로 끝나고, 스냅샷 목록에 없어 롤백 대상이 아니다(`02` 7.3, 7.4).
 - 결과가 디스크와 같으면 `VaultWriter`가 쓰지 않으므로(`02` 4장) 60초 틱은 바뀐 것이 없을 때 커밋을 만들지 않는다. 그래서 생성 노트의 내용은 입력만의 함수여야 하고, 현재 시각을 넣지 않는다.
 - 배치가 `writes_suspended`나 `SnapshotFailedError`로 거부되면 작업은 `suspended`로 끝나고, `priority` 1 작업은 `VaultStatus`가 정상으로 돌아올 때까지 큐에 넣지 않는다. 알림은 `VaultWriter`가 올린다(8.2).
 - 비용이 드는 계산 전에 `VaultWriter.is_held(path)`를 본다. 보류가 걸려 있으면 `agent` 작업은 건너뛰고 `human_triggered` 작업은 진행한다(`02` 7.4). `WriteConflictError`는 다시 읽어 3회까지 재시도한다(`02` 6.4).
@@ -65,15 +65,15 @@ class WorkerSupervisor:
 
 ### 1.3 종료와 프로파일 전환
 
-- **종료**: 새 작업을 받지 않고 틱과 옵저버를 멈춘다. 실행 중인 작업은 `grace_s`(20초)까지 기다린다. 열린 배치는 커밋까지 끝낸다. 시간이 지나면 자식 프로세스 그룹을 종료하고 작업을 버린다. 큐에 남은 작업은 저장하지 않는다. 처리 상태가 볼트 파일에 있으므로(D-02) 다음 기동의 첫 틱이 같은 일을 다시 찾는다.
+- **종료**: 새 작업을 받지 않고 틱과 옵저버를 멈춘다. 실행 중인 작업은 `grace_s`(20초)까지 기다린다(compose의 `stop_grace_period: 30s`가 이 시간을 덮는다, `07` 4.2). 열린 배치는 커밋까지 끝낸다. 시간이 지나면 자식 프로세스 그룹을 종료하고 작업을 버린다. 큐에 남은 작업은 저장하지 않는다. 처리 상태가 볼트 파일에 있으므로(D-02) 다음 기동의 첫 틱이 같은 일을 다시 찾는다.
 - **활성 프로파일 전환**: `ProfileRegistry.set_active()` 뒤에 `on_profile_changed()`가 불린다. 실행 중인 작업은 시작할 때 받은 프로파일 스냅샷으로 끝낸다(`01` 1.2). 큐의 `priority` 1 작업은 버린다. 색인 재구축이 끝나면(`index: ready`) 첫 틱을 다시 실행한다. 볼트 파일은 전환 때문에 바뀌지 않는다. 이미 만든 가져오기 노트, 후보, 지식 노트는 그대로 동기화되고, 분석 스캔과 점검 대상, 새 PPT의 대상 배정만 새 프로파일을 따른다.
 
 ### 1.4 자식 프로세스 공통 규칙
 
-모든 외부 도구는 `backend/core/proc.py`의 `run_tool(argv, *, stdin: bytes | None = None, timeout_s: float, cwd: Path | None = None, extra_env: Mapping[str, str] | None = None) -> ToolResult(returncode, stdout, stderr, duration_s)`로만 띄운다. `git`만 `02` 7.1의 자체 규칙을 쓴다.
+모든 외부 도구는 `backend/core/proc.py`의 `run_tool(argv, *, stdin: bytes | None = None, timeout_s: float, cwd: Path | None = None, extra_env: Mapping[str, str] | None = None) -> ToolResult(returncode, stdout, stderr, duration_s)`로만 띄운다. `stdout`과 `stderr`는 bytes다. 0이 아닌 종료 코드는 예외가 아니라 결과이고 호출자가 `returncode`를 본다. `git`만 `02` 7.1의 자체 규칙을 쓴다.
 
-- 인자 배열로만 실행하고 셸을 쓰지 않는다. `start_new_session=True`로 띄우고, 시간이 지나면 프로세스 그룹에 SIGTERM, 2초 뒤 SIGKILL을 보낸 뒤 `ToolTimeoutError`를 낸다. 실행 파일이 없으면 `ToolUnavailableError`다.
-- 환경은 허용 목록으로 새로 만든다: `PATH`, `HOME`·`XDG_CACHE_HOME`·`MPLCONFIGDIR`(`<STATE_PATH>/home` 아래), `LANG`·`LC_ALL`(`C.UTF-8`), `TZ`, `NO_COLOR=1`, 그리고 `extra_env`. API 키를 포함한 다른 변수는 넘기지 않는다(`04` 6장).
+- 인자 배열로만 실행하고 셸을 쓰지 않는다. `start_new_session=True`로 띄우고, 시간이 지나면 프로세스 그룹에 SIGTERM, 2초 뒤 SIGKILL을 보낸 뒤 `ToolTimeoutError`(그때까지의 `stdout`, `stderr` 포함)를 낸다. 실행 파일이 없거나 실행할 수 없으면 `ToolUnavailableError`다. 예외는 이 둘뿐이고 둘 다 `ToolError`의 하위 클래스다.
+- 환경은 허용 목록으로 새로 만든다: `PATH`, `HOME`(`<STATE_PATH>/home`), `XDG_CACHE_HOME`(그 아래 `.cache`), `MPLCONFIGDIR`(그 아래 `.matplotlib`), `LANG`·`LC_ALL`(`C.UTF-8`), `TZ`, `NO_COLOR=1`, 그리고 `extra_env`. API 키를 포함한 다른 변수는 넘기지 않는다(`04` 6장). 앱은 기동할 때 `configure_tool_home(state_path)`를 한 번 불러 `HOME`의 위치를 정하고, 세 폴더는 없으면 실행 직전에 만든다. 테스트는 autouse 픽스처가 임시 폴더로 정한다(`backend/tests/conftest.py`).
 - 사용자 문자열(파일 이름, 제목, CSV 값)은 argv에 넣지 않고 표준 입력의 JSON이나 서버가 정한 ASCII 이름의 임시 파일로 넘긴다. 유일한 예외는 검증을 마친 URL이고 `--base-url=<url>`처럼 `=` 형식으로 넘긴다.
 
 | 도구 | 실행 파일 | 임시 폴더(`<STATE_PATH>` 아래) | 시간 제한 |
@@ -84,7 +84,7 @@ class WorkerSupervisor:
 | pdftoppm | `pdftoppm` | `tmp/ppt/<job_id>/` | 60초 (검토 필요) |
 | 분석 플러그인 | `sys.executable -m backend.plugin_runner <job_dir>` | `tmp/analysis/<job_id>/` | `analysis_plugins[].timeout_s` |
 
-기동할 때 한 번 `Capabilities{knap: bool, clip_bridge: bool, ppt_render: bool, reasons: dict[str, str]}`를 만든다. `knap`은 `--version`이 `0.6.0`일 때, `clip_bridge`는 `node`와 `backend/node_tools/node_modules/defuddle`가 있을 때, `ppt_render`는 `soffice`와 `pdftoppm`이 있고 `soffice --version`이 10초 안에 0으로 끝날 때 참이다. 거짓인 항목은 `reasons`에 이유를 적고 `05` 3.1이 그대로 싣는다.
+기동할 때 한 번 `Capabilities{knap: bool, clip_bridge: bool, ppt_render: bool, reasons: dict[str, str]}`를 만든다. `knap`은 `--version`이 `0.6.0`일 때(프런트엔드의 `knap/codemirror`도 같은 버전으로 고정한다, `06` 1.1), `clip_bridge`는 `node`와 `backend/node_tools/node_modules/defuddle`가 있을 때, `ppt_render`는 `soffice`와 `pdftoppm`이 있고 `soffice --version`이 10초 안에 0으로 끝날 때 참이다. 거짓인 항목은 `reasons`에 이유를 적고 `05` 3.1이 그대로 싣는다.
 
 ## 2. KnapRunner와 노트 생성
 
@@ -114,7 +114,7 @@ def check_rendered(text: str, *, note_type: str, expected: Mapping[str, JsonValu
 
 - 쓰지 않는 옵션: `-o`, `--overwrite`, `--filename`, `--set`, `--data-json`, `--template`, `--dry-run`. 파일 이름은 Python이 만들고 스테이징 파일은 knap의 기본 이름(`<레코드 번호>.md`)을 쓴다. `--dry-run` 대신 스테이징 폴더에 실제로 렌더한다. 같은 검증을 하면서 결과물을 다시 파싱할 수 있기 때문이다.
 - 표준 입력은 `json.dumps(v, ensure_ascii=False, allow_nan=False)`의 UTF-8이고, 출력은 엄격한 UTF-8로 디코딩한다. 빈 배열로는 `batch`를 부르지 않는다(knap이 오류를 낸다).
-- 템플릿 경로는 서버가 정한다. 엔티티면 `<프로파일 폴더>/templates/<entity.template>`, 코어 타입이면 `backend/core_templates/<type>.knap.md`다. 요청 문자열로 경로를 만들지 않고 볼트의 `{templates}` 폴더를 읽지 않는다.
+- 템플릿 경로는 서버가 정한다. 엔티티면 `<프로파일 폴더>/templates/<entity.template>`, 코어 타입이면 `backend/core_templates/<type>.knap.md`다(`ppt_import`, `ppt_link_candidate`, `ppt_knowledge`, `web_clip`, `weekly_audit` 다섯 개). 요청 문자열로 경로를 만들지 않고 볼트의 `{templates}` 폴더를 읽지 않는다.
 - 시각은 `today`, `now` 변수로 넘긴다(`01` 3.1). 템플릿의 `"now" | date`는 금지하고 CI가 템플릿에서 그 문자열을 찾으면 실패한다.
 - 표준 오류는 한 줄 정규식 `^(?P<source>.+?):(?P<line>\d+):(?P<column>\d+): (?P<severity>error|warning) (?P<code>[A-Z_]+)(?: \((?P<filter>[^)]+)\))?: (?P<message>.*)$`로 읽고, `source`의 `record (\d+)`가 일괄 처리의 레코드 번호다. `knap: `로 시작하는 줄은 CLI 오류다.
 
@@ -144,7 +144,7 @@ Quick-Capture와 `quick_actions`의 `create`가 쓴다(`05` 3.4의 `preview`와 
 4. `KnapRunner.render()`, `check_rendered()`(`expected`는 2의 필드 값, `allowed_keys`는 엔티티의 필드 키), `fill_required()`(`02` 10.2)를 이 순서로 부른다. 필수 표기는 렌더한 텍스트에 한다. 대상은 `required_fields`와 조건이 참인 `required_when` 필드이고, `link`와 `link_list`도 `[[ ]]`로 감싸지 않은 따옴표 문자열 `"⟦?⟧"`로 채운다. 엔티티의 폴더가 어느 경로 클래스든(`{literature}`, `{projects}` 포함) 같다.
 5. 배타 생성한다. 필수 필드가 비어 있어도 거부하지 않고 `⟦?⟧`로 저장하며 채운 키를 `filled_keys`로 알린다. 파일 이름 토큰의 필드가 빈 경우만 422 `name_token_missing`이다(`01` 4장). 응답은 `{path, sha256, filled_keys, auto_filled, warnings}`이고 이름이 겹치면 409 `name_conflict`다. 미리보기(`preview`)는 4까지만 하고 쓰지 않는다.
 
-`quick_actions`의 `patch`(소자 상태 변경)는 knap을 거치지 않는다. 폼 값을 타입 변환한 뒤 `WriteBatch.patch_frontmatter(path, changes, if_match=…)`를 `human_edit`으로 부르고, 선언한 `fields`의 줄만 바뀐다.
+`quick_actions`의 `patch`(소자 상태 변경)는 knap을 거치지 않는다. 폼 값을 타입 변환한 뒤 `WriteBatch.patch_frontmatter(path, changes, if_match=…)`를 `human_edit`으로 부르고, 선언한 `fields`의 줄만 바뀐다. 이 경로에서는 `fill_required()`가 불리지 않으므로 호출자가 필수 표기를 한다. 패치를 적용한 뒤의 값으로 `ProfileRegistry.required_keys(type, values)`(`01` 1.2)를 구하고, 그 가운데 폼의 `fields`에 있으면서 빈 값인 키는 `changes`에 `"⟦?⟧"`(목록은 한 항목)로 넣어 응답의 `filled_keys`에 담는다(`01` 3.2의 3). 예를 들어 `status: dead`를 고르고 `required_when`이 걸린 `death_cause`를 비우면 `death_cause: "⟦?⟧"`가 함께 쓰인다. `preview`는 같은 계산을 하되 쓰지 않는다.
 
 ### 2.3 일괄 가져오기 흐름
 
@@ -163,12 +163,12 @@ def commit(self, job_id: str, *, skip_invalid: bool = False) -> BatchCommitResul
 2. **파싱**: CSV는 Python `csv`로 읽는다(UTF-8, BOM 허용, 쉼표 구분, 첫 행이 헤더). JSON은 객체의 배열이다. CSL-JSON은 `id`, `title`, `author[].family`·`given`, `issued.date-parts`, `container-title`, `DOI`, `URL`을 읽는다. BibTeX는 `backend/core/bibtex.py`의 자체 파서로 읽는다. 중괄호 중첩과 따옴표 값을 처리하고 `@string`, `@comment`, `@preamble`은 건너뛰며 LaTeX 명령은 바깥 중괄호만 벗긴다. (검토 필요)
 3. **헤더 매핑**(CSV, JSON): `column_map`(`{원본 열: 필드 키 | null}`)이 있으면 그것을 쓴다. 없으면 헤더가 필드의 `key`와 같거나 NFC와 casefold를 적용한 `label`(한국어, 영어)과 같은 열을 대응시킨다. `name`은 `filename_template`이 없는 엔티티의 노트 이름 열이다. 대응되지 않는 열은 `ignored_columns`에 담는다. 두 열이 한 필드에 대응되면 `duplicate_column`으로 전체를 거부한다. `owner`가 `plugin`·`system`인 필드의 열은 무시한다. 수치 출력 필드는 플러그인만 쓴다(D-05). 문헌 가져오기의 `system` 필드는 BibTeX·CSL 변환 코드가 채우고 citekey는 `01` 8.3의 규칙으로 정한다.
 4. **타입 변환**(행마다, 실패는 그 행의 오류): `number`는 `int()`·`float()`가 되고 유한해야 한다(`bad_number`). `date`는 `YYYY-MM-DD`만(`bad_date`), `datetime`은 `02` 2.2의 형식만 받는다. `bool`은 `true`, `false`, `1`, `0`이다(`bad_bool`). `enum`은 허용 값과 정확히 같아야 한다(`enum_violation`). `link`는 `[[ ]]`를 벗긴 이름이 `link_to` 타입의 노트로 해석되어야 한다(`unknown_link_target`). `link_list`와 `list`는 `;`로 나눈다. `path`는 `02` 1.2의 문법 오류만 행 오류로 보고(`bad_path`) 파일이 없는 것은 경고다. 빈 셀에는 `default`와 `default_query`를 적용한다.
-5. **이름과 충돌**: `01` 4장으로 이름을 만든다. `{seq}`는 범위마다 색인의 현재 최댓값 다음부터 행 순서대로 예측한다. 토큰이 비면 `name_token_missing`, 규칙에 어긋나면 `invalid_name`·`name_pattern_mismatch`다. 볼트의 노트나 같은 업로드의 다른 행과 겹치면 그 행은 `conflict`(`name_conflict`, `duplicate_in_upload`)다.
+5. **이름과 충돌**: `01` 4장으로 이름을 만든다. `{seq}`는 범위마다 `VaultWriter.peek_sequence(scope)`(`02` 10.3)가 준 번호부터 행 순서대로 예측한다. 토큰이 비면 `name_token_missing`, 규칙에 어긋나면 `invalid_name`·`name_pattern_mismatch`다. 볼트의 노트(`Indexer.find_by_name()`, `02` 9.6)나 같은 업로드의 다른 행과 겹치면 그 행은 `conflict`(`name_conflict`, `duplicate_in_upload`)다.
 6. **스테이징 렌더**: `ok`인 행만 `KnapRunner.batch()`로 `tmp/batch/<job_id>/out/`에 렌더하고 결과 파일마다 `check_rendered()`와 `fill_required()`를 적용한다. knap은 첫 실패 레코드만 알려 주므로, `KnapDataError`가 나면 그 `record`의 행을 `error`(`render_error`)로 표시하고 빼고 다시 실행한다. 10번을 넘으면 미리보기 전체가 `too_many_render_errors`다. (검토 필요)
 7. **미리보기**: `BatchPreview`를 돌려준다. 여기까지 볼트에는 아무것도 쓰지 않았다. 업로드, 열 대응, 스테이징 결과는 `tmp/batch/<job_id>/`에 두고 30분 뒤와 재시작 때 지운다. 이 `job_id`는 미리보기의 id이고 1.1의 `Job`이 아니다. (검토 필요)
 8. **확정**: 미리보기가 지워진 `job_id`면 `import_expired`다. `error`나 `conflict` 행이 있는데 `skip_invalid`가 거짓이면 `batch_has_errors`로 거부한다. 배치를 열고 `ok` 행을 순서대로 배타 생성한다. `{seq}`가 있는 행은 `create_with_sequence()`를 쓰고, 받은 번호가 예측과 같으면 스테이징 결과를, 다르면(그 사이 사람이 같은 범위에 노트를 만들었다) 그 행만 `KnapRunner.render()`로 다시 렌더한 결과를 돌려준다. `NoteExistsError`가 난 행은 `skipped`에 `name_conflict`로 담고 계속한다.
 
-**테스트**(실제 knap CLI, D-28): `test_render_missing_binary_raises_unavailable`, `test_render_template_error_carries_line_and_column`, `test_check_rendered_injected_decision_key_rejected`, `test_check_rendered_unquoted_wikilink_rejected`, `test_quick_capture_empty_required_writes_uncertain_marker`, `test_quick_capture_existing_name_returns_conflict_and_keeps_file`, `test_new_run_links_single_active_cooldown`, `test_batch_preview_writes_nothing_to_vault`, `test_batch_preview_reports_every_bad_row`, `test_batch_commit_is_one_batch_and_rolls_back_as_one`, `test_batch_commit_sequence_race_rerenders_row`, `test_batch_plugin_owned_column_ignored`, `test_core_templates_pass_knap_validate`, `test_templates_do_not_use_now_filter`.
+**테스트**(실제 knap CLI, D-28): `test_render_missing_binary_raises_unavailable`, `test_render_template_error_carries_line_and_column`, `test_check_rendered_injected_decision_key_rejected`, `test_check_rendered_unquoted_wikilink_rejected`, `test_quick_capture_empty_required_writes_uncertain_marker`, `test_quick_capture_existing_name_returns_conflict_and_keeps_file`, `test_quick_action_patch_empty_required_field_gets_uncertain_marker`, `test_new_run_links_single_active_cooldown`, `test_batch_preview_writes_nothing_to_vault`, `test_batch_preview_reports_every_bad_row`, `test_batch_commit_is_one_batch_and_rolls_back_as_one`, `test_batch_commit_sequence_race_rerenders_row`, `test_batch_plugin_owned_column_ignored`, `test_core_templates_pass_knap_validate`, `test_templates_do_not_use_now_filter`.
 
 ## 3. 측정 분석기
 
@@ -186,7 +186,7 @@ def commit(self, job_id: str, *, skip_invalid: bool = False) -> BatchCommitResul
 
 ### 3.2 실행 전 판정
 
-`precheck()`가 아래 표를 위에서부터 보고 `Verdict(plugin_id, error, conditions)`를 돌려준다. `error`는 실행할 수 없는 이유의 코드이고 `conditions`는 확인이 필요한 조건의 이름이다. 스캔의 "확인 요청"은 8.2의 알림이고 그 "확인 후 실행"이 `waive`에 이름을 넣어 다시 부른다. `precheck()`는 읽기만 하고 플러그인을 띄우지 않는다. 그래서 수동 실행은 `05` 3.7이 요청 안에서 `precheck()`를 부르고, `analyze()`가 실행 직전에 같은 판정을 다시 한다. `needs_path`는 면제할 수 없다.
+`precheck()`가 아래 표를 위에서부터 보고 `Verdict(plugin_id, error, conditions)`를 돌려준다. `error`는 실행할 수 없는 이유의 코드이고 `conditions`는 확인이 필요한 조건의 이름이다. 스캔의 "확인 요청"은 8.2의 알림이고 그 "확인 후 실행"이 `waive`에 이름을 넣어 다시 부른다. `precheck()`는 읽기만 하고 플러그인을 띄우지 않는다. 그래서 수동 실행은 `05` 3.7이 요청 안에서 `precheck()`를 부르고, `analyze()`가 실행 직전에 같은 판정을 다시 한다. `needs_path`는 면제할 수 없다. `rollback_hold`는 수동 실행에서 `error`도 `conditions`도 아니다. 사람이 되돌린 분석을 다시 돌리는 일이므로, 화면은 이 조건만 걸린 행의 "분석 실행"을 켜 두고 확인을 받은 뒤 보내며 `needs_path`가 걸린 행의 버튼은 끈다(`06` 9.4).
 
 | 조건(이름) | 스캔 | 수동 실행 |
 |---|---|---|
@@ -197,7 +197,7 @@ def commit(self, job_id: str, *, skip_invalid: bool = False) -> BatchCommitResul
 | 원본 경로 오류(`02` 1.2의 나머지 코드) | 실행하지 않고 경고 알림 `analysis_path_invalid` | `error`가 그 `raw_*` 코드 |
 | 필수 필드가 빈 값(`missing_conditions`) | 실행하지 않고 확인 요청 `analysis_missing_conditions` | `waive`에 있으면 진행 |
 | `state_field`가 `done_value`이거나 이 플러그인의 출력 필드에 값이 있음(`overwrite`) | 실행하지 않고 확인 요청 `analysis_overwrite` | `waive`에 있으면 진행. 재분석이 이 경로다 |
-| 롤백 보류가 걸린 경로(`rollback_hold`) | 건너뛴다 | 진행(성공하면 보류가 풀린다) |
+| 롤백 보류가 걸린 경로(`rollback_hold`) | 건너뛴다 | 진행(화면이 먼저 확인을 받는다. 성공하면 보류가 풀린다) |
 | 같은 노트 해시, 원본 서명, 플러그인 해시로 직전 실행이 실패 | 건너뛴다(같은 실패를 매분 되풀이하지 않는다) | 진행 |
 | 노트 파일이 10초 안에 바뀜 | 다음 주기로 미룬다(사람이 아직 쓰는 중이다) | 진행 (검토 필요) |
 
@@ -205,9 +205,9 @@ def commit(self, job_id: str, *, skip_invalid: bool = False) -> BatchCommitResul
 
 1. 노트를 읽어 파일 해시와 `properties`를 얻고 `resolve_external_path("raw", …)`로 원본을 연다.
 2. `tmp/analysis/<job_id>/`에 `request.json`(`plugin_file`, `plugins_dir`, `AnalysisContext`의 필드)과 빈 `out/`을 만든다.
-3. `python -m backend.plugin_runner <job_dir>`를 띄운다. 러너는 `plugins_dir`을 `sys.path` 맨 앞에 넣고 파일 경로로 모듈을 import해 `Plugin().run(ctx)`를 부른 뒤 `result.json`을 쓴다. 종료 코드는 0(결과 있음), 3(`PluginInputError`), 그 밖(예외)이다. 표준 출력은 해석하지 않고 끝 4,000자만 기록에 남긴다.
+3. `python -m backend.plugin_runner <job_dir>`를 띄운다. 러너는 `plugins_dir`을 `sys.path` 맨 앞에 넣고 파일 경로로 모듈을 import해 `Plugin().run(ctx)`를 부른 뒤 `result.json`을 쓴다. `plots`의 값은 `out/` 기준 파일 이름이다(`quicklook` → `quicklook.png`). 종료 코드는 0(결과 있음), 3(`PluginInputError`), 그 밖(예외)이다. 표준 출력은 해석하지 않고 끝 4,000자만 기록에 남긴다.
 4. 추가 환경은 `MPLBACKEND=Agg`, `OMP_NUM_THREADS=1`, `OPENBLAS_NUM_THREADS=1`, `MKL_NUM_THREADS=1`이다. 스레드 수를 고정하는 것은 결과를 결정론적으로 두기 위해서다. 시간 제한은 `timeout_s`이고, 프로세스별 메모리 한도는 걸지 않는다(`RLIMIT_AS`는 numpy의 가상 메모리 예약과 충돌한다). (검토 필요)
-5. `result.json`을 `01` 7.1의 표로 검증한다. `PluginInputError`, 예외, 시간 초과, 결과 전체를 버리는 경우는 노트를 바꾸지 않고 `analysis_failed` 알림을 올린다.
+5. `result.json`을 `01` 7.1의 표로 검증한다. 프로파일과 파일을 보지 않아도 되는 검사(품질 값, `check`의 사유, 숫자 타입, 플롯의 수와 이름)는 `backend/plugin_api.py`의 `AnalysisResult.shape_errors()`와 상수 `QUALITY_VALUES`, `PLOT_NAME_PATTERN`, `MAX_PLOTS`를 쓴다. `output_fields` 밖의 키와 플롯 파일(`out/` 안의 PNG이고 `MAX_PLOT_BYTES` 이하)은 분석기가 본다. `PluginInputError`, 예외, 시간 초과, 결과 전체를 버리는 경우는 노트를 바꾸지 않고 `analysis_failed` 알림을 올린다.
 6. 배치를 열어 노트를 다시 읽는다. `data_path_field`, `selector_field`, `state_field` 값이 1과 다르면 결과를 버린다(`stale_input`).
 7. 플롯을 `write_attachment()`로 쓴다(`Analysis_Plots` 아래는 교체 허용, `02` 6.1). 파일 이름은 `safe_filename(<노트 이름>).<플롯 이름>.png`이고 노트 이름이 들어가 볼트에서 유일하다.
 8. `patch_frontmatter()`로 아래 키만 바꾼다. 플롯을 먼저 쓰므로 "처리됨인데 플롯이 없는" 상태가 생기지 않는다.
@@ -318,7 +318,7 @@ Tc rises to 1.7 K at the magic angle.
 - `target`은 링크(계보의 PPT 근거 엣지가 된다, `01` 5장), `project`는 폴더 이름 문자열이다. `hidden_slides`는 숨김 슬라이드 번호의 목록, `slide_hashes`는 슬라이드 순서의 목록이고 항목은 `normalize_evidence(텍스트 + "\n" + 발표자 노트)`(`04` 2.4)의 SHA-256 앞 16자다.
 - 슬라이드 구역은 순서대로 숨김이면 `> [!note] 숨김 슬라이드`, `slides_rendered`가 참이면 이미지 임베드, `### 텍스트`, 발표자 노트가 있으면 같은 펜스 형식의 `### 발표자 노트`다. 본문의 제목 줄은 `title`이 아니라 덱 이름을 쓴다. 파일 이름의 `[[ ]]`가 링크가 되지 않는다.
 - 슬라이드 텍스트는 코드 펜스 안에만 넣는다. 펜스는 내용의 가장 긴 백틱 연속보다 하나 긴 백틱(최소 3개)이다. 슬라이드에 적힌 `#`, `[[링크]]`, `![[임베드]]`, 콜아웃, HTML이 노트의 구조나 그래프의 링크가 되지 않는다. 해석, 개념, 핵심 데이터 문장은 만들지 않는다.
-- `backend/core/ppt_format.py`의 `parse_import_note(text) -> ImportNote(frontmatter, slides: list[SlideSection(number, text, notes, hidden, image)])`가 이 형식을 읽는다. 지식 연결기, 승인 화면, 관련 슬라이드(`05` 3.2), Q&A 검색(`04` 3.1)이 이 함수만 쓴다. `04`의 `SlideInput.text`는 `text`와 `notes`를 줄바꿈으로 이은 것이다. 구역은 `^## Slide (\d{2,})$` 줄로 시작하고 `number`는 그 숫자의 정수다. 형식이 깨졌으면 `ImportNoteFormatError`이고 그 덱은 동기화에서 빠지며 점검이 보고한다.
+- `backend/core/ppt_format.py`의 `parse_import_note(text) -> ImportNote(frontmatter, slides: list[SlideSection(number, text, notes, hidden, image)])`가 이 형식을 읽는다. 지식 연결기, 승인 화면, 관련 슬라이드(`05` 3.2), Q&A 검색(`04` 3.1), MCP 읽기 계층(`04` 5.1)이 이 함수만 쓴다. `04`의 `SlideInput.text`는 `text`와 `notes`를 줄바꿈으로 이은 것이다. 구역은 `^## Slide (\d{2,})$` 줄로 시작하고 `number`는 그 숫자의 정수다. 화면의 슬라이드 인용 서랍도 같은 정규식으로 본문을 자르므로(`06` 6.7) 이 제목 형식을 바꾸면 함께 바꾼다. 형식이 깨졌으면 `ImportNoteFormatError`이고 그 덱은 동기화에서 빠지며 점검이 보고한다. Q&A는 그런 노트를 일반 노트로 발췌한다(`04` 3.1).
 
 ### 4.6 다시 가져오기와 실패
 
@@ -342,7 +342,7 @@ Tc rises to 1.7 K at the magic angle.
 | 항목 | 내용 |
 |---|---|
 | 모듈 | `backend/workers/knowledge_linker.py`의 `KnowledgeLinker.sync(source_path=None)`, `run_track_b(source_path, *, origin)`, `links_for(source_path) -> list[KnowledgeLink]` |
-| 트리거 | 60초 틱, 승인·거절 직후의 즉시 요청(`priority` 0, `05` 3.6), 후보나 가져오기 노트의 색인 변경, 수집기의 가져오기 완료, 승인 화면의 "추천 실행" 버튼(Track B) |
+| 트리거 | 60초 틱, 승인·거절·연결 해제 직후의 즉시 요청(`priority` 0, `05` 3.6), 후보나 가져오기 노트의 색인 변경, 수집기의 가져오기 완료, 승인 화면의 "추천 실행" 버튼(Track B) |
 | 입력 | `type: ppt_import` 노트(4.5의 파서), `type: ppt_link_candidate` 노트, `{literature}`와 `{concepts}`의 노트, `ClaudeService` |
 | 출력 | `{ppt_review}/<덱 이름>/…md`(후보), `{ppt_knowledge}/<덱 이름>.knowledge.md`(지식 노트) |
 | `WriteOrigin` | 동기화는 `agent`와 `worker:knowledge_linker`. Track B의 후보 생성은 `llm:track_b`이고 자동이면 `agent`, 사람이 깨웠으면 `human_triggered` |
@@ -360,7 +360,7 @@ Tc rises to 1.7 K at the magic angle.
 - 대상이 없거나 둘 이상이면(모호) 연결하지 않고 후보도 만들지 않는다. 건수만 작업 결과에 남긴다.
 - "문헌 노트"는 `ProfileRegistry.literature()`의 `import_entity` 타입 노트다. 연결 대상 이름은 같은 citekey의 `@<citekey>.md`가 있으면 `@<citekey>`, 없으면 `@<citekey>.import`다. 해석 노트가 나중에 생기면 다음 주기에 대상이 바뀐다.
 - 자동 연결은 파일로 저장하지 않고 동기화 때마다 가져오기 노트에서 다시 계산한다. 사람이 아닌 주체는 `decision: pending`이 아닌 후보를 만들 수 없기 때문이다(`02` 3.2).
-- **자동 연결의 해제**: 승인 화면의 "연결 해제"가 그 `(source_path, slide_number, target_note)`에 대해 `decision: rejected`, `link_method`가 원래 방식인 후보 파일을 `human_edit`으로 만든다(`origin_detail`은 `api:approvals.unlink`, 경로는 `05` 3.6의 `POST /api/approvals/unlink`). 사람의 생성이라 `decision: rejected`가 정책에 걸리지 않는다(`02` 3.2). 파일 이름과 키는 5.3과 같되 `reason`은 빈 문자열, `confidence`는 빈 값이고, 사람이 만든 파일이라 스탬프(`generated_by`, `body_sha256`)가 없다. 그래서 5.5의 무효화 패치는 스탬프가 있는 후보에만 한다. 같은 세 값의 `rejected` 후보가 있으면 자동 연결을 적용하지 않는다. 그 파일의 `decision`을 `approved`로 바꾸면 다시 적용된다.
+- **자동 연결의 해제**: 관련 슬라이드 패널의 "연결 해제"(`06` 6.2)가 그 `(source_path, slide_number, target_note)`에 대해 `decision: rejected`, `link_method`가 원래 방식인 후보 파일을 `human_edit`으로 만든다(`origin_detail`은 `api:approvals.unlink`, 경로는 `05` 3.6의 `POST /api/approvals/unlink`). 요청은 `source_path` 대신 가져오기 노트의 경로 `import_path`를 받고, 서버가 그 노트의 `source_path`로 `links_for()`에서 연결을 찾는다. 사람의 생성이라 `decision: rejected`가 정책에 걸리지 않는다(`02` 3.2). 파일 이름과 키는 5.3과 같되 `reason`은 빈 문자열, `confidence`는 빈 값이고, 사람이 만든 파일이라 스탬프(`generated_by`, `body_sha256`)가 없다. 그래서 5.5의 무효화 패치는 스탬프가 있는 후보에만 한다. 같은 세 값의 `rejected` 후보가 있으면 자동 연결을 적용하지 않는다. 이 후보는 승인 화면의 `rejected` 탭에 나오고, "다시 승인"으로 `decision`을 `approved`로 바꾸면 연결이 다시 적용된다.
 
 ### 5.3 후보 파일
 
@@ -411,7 +411,7 @@ body_sha256: "…(64자)"
 
 1. 색인에서 `ppt_import` 노트와 `ppt_link_candidate` 노트를 읽는다. 덱의 입력 지문은 가져오기 노트의 `sha256`, 그 덱 후보들의 `(path, sha256)` 목록, 노트 집합의 세대 번호다. 세대 번호는 연결기가 색인 구독에서 노트 생성·삭제와 문헌 노트 변경을 셀 때마다 올린다. 지문이 지난 주기와 같은 덱은 건너뛴다.
 2. **무효화**: `decision: pending`인 후보의 `slide_hash`가 가져오기 노트의 `slide_hashes[slide_number - 1]`과 다르거나 그 슬라이드가 없으면 `invalidated: true`로, 같으면 `false`로 맞춘다. 슬라이드 텍스트가 바뀐 후보만 다시 검토 대상이 된다. 판정이 후보에 적힌 해시만 보므로 중간에 멈췄다 다시 해도 결과가 같다.
-3. **적용 집합**을 만든다: Track A의 자동 연결(5.2의 해제 규칙 적용)과, `decision: approved`이고 `target_note`가 노트 하나로 해석되는 후보다. `pending`과 `rejected`는 넣지 않는다. `approved`였다가 `rejected`가 된 후보는 이 단계에서 빠지므로 다음 주기에 연결이 풀린다. 파일을 지우지 않는다.
+3. **적용 집합**을 만든다: Track A의 자동 연결(5.2의 해제 규칙 적용)과, `decision: approved`이고 `target_note`가 노트 하나로 해석되는 후보다. `pending`과 `rejected`는 넣지 않는다. 같은 `(slide_number, target_note)`에 자동 연결과 승인된 후보가 함께 있으면(해제했다가 다시 승인한 경우) 연결 하나로 합치고 `candidate_path`는 그 후보다. `approved`였다가 `rejected`가 된 후보는 이 단계에서 빠지므로 다음 주기에 연결이 풀린다. 파일을 지우지 않는다.
 4. `approved` 후보의 `slide_hash`가 현재와 다르면 연결은 유지하고 `stale`로 표시한다. 승인은 사람의 결정이므로 워커가 뒤집지 않고, 지식 노트와 주간 점검에 "근거 슬라이드가 바뀜"으로 보인다.
 5. `backend/core_templates/ppt_knowledge.knap.md`로 지식 노트를 렌더해 `write_generated()`로 쓴다. 연결이 하나도 없어도 노트는 둔다. 결과가 같으면 쓰이지 않는다.
 6. `decision` 값이 세 가지가 아니거나 frontmatter가 오류인 후보는 적용하지 않고 점검이 `candidate_invalid`로 보고한다.
@@ -449,7 +449,7 @@ body_sha256: "…(64자)"
 - 연결 하나가 `##` 구역 하나이고 순서는 슬라이드 번호, 대상 이름, 연결 방식이다. 구역마다 근거 슬라이드, 근거 문장, 연결 방식, 원본 SHA256 네 줄이 있다. 승인된 후보에서 온 연결은 방식 뒤에 후보 노트 이름을 코드 스팬으로 붙이고, `stale`이면 `- 상태: 근거 슬라이드가 바뀜` 줄이 더 붙는다. 원본 SHA256은 후보의 `source_sha256`이고 자동 연결은 가져오기 노트의 값이다.
 - `links`는 적용된 대상의 중복 없는 목록(이름순)이다. 그래프와 대상 노트의 역링크는 이 속성 링크에서 나온다. `track_b_status`는 `not_run`, `disabled`, `done`, `incomplete` 중 하나다. 파일 이름의 덱 이름은 가져오기 노트의 basename에서 `.import`를 뗀 것이다.
 
-**테스트**: `test_track_a_explicit_link_unique_target_linked`, `test_track_a_ambiguous_or_missing_target_not_linked`, `test_track_a_doi_match_is_case_insensitive`, `test_track_a_short_title_not_matched`, `test_unlink_record_removes_auto_link_without_deleting_files`, `test_track_b_without_key_marks_disabled_and_calls_nothing`, `test_track_b_candidate_created_pending_by_llm_origin`, `test_track_b_rejected_candidate_not_recreated`, `test_track_b_refused_batch_raises_notification_and_marks_incomplete`, `test_candidate_file_contains_no_wikilink`, `test_sync_approved_candidate_appears_in_knowledge_note`, `test_sync_approved_then_rejected_removes_link_next_cycle`, `test_sync_changed_slide_invalidates_only_its_pending_candidates`, `test_sync_unchanged_inputs_writes_nothing_and_commits_nothing`, `test_sync_edited_knowledge_note_not_overwritten`, `test_forged_duplicate_decision_key_is_not_applied`, `test_bm25_finds_korean_term_with_particle`. Claude는 `04` 4장의 모의 전송 계층을 쓴다.
+**테스트**: `test_track_a_explicit_link_unique_target_linked`, `test_track_a_ambiguous_or_missing_target_not_linked`, `test_track_a_doi_match_is_case_insensitive`, `test_track_a_short_title_not_matched`, `test_unlink_record_removes_auto_link_without_deleting_files`, `test_unlink_then_reapprove_yields_single_link`, `test_track_b_without_key_marks_disabled_and_calls_nothing`, `test_track_b_candidate_created_pending_by_llm_origin`, `test_track_b_rejected_candidate_not_recreated`, `test_track_b_refused_batch_raises_notification_and_marks_incomplete`, `test_candidate_file_contains_no_wikilink`, `test_sync_approved_candidate_appears_in_knowledge_note`, `test_sync_approved_then_rejected_removes_link_next_cycle`, `test_sync_changed_slide_invalidates_only_its_pending_candidates`, `test_sync_unchanged_inputs_writes_nothing_and_commits_nothing`, `test_sync_edited_knowledge_note_not_overwritten`, `test_forged_duplicate_decision_key_is_not_applied`, `test_bm25_finds_korean_term_with_particle`. Claude는 `04` 4장의 모의 전송 계층을 쓴다.
 
 ## 6. 볼트 점검기
 
@@ -504,9 +504,10 @@ body_sha256: "…(64자)"
 
 ## 분석 대기 (3)
 
-- [[Raman-261006-01]] · Raman · `Raman/2026-10-06/S12.csv`
+- [[Raman-261007-01]] · Raman · `raman/Raman-261007-01.csv`
 ```
 
+- 보고서는 `backend/core_templates/weekly_audit.knap.md`를 렌더해 만든다. 점검기가 구역, 건수, 행을 계산해 변수로 넘기고 `check_rendered()`(2.1) 뒤 `write_generated()`로 쓴다.
 - 구역은 6.2의 표 순서이고 제목에 건수를 적는다. 건수가 0인 구역도 제목과 "없음"을 적는다. 노트는 위키링크로, 경로와 값은 코드 스팬으로 적는다. 프로파일 점검의 구역 제목은 선언한 `title`이다(위 예라면 `## 장비 이슈 (1)`).
 - 구역마다 50건까지 나열하고 나머지는 "외 N건"으로 적는다. 보고서의 문구는 한국어로 고정한다. (검토 필요)
 - 본문에 실행 시각을 넣지 않는다. 같은 날 다시 실행해 결과가 같으면 파일이 바뀌지 않는다. 같은 날짜의 파일이 있으면 `write_generated()`로 덮어쓴다. 사람이 본문을 고쳤으면 덮어쓰지 않고 `generated_blocked` 알림을 올린다. 지난 보고서는 지우지 않는다.
@@ -516,7 +517,7 @@ body_sha256: "…(64자)"
 - 60번째 틱(약 한 시간)마다, 그리고 기동 직후에 `is_due()`를 본다. 마지막 실행일은 볼트의 `type: weekly_audit` 노트의 `date` 중 가장 늦은 날이므로 컨테이너가 꺼져 있던 주는 다음 기동 때 보충된다. 보고서가 없거나 그 날이 오늘보다 7일 이상 전이면 실행한다. (검토 필요)
 - 버튼은 날짜와 무관하게 실행한다. 실행이 끝나면 `audit_ready` 알림(info)을 올린다.
 
-**테스트**: `test_broken_property_link_listed_and_body_links_counted`, `test_orphan_ignores_links_from_audit_reports`, `test_uncertain_marker_counts_as_empty_data_path`, `test_missing_parent_reported_for_required_link_only`, `test_profile_audit_check_rows_become_section`, `test_templates_folder_notes_are_not_audited`, `test_invalidated_candidates_excluded_from_pending_count`, `test_same_day_rerun_with_same_result_writes_nothing`, `test_edited_report_not_overwritten`, `test_schedule_runs_when_last_report_older_than_seven_days`, `test_schedule_reads_last_run_from_vault_not_state`.
+**테스트**: `test_broken_property_link_listed_and_body_links_counted`, `test_orphan_ignores_links_from_audit_reports`, `test_uncertain_marker_counts_as_empty_data_path`, `test_missing_parent_reported_for_required_link_only`, `test_profile_audit_check_rows_become_section`, `test_templates_folder_notes_are_not_audited`, `test_invalidated_candidates_excluded_from_pending_count`, `test_same_day_rerun_with_same_result_writes_nothing`, `test_edited_report_not_overwritten`, `test_schedule_runs_when_last_report_older_than_seven_days`, `test_schedule_reads_last_run_from_vault_not_state`. 날짜는 `backend/tests/conftest.py`의 `frozen_clock` 픽스처(`advance()`, `set()`)로 옮긴다.
 
 ## 7. 웹 클리퍼
 
@@ -579,7 +580,7 @@ body_sha256: "…(64자)"
 1. `preview(url)`: 가져오고 파싱해 `ClipPreview{clip_id, expires_at, result: ClipResult, suggested_target, citekey, citekey_conflict, suggested_name, name_conflict}`를 돌려준다. 볼트에 쓰지 않는다. `suggested_target`은 `doi`나 `arxiv_id`가 있으면 `literature`, 아니면 `inbox`다. 화면이 보여 주는 저자 누락, 날짜 없음, 수식 수, 단어 수가 수식이나 짧은 목록이 조용히 빠진 것을 사람이 잡을 수 있는 유일한 지점이다. 결과는 메모리에 20건, 15분 동안 둔다. (검토 필요)
 2. `save(clip_id, request)`: `request`는 `{target: "literature" | "inbox", overrides: {title, authors, year, venue, doi, citekey, name}}`이고 `overrides`의 키는 모두 선택이다. `clip_id`가 만료됐으면 `clip_expired`다. 다시 가져오지 않는다.
 3. **citekey**는 `01` 8.3의 규칙으로 정한다. `{author}`는 `authors[0]`의 성(쉼표가 있으면 그 앞, 없으면 마지막 단어), `{year}`는 `year`, `{word}`는 `title`에서 나온다. 같은 키의 노트가 다른 자료인지는 DOI(소문자)로, 없으면 주소(스킴과 호스트를 소문자로, 조각과 끝의 `/` 제거)로 본다. 사람이 `overrides.citekey`를 주면 `pattern`만 검사한다(`name_pattern_mismatch`).
-4. **문헌으로 저장**: `ProfileRegistry.literature()`의 `import_entity` 템플릿을 렌더한다. 필드는 `citekey`, `title`, `authors`, `year`, `venue`, `doi`, `url`(= `source_url`), `status: imported`이고 빈 필수 필드는 `fill_required()`가 채운다. 템플릿에는 예약 변수 `clip_markdown`, `clip_description`, `clip_published`, `clip_arxiv_id`, `clip_pdf_url`을 더 넘긴다(`01` 3.1, 일괄 가져오기에서는 빈 값이다). 본문은 템플릿의 `## 본문` 아래에 들어간다. `write_generated()`로 쓰므로 같은 자료를 다시 클립하면 본문이 그대로일 때만 덮어쓰고(`status`는 유지), 사람이 고쳤으면 `generated_file_edited`다. 승격은 사람만 한다.
+4. **문헌으로 저장**: `ProfileRegistry.literature()`의 `import_entity` 템플릿을 렌더한다. 필드는 `citekey`, `title`, `authors`, `year`, `venue`, `doi`, `url`(= `source_url`), `status: imported`이고 빈 필수 필드는 `fill_required()`가 채운다. 템플릿에는 예약 변수 `clip_markdown`, `clip_description`, `clip_published`, `clip_arxiv_id`, `clip_pdf_url`을 더 넘긴다(`01` 3.1, 일괄 가져오기에서는 빈 값이다). 본문은 템플릿의 `## 본문` 아래에 들어간다. `write_generated()`로 쓰므로 같은 자료를 다시 클립하면 본문이 그대로일 때만 덮어쓰고(`status`는 사람 소유 키라 유지된다, `02` 3.3의 `human_owned_keys`), 사람이 고쳤으면 `generated_file_edited`다. 승격은 사람만 한다.
 5. **인박스로 저장**: `backend/core_templates/web_clip.knap.md`를 렌더해 `{inbox}/<safe_filename(제목)>.md`로 배타 생성한다. 이름이 겹치면 `name_conflict`이고 사람이 `overrides.name`으로 고친다.
 
 ```markdown
@@ -639,8 +640,8 @@ class NotificationService:                               # backend/core/notifica
 | `ppt_render_failed` | warning | 수집기: 렌더링 실패 또는 시간 초과 | `ppt_import` |
 | `ppt_watch_unavailable` | warning | 수집기: 감시 폴더를 읽을 수 없음 | 없음 |
 | `track_b_incomplete` | warning | 지식 연결기: `refused`, `truncated`, `invalid`, `error`인 묶음(`04` 2.3) | `track_b`(그 덱을 다시 실행) |
-| `generated_blocked` | warning | `VaultWriter`: 사람이 고친 생성 파일의 덮어쓰기가 막힘(`02` 4장). `params.pending_id` | `adopt_pending`("새 것 채택") |
-| `writes_suspended`, `snapshot_failed`, `batch_commit_failed` | error | `VaultWriter`와 `GitSnapshotManager`(`02` 6.2, 7.5). `params.reason` | 없음 |
+| `generated_blocked` | warning | `VaultWriter`: 사람이 고친 생성 파일의 덮어쓰기가 막힘(`02` 4장). `params.pending_id`, 지문은 새 내용의 `new_sha256` | `adopt_pending`("새 것 채택") |
+| `writes_suspended`, `snapshot_failed`, `batch_commit_failed` | error | `VaultWriter`와 `GitSnapshotManager`(`02` 6.2, 7.5). `params.reason`이 지문이다 | 없음 |
 | `profile_invalid` | warning | `ProfileRegistry`: 오류가 있는 프로파일(`01` 1.2) | 없음 |
 | `audit_ready` | info | 점검기: 보고서를 썼다 | 없음(보고서 열기) |
 

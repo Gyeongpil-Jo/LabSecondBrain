@@ -19,18 +19,18 @@ HTTP·WebSocket 계약(`05-api.md`), 프로파일과 폼 규칙(`01-profiles.md`
 | `@dagrejs/dagre` | 3.1.4 | 계층 배치. MIT, gzip 17 kB다. `elkjs`는 EPL 라이선스와 gzip 453 kB 때문에 쓰지 않는다 |
 | `@codemirror/state`, `view`, `language`, `commands`, `autocomplete`, `search`, `lint` | 6.7.6, 6.44.2, 6.13.1, 6.11.2, 6.20.4, 6.7.3, 6.9.8 | 에디터(5장). 래퍼 라이브러리 없이 직접 통합한다(D-23). `lint`는 조사에서 설치만 확인했고 5.1의 진단 표시에 처음 쓴다 |
 | `@codemirror/lang-markdown`, `@codemirror/lang-yaml`, `@lezer/highlight` | 6.5.3, 6.1.3, 1.2.5 | Markdown·YAML 문법과 `classHighlighter` |
-| `knap` | 0.6.0 | `knap/codemirror`의 `knapStreamParser`만 쓴다. `backend/node_tools/`의 `knap`과 같은 버전이어야 강조와 서버 검증의 문법이 같다 |
+| `knap` | 0.6.0 | `knap/codemirror`의 `knapStreamParser`만 쓴다. D-23의 고정이고 `backend/node_tools/`의 `knap`과 같은 버전이어야 강조와 서버 검증의 문법이 같다 |
 | `react-markdown`, `remark-gfm`, `remark-math`, `remark-frontmatter`, `rehype-raw`, `rehype-sanitize`, `unist-util-visit-parents` | 10.1.0, 4.0.1, 6.0.0, 5.0.0, 7.0.0, 6.0.0, 6.1.0 | 미리보기 파이프라인(3장). 뒤의 셋은 원시 HTML 파싱, 정화, 자체 rehype 플러그인의 순회다 |
 | `katex` | 0.19.1 | 수식. `rehype-katex`는 쓰지 않는다. `overrides`의 `"katex": "$katex"`로 한 벌만 둔다. `remark-math`의 하위 의존성이 0.16.47(GHSA-238p-pmpm-9mq7)을 따로 끌어오기 때문이다 |
-| `pele` | 1.13.0 | Mermaid(4장). D-23의 고정이다 |
+| `pele` | 1.13.0 | Mermaid(4장). D-23의 고정이다. 전체 진입점 `pele`를 따로 불러오는 청크에서 쓴다 |
 | `cmdk`, `lucide-react` | 1.1.1, 1.88.0 | 명령 팔레트, 아이콘 |
-| `typescript` | 6.0.3 | `npm install typescript`는 7.0.2(네이티브 컴파일러, JS API 없음)를 설치하고 `typescript-eslint` 8.74.0의 peer는 `<6.1.0`이다. D-23의 "TypeScript 6"을 이 값으로 고정한다 |
+| `typescript` | 6.0.3 | `npm install typescript`는 7.0.2(네이티브 컴파일러, JS API 없음)를 설치하고 `typescript-eslint` 8.74.0의 peer는 `<6.1.0`이다. D-23이 정확히 이 버전으로 고정한다 |
 | `vite`, `@vitejs/plugin-react` | 8.4.1, 6.3.1 | 번들러 |
 | `tailwindcss`, `@tailwindcss/vite`, `@tailwindcss/typography` | 4.3.5, 4.3.5, 0.5.20 | 스타일. `overrides`의 `"postcss-selector-parser": "^6.1.5"`는 typography가 6.0.10(GHSA-rj75-hqrm-r3gf)에 묶여 있어서다 |
 | `vitest`, `jsdom`, `@testing-library/react`, `dom`, `user-event`, `jest-dom` | 5.1.2, 29.1.1, 16.3.3, 10.4.2, 14.6.14, 8.0.0 | 테스트. `jsdom` 31은 Node 24.1.0에서 `EBADENGINE`이고 `jest-dom` 8의 peer는 vitest 5다 |
 | `eslint`, `typescript-eslint`, `eslint-plugin-react-hooks`, `prettier`, `@types/react`, `@types/react-dom`, `@types/node`, `@types/hast` | 10.16.0, 8.74.0, 7.1.1, 3.10.2, 19.3.3, 19.3.0, 26.6.11, 3.0.5 | 린트, 포맷, 타입 선언 |
 
-- 넣지 않는 것: 클라이언트 상태 라이브러리(조사의 증명용 앱은 `zustand` 5.1.0을 썼지만 D-23의 목록에 없으므로 2.5의 저장소를 직접 만든다), i18n 라이브러리(2.6), 차트 라이브러리(9.3), 코드 구문 강조 라이브러리(3.3), DOMPurify(4장), 가상 스크롤 라이브러리(9.2), 요청 모의 라이브러리(10.1).
+- 넣지 않는 것: 클라이언트 상태 라이브러리(조사의 증명용 앱은 `zustand` 5.1.0을 썼지만 D-23이 넣지 않기로 했으므로 2.5의 `src/lib/store.ts`를 직접 만든다), i18n 라이브러리(2.6), 차트 라이브러리(9.3), 코드 구문 강조 라이브러리(3.3), DOMPurify(4장), 가상 스크롤 라이브러리(9.2), 요청 모의 라이브러리(10.1).
 - 글꼴, 아이콘, KaTeX 글꼴은 모두 번들에 들어가고 앱이 스스로 다른 출처에 보내는 요청은 없다. 예외는 노트 미리보기가 그리는 `https:` 그림뿐이다(3.2). 브라우저 하한은 Tailwind 4의 Chrome 111, Safari 16.4, Firefox 128이다.
 
 ### 1.2 디렉터리
@@ -38,9 +38,10 @@ HTTP·WebSocket 계약(`05-api.md`), 프로파일과 폼 규칙(`01-profiles.md`
 ```text
 frontend/
   index.html                 인라인 스크립트 없음(05 2.3의 CSP)
-  package.json  package-lock.json  tsconfig.json  vite.config.ts  eslint.config.js  .prettierrc.json
+  package.json  package-lock.json  tsconfig.json  vite.config.ts  eslint.config.js  .prettierrc.json  .prettierignore
   src/
     main.tsx  router.tsx  nav.ts   진입점(QueryClientProvider, RouterProvider), 라우트 표, 노트 열기(2.1)
+    App.tsx  App.test.tsx          Step 1의 자리표시 화면과 테스트. main.tsx가 그리고, Step 4(07 7장)가 2.1의 라우터로 바꾼다
     pages/                   Overview, Workspace, Approvals, Tables, Lineage, Assistant, Settings (.tsx, 각각 Component를 export)
     components/
       shell/                 AppShell, NavRail, StatusBanner, NotificationCenter, JobTray, CommandPalette, AdoptionGate
@@ -60,7 +61,7 @@ frontend/
 ```
 
 - `api/types.ts`는 `05`의 `ts` 블록을 같은 이름으로 옮긴 손으로 쓴 타입이다. 운영 빌드에는 OpenAPI 경로가 없으므로(`05` 2.3) 생성기를 쓰지 않는다. `api/codes.ts`는 `05` 1.2의 오류 코드, `03` 8.2의 알림 종류, `04` 1.4의 Claude 오류 코드, `01` 5장의 무결성 코드를 상수 배열로 둔다.
-- `api/`만 `fetch`, `WebSocket`을 부른다. `lib/`는 네트워크를 모르는 순수 함수이고 `lib/store.ts`(2.5)만 React와 `localStorage`를 쓴다. 테스트 파일은 대상 옆에 `*.test.ts(x)`로 둔다. 컴포넌트 이름 `MarkdownEditor`, `PeleMermaid`, `PropertiesEditor`, `CommandPalette`, `QuickCaptureModal`, `WebClipModal`, `LineageCanvas`, `CitationDrawer`는 `develop.md` 7장의 이름 그대로다.
+- `api/`만 `fetch`, `WebSocket`을 부른다(`test/`의 모의 구현은 예외다, 1.3). `lib/`는 네트워크를 모르는 순수 함수이고 `lib/store.ts`(2.5)만 React와 `localStorage`를 쓴다. 테스트 파일은 대상 옆에 `*.test.ts(x)`로 둔다. 컴포넌트 이름 `MarkdownEditor`, `PeleMermaid`, `PropertiesEditor`, `CommandPalette`, `QuickCaptureModal`, `WebClipModal`, `LineageCanvas`, `CitationDrawer`는 `develop.md` 7장의 이름 그대로다.
 
 ### 1.3 설정 파일과 스크립트
 
@@ -82,7 +83,7 @@ frontend/
 | `typecheck` | `tsc --noEmit` | `npx tsc --noEmit`과 같다. 테스트 파일과 `vite.config.ts`도 검사한다 |
 | `build` | `tsc --noEmit && vite build` | 결과는 `frontend/dist`다(`05` 2.4가 서빙한다). `build.chunkSizeWarningLimit`는 800이다 |
 | `test` | `vitest run` | `globals: true`, `environment: 'jsdom'`, `setupFiles: ['./src/test/setup.ts']`, `css: false` |
-| `lint`, `format` | `eslint .`, `prettier --write .` | `tseslint.configs.recommended`와 `reactHooks.configs.flat.recommended`. `no-restricted-imports`와 `no-restricted-globals`로 `lib/mermaid.ts` 밖의 `pele`·`pele/*` 가져오기(4장)와 `api/` 밖의 `fetch`·`WebSocket`을 막는다. Prettier는 `{"semi": false, "singleQuote": true, "printWidth": 120}` |
+| `lint`, `format` | `eslint .`, `prettier --write .` | `tseslint.configs.recommended`와 `reactHooks.configs.flat.recommended`. `no-restricted-imports`와 `no-restricted-globals`로 `lib/mermaid.ts` 밖의 `pele`·`pele/*` 가져오기(4장)와 `fetch`·`WebSocket`을 막는다. 뒤의 것은 `src/api/**`와 `src/test/**`(10.1의 모의 구현)에는 걸지 않는다. Prettier는 `{"semi": false, "singleQuote": true, "printWidth": 120}` |
 
 - `vite.config.ts`의 플러그인은 `react()`와 `tailwindcss()` 둘이고 별칭 `@`는 `./src`다. Tailwind 4는 `tailwind.config.js`와 PostCSS 설정이 없다.
 - `styles/index.css`의 첫 줄은 `@layer theme, base, xyflow, components, utilities;`이고 React Flow의 CSS는 `@import '@xyflow/react/dist/style.css' layer(xyflow);`로 가져온다. v12의 CSS는 레이어가 없어서 그대로 가져오면 유틸리티 클래스를 이긴다.
@@ -105,7 +106,7 @@ frontend/
 
 - 없는 경로는 셸 안의 `NotFound`다. 필터, 정렬, 패널 폭처럼 표에 없는 화면 상태는 URL에 넣지 않고 새로고침하면 사라진다.
 - `CodeEditor`, `MarkdownPreview`, `PeleMermaid`, `KatexMath`, `LineageCanvas`, `CanvasBoard`는 `React.lazy`로 따로 나눈다. 진입 청크에는 CodeMirror, pele, KaTeX, React Flow가 들어가지 않는다(증명용 앱의 진입 청크는 gzip 131 kB였다).
-- 노트를 여는 코드는 `nav.ts`의 두 함수만 쓴다. `openNote(path)`는 `/workspace?path=`로 가고, `openNoteByName(target)`은 3.2의 해석을 거친다.
+- 노트를 여는 코드는 `nav.ts`의 두 함수만 쓴다. `openNote(path)`는 `/workspace?path=`로 가고, `openNoteByName(target, from?)`은 3.2의 해석을 거친다.
 
 ### 2.2 API 클라이언트
 
@@ -124,7 +125,7 @@ function apiSend<T>(method: 'POST' | 'PUT' | 'PATCH' | 'DELETE', path: string,
 
 서버 값은 모두 TanStack Query가 갖는다. 기본값은 `staleTime: 30_000`, `refetchOnWindowFocus: false`다. 키는 `api/keys.ts`의 팩토리만 만들고 형태는 `[영역, 자원, 인자]`다. 볼트 영역은 `notes`, `search`, `links`, `approvals`, `measurements`, `tables`, `lineage`, `canvas`, `audit`, `git`이고 그 밖은 `status`, `capabilities`, `settings`, `profiles`, `templates`, `assistant`, `guardrails`, `notifications`, `jobs`다. 쓰기 요청이 성공하면 응답으로 캐시를 바로 고치고 WebSocket을 기다리지 않는다.
 
-`AppShell`이 `ws://<location.host>/ws/events`를 하나 연다(`05` 2.3의 CSP가 허용하는 주소가 이것뿐이다). 끊기면 1, 2, 4, 8, 15초 간격(±20% 무작위)으로 다시 연결하고 `hello`를 받으면 간격을 처음으로 되돌린다. 5초 넘게 끊겨 있으면 상단에 "실시간 연결 끊김"을 띄운다. (검토 필요)
+`AppShell`이 `ws://<location.host>/ws/events`를 하나 연다(`05` 2.3의 CSP가 허용하는 주소가 이것뿐이다). 브라우저는 핸드셰이크에 헤더를 붙일 수 없으므로 `X-LSB-Request` 없이 열고 서버는 Host와 Origin만 검사한다(D-01, `05` 2.2). 끊기면 1, 2, 4, 8, 15초 간격(±20% 무작위)으로 다시 연결하고 `hello`를 받으면 간격을 처음으로 되돌린다. 5초 넘게 끊겨 있으면 상단에 "실시간 연결 끊김"을 띄운다. (검토 필요)
 
 | 이벤트 | 처리 |
 |---|---|
@@ -141,7 +142,7 @@ function apiSend<T>(method: 'POST' | 'PUT' | 'PATCH' | 'DELETE', path: string,
 
 | 조건 | 표시 |
 |---|---|
-| `status.vault`가 `adoption_required` | 라우트 대신 `AdoptionGate`를 그린다. `GET /api/vault/adoption`의 미리보기와 프로파일 선택을 보여 주고 확인을 받아 `POST`한다 |
+| `status.vault`가 `adoption_required` | 라우트 대신 `AdoptionGate`를 그린다. `GET /api/vault/adoption`의 미리보기와 프로파일 선택을 보여 주고 확인을 받아 `POST`한다. 기존 Git 저장소의 작업 트리가 깨끗하지 않으면 `preview.dirty_paths`의 경로 목록과 "먼저 커밋하거나 되돌려라"를 보여 주고 확인 버튼을 끈다. `POST`의 409 `adoption_dirty_worktree`는 `details.paths`로 같은 목록을 다시 그린다(`05` 3.1) |
 | `status.vault`가 `unavailable` | 전체 화면 오류와 `GET /api/settings`의 `paths.vault` |
 | `status.vault`가 `read_only` | 상단 띠 "읽기 전용". 에디터와 모든 쓰기 버튼을 끈다 |
 | `git`, `audit`, `policy` 중 하나가 정상이 아님 | 상단 띠 "자동 쓰기 중단"과 원인. 사람의 저장은 시도하고 503 `writes_suspended`가 오면 그대로 알린다 |
@@ -234,7 +235,7 @@ interface MarkdownPreviewProps {
 | `![[노트]]`, `![[문서.pdf]]`, `![[보드.canvas]]` | 임베드 아이콘이 붙은 보통의 내부 링크다. 노트 끼워 넣기는 v1에 없다 |
 
 - `noteExists(target)`이 `false`인 링크에는 `is-unresolved` 클래스를 붙인다. Workspace에서는 `GET /api/notes/links`의 `outlinks`가 이 값을 준다(`path`가 `null`이면 끊겼거나 모호하다).
-- 내부 링크를 누르면 `onOpenNote`만 부르고 `href`로 이동하지 않는다. `openNoteByName(target)`은 저장된 노트의 `outlinks`에 `path`가 있으면 그것을 열고, 없으면 `GET /api/notes/names?q=<대상>&kind=any&limit=50`에서 `name`(또는 `/`가 있으면 확장자를 뺀 `path`)이 대상과 NFC·대소문자 무시로 같은 항목을 찾는다. 하나면 열고, 여럿이면 경로 목록에서 고르게 하고, 없으면 "노트를 찾을 수 없다"를 알린다. 링크 해석 규칙 자체는 `02` 9.3이 소유한다.
+- 내부 링크를 누르면 `onOpenNote`만 부르고 `href`로 이동하지 않는다. `openNoteByName(target, from?)`은 `GET /api/notes/resolve?target=<대상>&from=<링크가 든 노트의 경로>`를 부른다(`05` 3.2). `from`은 노트 안의 링크에만 붙이고 어시스턴트 답변과 클립 미리보기에서는 뺀다. 응답의 `path`가 `.md`면 `openNote(path)`로 열고 `.canvas`면 `/lineage?canvas=`로 간다. 그 밖의 파일은 열지 않고 이름만 알린다. `ambiguous`가 참이면 "같은 이름의 노트가 여럿이다"를 알리고 `GET /api/notes/names?q=<대상>&kind=any`의 항목에서 고르게 한다. 둘 다 아니면 "노트를 찾을 수 없다"를 알린다. 해석은 서버의 색인기가 하고(`02` 9.3) 화면은 이름을 비교하지 않는다.
 - Markdown 링크 `[글](주소)`는 `http`, `https`, `mailto`만 `target="_blank" rel="noopener noreferrer"`로 연다. `.md`로 끝나는 상대 주소는 그 이름으로 `onOpenNote`를 부르고, 그 밖의 주소는 글자로 그린다. Markdown 그림 `![대체](주소)`는 `note` 변형에서 `https:` 주소와 볼트 상대 주소(`by-name`으로 바꾼다)만 그린다. `http:` 주소는 CSP가 막으므로 링크로 바꾼다.
 
 ### 3.3 콜아웃, 수식, 코드 펜스
@@ -255,15 +256,15 @@ interface MarkdownPreviewProps {
 
 ### 3.5 스트리밍 답변
 
-- `api/sse.ts`의 `askAssistant(body, handlers, signal)`이 `fetch`와 `ReadableStream`으로 `04` 3.3의 이벤트를 읽는다(`EventSource`는 POST를 못 한다). `text` 이벤트는 `requestAnimationFrame`마다 모아 세그먼트(`seg`)별 문자열에 붙이고, 세그먼트마다 `MarkdownPreview variant="model" streaming`으로 다시 그린다. 닫히지 않은 코드 펜스는 CommonMark 규칙대로 코드 블록으로 보인다.
+- `api/sse.ts`의 `askAssistant(body, handlers, signal)`이 `fetch`와 `ReadableStream`으로 `04` 3.3의 이벤트를 읽는다(`EventSource`는 POST를 못 한다). 이 요청에도 `X-LSB-Request: 1`을 붙인다. `text` 이벤트는 `requestAnimationFrame`마다 모아 세그먼트(`seg`)별 문자열에 붙이고, 세그먼트마다 `MarkdownPreview variant="model" streaming`으로 다시 그린다. 닫히지 않은 코드 펜스는 CommonMark 규칙대로 코드 블록으로 보인다.
 - **mermaid 펜스는 닫는 펜스가 온 뒤에만 그린다.** `lib/streaming.ts`의 `openFence(source): { lang: string } | null`이 열린 펜스를 알려 주고, 그것이 `mermaid`이면 마지막 블록을 "다이어그램 수신 중" 표시가 붙은 코드로 둔다. 부분 원문 123개 중 90개가 파싱 오류였으므로 중간 상태를 그리면 오류 표시가 깜박인다.
-- 스트리밍 중의 `[[이름]]`은 글자다. `done` 뒤에 서로 다른 대상을 `GET /api/notes/names`로 확인해 있는 것만 링크로 바꾼다.
+- 스트리밍 중의 `[[이름]]`은 글자다. `done` 뒤에 서로 다른 대상을 `GET /api/notes/resolve`로 확인해 `path`가 있는 것만 링크로 바꾼다.
 - `citation` 이벤트의 배지는 세그먼트 `seg`의 끝에 붙인다. 한 답변 안에서 같은 배지(`note`는 `path`, `slide`는 `path`와 `slide_number`, `raw_path`는 `path`와 `field`가 같은 것)는 하나로 합친다(`04` 3.4).
 - `error`의 `discard_partial`이 참이면 그린 답변을 지우고 문구만 남긴다. 거짓이면 답변을 남기고 아래에 오류를, `retryable`이면 "다시 시도"를 붙인다. `done`의 `stop_reason`이 `max_tokens`이면 "길이 한도에서 끊겼다"를 붙인다. `disabled`는 2.4의 비활성 표시로 바꾼다. 사용자가 멈추면 요청을 `abort()`하고 부분 답변을 지운 뒤 대화를 다시 읽는다. 목록은 사용자가 맨 아래를 보고 있을 때만 따라 내려간다.
 
 ## 4. PeleMermaid
 
-- **진입점**: `lib/mermaid.ts`만 pele를 가져온다. `pele/core`에 `pele/diagrams/<type>`의 열 가지를 `register()`한다: `flowchart`, `sequence`, `state`, `class`, `er`, `gantt`, `timeline`, `mindmap`, `pie`, `xychart`. gzip 약 122 kB이고 동기 렌더다(`pele` 전체는 약 250 kB다). `pele`와 `pele/core`는 서로 다른 사본이라 한쪽에 등록한 것이 다른 쪽에 보이지 않으므로 진입점을 섞지 않는다. pele 1.13.0의 나머지 23개 종류(예: `gitGraph`, `journey`, `quadrantChart`)는 등록하지 않으므로 아래의 `unsupported-diagram` 오류로 보인다. (검토 필요)
+- **진입점**: `lib/mermaid.ts`만 pele를 가져오고 전체 진입점 `pele`를 쓴다(D-23). 종류를 골라 `register()`하지 않으므로 pele 1.13.0의 33개 종류(`gitGraph`, `journey`, `quadrantChart` 포함)를 모두 그리고, Obsidian이 그리는 다이어그램은 여기서도 그려진다. gzip 약 250 kB이고 동기 렌더다. `PeleMermaid`가 `React.lazy`로 나뉜 청크라(2.1) 첫 화면의 진입 청크는 늘지 않는다. `pele`와 `pele/core`는 서로 다른 사본이라 한쪽의 등록과 `PeleError`가 다른 쪽에 보이지 않으므로 진입점을 섞지 않고, 1.3의 린트 규칙이 `lib/mermaid.ts` 밖의 가져오기를 막는다. 종류를 알아내지 못한 원문(다이어그램이 아닌 글, pele에 없는 종류)은 아래의 `unsupported-diagram` 오류로 보인다.
 - **고정 옵션**(D-24): 값은 모듈 상수이고 다이어그램 원문, 노트, 프로파일에서 만들지 않는다. 원격 이미지를 그리지 않고 링크는 세 스킴만 남긴다.
 
 ```ts
@@ -324,7 +325,7 @@ interface CodeEditorProps {
 | `date`, `datetime` | `<input type="date">`, `<input type="datetime-local" step="1">` | `YYYY-MM-DD`, `YYYY-MM-DDTHH:MM:SS` |
 | `bool` | 예, 아니오, 미정 | `true`, `false`, `null` |
 | `enum` | `values`의 드롭다운. 목록에 없는 현재 값은 경고와 함께 남긴다. `status` 필드는 `status_colors`의 색 점을 붙인다(값 목록은 `status_enum`, `05` 3.2) | 문자열 |
-| `link`, `link_list` | `NoteCombobox`(`link_list`는 칩과 함께). `GET /api/notes/names?q=&types=<link_to>`로 완성한다. 없는 노트 이름도 받고(Obsidian과 같다) "없는 노트" 표시를 붙인다 | `"[[이름]]"`, `["[[a]]", "[[b]]"]` |
+| `link`, `link_list` | `NoteCombobox`(`link_list`는 칩과 함께). `GET /api/notes/names?q=&types=<link_to>`로 완성한다. `link_to`가 `any`이면(프로젝트 허브의 `key_measurements`, `key_analyses`, `ideas`, `01` 8.4) `types`를 빼고 제안에 타입을 함께 적는다. 없는 노트 이름도 받고(Obsidian과 같다) "없는 노트" 표시를 붙인다 | `"[[이름]]"`, `["[[a]]", "[[b]]"]` |
 | `list` | 칩 입력 | 문자열 배열 |
 | `path` | 한 줄 입력. 아래에 호스트 루트를 붙인 표시 경로를 적는다(D-13) | 루트 기준 상대 경로 |
 | `unsupported` | 읽기 전용으로 `raw`를 보여 준다 | 보내지 않는다 |
@@ -345,7 +346,7 @@ interface CodeEditorProps {
    - **직접 합치기**: 내 텍스트를 둔 채 `baseSha256`을 `current.sha256`으로 바꾸고 디스크 버전을 옆에 읽기 전용으로 띄운다. 고친 뒤 보통의 저장을 한다.
    - **내 것으로 덮어쓰기**: 확인을 한 번 더 받고 `If-Match: "<current.sha256>"`으로 다시 보낸다. 또 충돌하면 대화 상자를 다시 연다.
    - **닫기**: 아무것도 바꾸지 않는다.
-3. `current`가 `null`이면 파일이 사라진 것이다. "같은 경로에 다시 만들기"(`POST /api/notes`)와 "버리기"만 준다. 자동 병합은 v1에 없다(D-09는 차이를 보여 주는 데까지다).
+3. `current`가 `null`이면 파일이 사라진 것이다. "같은 경로에 다시 만들기"(`POST /api/notes`)와 "버리기"만 준다. 만든 응답의 `filled_keys`가 비어 있지 않으면 서버가 빈 필수 키에 `⟦?⟧`를 넣은 것이므로 노트를 다시 읽고 그 키를 알린다(`05` 3.2). 자동 병합은 v1에 없다(D-09는 차이를 보여 주는 데까지다).
 4. 차이는 `lib/diff.ts`의 `diffLines(a, b): DiffHunk[]`(의존성 없는 줄 단위 LCS)로 만들고 `DiffView`가 그린다. 한쪽이 5,000줄을 넘으면 차이 없이 두 텍스트를 나란히 보여 준다. (검토 필요)
 5. `vault.changed`가 열린 경로를 가리키고 `sha256`이 `baseSha256`과 다르면: 고친 내용이 없을 때는 조용히 다시 읽어 바꾸고(커서 위치는 유지) "디스크에서 갱신됨"을 잠깐 띄운다. 고친 내용이 있으면 텍스트를 건드리지 않고 상태 띠에 "디스크에서 바뀌었다"와 "차이 보기"를 띄운다. `removed`이면 "삭제되거나 옮겨졌다"를 띄우고 버퍼는 남긴다.
 6. 휴지통은 확인을 받고 `POST /api/notes/trash`를 `If-Match`와 함께 보낸다. 확인 문구에 복원은 파일 관리자나 Obsidian에서 한다고 적는다(`02` 6.1). 이름 바꾸기는 없다(D-30).
@@ -372,10 +373,11 @@ interface CodeEditorProps {
 | 왼쪽 "파일" 탭 | `FileTree`, `GET /api/notes/tree` | 폴더는 접힌 채 시작하고 펼친 폴더의 자식만 그린다. 항목에 타입 아이콘, `generated_by` 배지, `fm_state: "error"` 경고를 붙인다. `truncated`이면 알린다. `.canvas`를 고르면 `/lineage?canvas=`로 간다 |
 | 왼쪽 "검색" 탭 | `SearchPanel`, `GET /api/search`, `POST /api/tables/query` | "본문" 모드는 `q`(250 ms 지연), `mode`, `types`, `folder`로 전문 검색을 한다. `snippet`의 U+E000–U+E001 구간은 문자열을 잘라 `<mark>` 요소로 그린다. "속성" 모드는 `{field, op, value}` 행을 `TableQuery.filters`로 보내 YAML 값으로 찾는다 |
 | 가운데 | `MarkdownEditor`(5장), `GET`·`PUT /api/notes/file`, `PATCH /api/notes/properties`, `POST /api/notes/trash` | 머리줄에 경로, 저장 상태, 저장·휴지통 버튼, 새 노트(Quick Capture)·웹 클립·일괄 가져오기 버튼. 노트를 고르지 않았으면 `EmptyState`, `path`의 노트가 없으면(404 `path_not_found`) 그 사실을 알린다 |
-| 오른쪽 | `LinkPanel`, `GET /api/notes/links`, `/api/notes/related-slides`, `/api/notes/lineage-summary` | 네 구역: 백링크, 아웃링크, 관련 PPT 슬라이드, 계보 요약 |
+| 오른쪽 | `LinkPanel`, `GET /api/notes/links`, `/api/notes/related-slides`, `/api/notes/lineage-summary`, `POST /api/approvals/unlink` | 네 구역: 백링크, 아웃링크, 관련 PPT 슬라이드(자동 연결의 "연결 해제" 포함), 계보 요약 |
 
 - 백링크는 `kind`(`property`는 `field`와 함께, `body`, `embed`)로 묶는다. 아웃링크의 `path`가 `null`이면 "끊김", `ambiguous`이면 "모호"로 표시한다. 방향마다 `truncated`를 알린다.
-- 관련 슬라이드는 `SlideImage`(`GET /api/attachments/file?path=<image_path>`) 축소판, 덱 이름, 슬라이드 번호, `link_method`, `evidence_sentence`다. 누르면 가져오기 노트를 열고, `candidate_path`가 있으면 그 후보의 Approvals 링크를 붙인다.
+- 관련 슬라이드는 `SlideImage`(`GET /api/attachments/file?path=<image_path>`) 축소판, 덱 이름, 슬라이드 번호, `link_method`, `evidence_sentence`다. 누르면 가져오기 노트를 열고, `candidate_path`가 있으면 그 후보의 Approvals 링크를 붙인다. `slide_number`는 정수로 오고 화면은 `Slide 07`처럼 두 자리 이상으로 채워 적는다(`String(n).padStart(2, '0')`, D-16). Approvals 목록과 6.7의 `slide` 배지도 같은 표기다. 그림 주소는 받은 `image_path`를 쓰고 파일 이름을 화면에서 만들지 않는다.
+- **자동 연결 해제**(D-17): `candidate_path`가 `null`이고 `link_method`가 있는 항목(후보 파일이 없는 Track A 자동 연결)에는 "연결 해제" 버튼을 둔다. 확인을 받은 뒤 `POST /api/approvals/unlink {import_path, slide_number, target_note: <열린 노트의 path>}`를 보낸다(`05` 3.6). `slide_number`는 받은 정수 그대로다. 201이면 그 노트의 `related-slides` 조회와 `approvals` 영역을 무효화하고 응답의 `sync` 작업을 `JobTray`에 올린다. 409 `auto_link_not_found`는 "이미 해제됐다"로 알리고 목록을 다시 받는다. 409 `note_exists`는 `details.path`의 후보로 가는 Approvals 링크를 보여 준다. 404 `deck_not_found`는 토스트로 알린다. 해제한 연결은 Approvals의 `rejected` 탭에서 되돌린다(6.4).
 - 계보 요약은 부모(필드별, 상태 배지), 자식(타입별 `total`과 앞 20개), `warnings`의 `lineage.<code>` 문구다. "Lineage에서 보기"는 `/lineage?root=<path>`다. `in_active_profile`이 거짓이면 다른 프로파일의 타입이라고 적는다.
 
 ### 6.3 Overview
@@ -398,12 +400,12 @@ interface CodeEditorProps {
 | 필터 | `GET /api/approvals` | `decision` 탭(`pending`, `approved`, `rejected`, `all`)에 `counts`를 적는다. "무효 포함"(`invalidated`), `link_method`, 덱(`source_path`), `q` |
 | 목록 | 같은 응답, 50건씩 | 대상 이름, 슬라이드 번호, `link_method`, `confidence`, `invalidated` 표시 |
 | 왼쪽 근거 | `GET /api/approvals/detail`, `SlideImage`(`slide_image_path`) | 슬라이드 PNG와 그 아래 `slide_text`. `evidence_span` 구간을 `<mark>`로 감싼다 |
-| 오른쪽 대상 | 같은 응답 | 대상 노트의 제목·타입·경로(Workspace 링크), `target_excerpt`(평문), `target_sha256`, `link_method`, `source_path`, `source_sha256`, `content_hash`. `confidence`와 `reason`은 "모델 출력"이라고 표시하고 평문으로 그린다(`04` 2.4) |
+| 오른쪽 대상 | 같은 응답 | 대상 노트의 제목·타입·경로(Workspace 링크), `target_excerpt`(평문), `target_sha256`, `link_method`, `source_path`, `source_sha256`, `content_hash`, `slide_hash`. `confidence`와 `reason`은 "모델 출력"이라고 표시하고 평문으로 그린다(`04` 2.4) |
 | 결정 | `POST /api/approvals/decide`, `If-Match: "<candidate.sha256>"` | "승인", "거절". 응답의 `candidate`로 캐시를 바꾸고 다음 후보로 넘어간다. 409 `write_conflict`는 후보를 다시 읽고 "후보 파일이 바뀌었다"를 알리며 결정은 다시 보내지 않는다 |
 
 - `evidence_span`은 코드 포인트 기준 오프셋이다(Python 문자열). `Array.from(slide_text)`로 나눠 자른다. UTF-16 인덱스로 자르면 BMP 밖 문자가 있을 때 어긋난다.
 - `evidence_span`이 `null`이면 "근거 문장이 지금의 슬라이드에 없다"를 띄우고 "승인"을 끈다(서버도 409 `evidence_not_found`로 막는다). `invalidated`만 참인 후보는 경고만 붙이고 승인할 수 있다.
-- 승인된 후보의 "연결 해제"는 `decision: "rejected"`, 거절된 후보의 "다시 승인"은 `"approved"`를 보낸다. `pending`으로 되돌리는 것은 "편집기에서 열기"로 한다(`05` 3.6). 후보 파일이 없는 Track A 자동 연결을 해제하는 경로는 `05`에 없으므로 이 화면에 그 버튼을 두지 않는다(`03` 5.2는 `api:approvals.unlink`의 경로를 `05`에 맡겼다). 자동 연결은 관련 슬라이드(6.2)와 PPT 지식 노트에서 읽기만 한다.
+- 승인된 후보의 "연결 해제"는 `decision: "rejected"`, 거절된 후보의 "다시 승인"은 `"approved"`를 보낸다. `pending`으로 되돌리는 것은 "편집기에서 열기"로 한다(`05` 3.6). 후보 파일이 없는 Track A 자동 연결은 `GET /api/approvals`에 나오지 않으므로 "연결 해제" 버튼은 Workspace의 관련 슬라이드(6.2)에 둔다. 해제하면 `decision: rejected` 후보가 생겨 이 화면의 `rejected` 탭에 나오고 "다시 승인"으로 되돌린다. 이 후보는 `reason`이 비고 `confidence`가 `null`이므로(`03` 5.2) "모델 출력" 구역을 그리지 않는다.
 - "추천 실행"은 덱을 골라 `POST /api/approvals/suggest {source_path}`를 부른다. 덱 목록은 `POST /api/tables/query {type: "ppt_knowledge"}`의 `title`, `source_path`, `track_b_status`다(`03` 5.6. 이 값은 가져오기 노트가 아니라 지식 노트에 있다). `not_run`, `disabled`, `incomplete`인 덱을 위에 놓는다. Claude가 비활성이면 끈다.
 
 ### 6.5 Tables와 6.6 Lineage
@@ -421,8 +423,8 @@ Tables의 구성과 동작은 9장, Lineage와 캔버스는 8장에 있다. 두 
 | 배지 | 서랍의 내용 |
 |---|---|
 | `note` | `GET /api/notes/file`의 제목과 `MarkdownPreview variant="note"`, "Workspace에서 열기". `missing: true`이면 눌리지 않는 "삭제된 노트" 칩이다 |
-| `slide` | `SlideImage`(`image_path`)와, 가져오기 노트 본문에서 `## Slide NNN` 구역(`03` 4.5)을 잘라 낸 텍스트, "가져오기 노트 열기" |
-| `raw_path` | `PathText`: `capabilities.roots.raw.host_display`에 `value`를 붙인 호스트 경로와 복사 버튼(D-13). 절대 경로가 적힌 값은 그대로 보이고 경고를 붙인다. 브라우저는 그 파일을 열지 않는다 |
+| `slide` | `SlideImage`(`image_path`)와, 가져오기 노트 본문에서 `## Slide NN` 구역을 잘라 낸 텍스트, "가져오기 노트 열기". 구역은 `^## Slide (\d{2,})$`로 나누고 숫자가 `slide_number`와 같은 것을 고른다(번호는 두 자리 이상, `03` 4.5). 배지의 글자는 6.2의 표기(`Slide 07`)다 |
+| `raw_path` | `PathText`: `capabilities.roots.raw.host_display`에 `value`를 붙인 호스트 경로와 복사 버튼(D-13). `host_display`는 env 파일에 적힌 문자열 그대로라 상대 경로일 수 있고 화면은 고치지 않고 붙인다. 절대 경로가 적힌 값은 그대로 보이고 경고를 붙인다. 브라우저는 그 파일을 열지 않는다 |
 
 - 배지의 툴팁은 `cited_text`를 평문으로 보여 준다. 답변의 mermaid 펜스는 `PeleMermaid`로 그린다(3.5의 규칙).
 - Claude가 비활성이면 입력란을 끄고 `ANTHROPIC_API_KEY`를 `.env`에 넣고 다시 시작하라는 안내를 띄운다. 저장된 대화는 읽을 수 있다. `stale`인 대화는 읽기 전용이고 "새 대화로 계속"을 준다.
@@ -435,9 +437,9 @@ Tables의 구성과 동작은 9장, Lineage와 캔버스는 8장에 있다. 두 
 | 프로파일 | `GET /api/profiles`, `PUT /api/profiles/active`, `POST …/{id}/clone`, `POST /api/profiles/reload` | 카드마다 이름, `source`, `valid`와 `errors`, `trust`, 활성 표시. "활성화"는 색인을 다시 만들고 노트는 건드리지 않는다는 확인(`01` 12장)을 받는다. "복제"는 `new_id`와 이름을 받는다. "다시 읽기"는 호스트에서 폴더를 고친 뒤에 쓴다. 내장 프로파일에는 저장 버튼이 없고 "복제해서 고치기"를 안내한다 |
 | 프로파일 › 파일 | `GET …/{id}/files`, `GET`·`PUT …/{id}/file`, `POST …/{id}/validate`, `POST /api/templates/validate`, `GET …/{id}/plugins` | `profile.yaml`은 `yaml`, 템플릿은 `knap` 모드의 `CodeEditor`다. `editable`이 거짓이면 읽기 전용이다. "검증"은 저장하지 않은 텍스트를 `files`로 보내 `ProfileLoadReport`를 목록으로 보여 준다. 저장은 `If-Match`를 쓰고 422 `profile_invalid`는 `details.report`를 보여 준다(파일은 그대로다). 409는 5.4의 `ConflictDialog`다. 새 템플릿은 이름을 받아 헤더 없이 만든다. `plugins/*.py`는 경로, 크기, SHA-256, 확인 시각만 보여 준다 |
 | 가드레일 | `GET /api/guardrails/rules`, `GET /api/guardrails/audit-log` | 위쪽은 `policy`와 `load_error`, 그리고 `rules`의 세 덩어리(읽기 전용 루트, 패턴별 허용 연산의 표, 보호 클래스)를 표로 그린다. 아래쪽은 감사 로그 표다: `ts`, `result`, `origin`, `origin_detail`, `op`, `path`, `rule`, `code`, `commit`. `result`와 `origin`으로 거르고 `next_before_seq`로 더 받는다. 행을 펼치면 `details`를 평문으로 보여 준다. 고치는 기능은 없다 |
-| Git | `GET /api/git/status`, `SnapshotList`(6.3) | `state`, `branch`, `head`, `dirty_files`, `remotes`, `upstream`, `ahead`. push 버튼은 없다. `remotes`가 있으면 `git -C <paths.vault> push` 명령을 복사할 수 있는 글자로 안내한다 |
+| Git | `GET /api/git/status`, `SnapshotList`(6.3) | `state`, `branch`, `head`, `dirty_files`, `remotes`, `upstream`, `ahead`. push 버튼은 없다. `remotes`가 있으면 `git -C <paths.vault> push` 명령을 복사할 수 있는 글자로 안내한다(`paths.vault`가 상대 경로이면 compose 폴더에서 실행하라고 적는다) |
 | Claude·MCP | `GET /api/settings` | `model`, `enabled`, `reason`, `last_error`의 문구. MCP 스니펫 셋을 `{origin}`을 `window.location.origin`으로 바꿔 보여 주고 각각 복사 버튼(`navigator.clipboard.writeText`)을 붙인다 |
-| 환경 | `GET /api/settings`, `GET /api/capabilities` | `env`, `paths`, `version`, `tools`와 `reasons`, 테마와 언어 선택 |
+| 환경 | `GET /api/settings`, `GET /api/capabilities` | `env`, `paths`, `version`, `tools`와 `reasons`, 테마와 언어 선택. `paths`의 네 값(`vault`, `raw`, `ppt_watch`, `user_profiles`)은 `VAULT_HOST_PATH`, `RAW_DATA_HOST_PATH`, `PPT_WATCH_HOST_PATH`, `USER_PROFILES_HOST_PATH`에서 온 env 파일의 문자열이다. 상대 경로일 수 있고 받은 대로 보여 준다(D-13) |
 
 - 활성화가 409 `plugin_trust_required`이면 `details.files`의 경로, 크기, SHA-256을 대화 상자로 보여 준다. 확인하면 그 목록으로 `POST …/{id}/trust`를 부르고 다시 활성화한다. 취소하면 아무것도 바뀌지 않는다. 409 `plugin_files_changed`는 새 목록으로 대화 상자를 다시 그린다(`01` 11장).
 
@@ -449,7 +451,7 @@ Tables의 구성과 동작은 9장, Lineage와 캔버스는 8장에 있다. 두 
 2. **폼**: `GET /api/templates/form`의 `FormSchema`를 `FormFields`가 그린다. `widget`별 입력은 `text` 한 줄, `select` 드롭다운(`values`의 라벨), `path` 한 줄과 호스트 표시 경로, `date`·`datetime` 날짜 입력, `number` 숫자와 `unit`, `tristate` 예·아니오·미정, `note` 단일 `NoteCombobox`, `notes` 다중 선택, `list` 칩이다. `name_input`이 있으면 맨 위에 "노트 이름" 입력란을 두고 `example`을 자리표시로 쓴다. `required`와 `name_token`을 표시한다.
 3. **동적 선택지**: `note`와 `notes`의 선택지는 `POST /api/templates/link-options`에서만 온다(폼에서는 없는 노트를 가리킬 수 없다). `dynamic_options`나 `dynamic_default`가 참인 필드는 다른 값이 바뀔 때마다 200 ms 뒤에 다시 부른다. `default`는 사용자가 그 필드를 건드리지 않았을 때만 넣고 `preferred`는 선택지 맨 위에 표시와 함께 올린다. 소자 드롭다운의 `status != dead`와 활성 쿨다운 자동 연결이 이 경로로 동작한다(`01` 3.3).
 4. **미리보기**: 값이 바뀌고 400 ms 뒤 `POST /api/templates/preview`를 부른다. 예상 `name`과 `path`, `filled_keys`("필수 값 N개가 `⟦?⟧`로 채워진다"와 키 목록), `auto_filled`, `warnings`, 접힌 읽기 전용 `text`를 보여 준다. 필수 필드가 비어도 막지 않는다(D-05). (검토 필요)
-5. **만들기**: `name_token` 필드가 비었거나 미리보기가 오류면 버튼을 끈다. `POST /api/templates/render`가 201이면 모달을 닫고 `openNote(result.path)`로 연다. 409 `name_conflict`와 422의 폼 코드는 `details.field`의 입력란에 붙인다.
+5. **만들기**: `name_token` 필드가 비었거나 미리보기가 오류면 버튼을 끈다. `POST /api/templates/render`가 201이면 모달을 닫고 `openNote(result.path)`로 연다. 응답의 `filled_keys`가 비어 있지 않으면 "필수 값 N개가 `⟦?⟧`로 저장됐다"와 키 목록을 알린다(D-05). 409 `name_conflict`와 422의 폼 코드는 `details.field`의 입력란에 붙인다.
 
 ### 7.2 `WebClipModal`
 
@@ -461,12 +463,12 @@ Tables의 구성과 동작은 9장, Lineage와 캔버스는 8장에 있다. 두 
 ### 7.3 `BatchImportModal`
 
 1. **파일**: `.csv`, `.json`, `.bib`를 받는다. `limits.batch_max_bytes`를 넘으면 보내지 않는다. 엔티티와 형식(`csv`, `json`, `bibtex`, `csl_json`)을 고른다. 형식의 처음 값은 확장자이고 `bibtex`와 `csl_json`은 엔티티를 받지 않는다.
-2. **미리보기**: `POST /api/templates/batch/preview`(multipart)의 `total`, `ok`, `errors`, `conflicts`, 만료 시각을 적고 행 표(`row`, `status`, `name`, `filled_keys`, `warnings`, `errors`)를 상태로 걸러 200행까지 보여 준다. `ignored_columns`의 열마다 필드 키 또는 "무시"를 골라 `column_map`으로 미리보기를 다시 부를 수 있다. (검토 필요)
+2. **미리보기**: `POST /api/templates/batch/preview`(multipart)의 `total`, `ok`, `errors`, `conflicts`, 만료 시각을 적고 행 표(`row`, `status`, `name`, `filled_keys`, `warnings`, `errors`)를 상태로 걸러 200행까지 보여 준다. `ignored_columns`의 열마다 필드 키 또는 "무시"를 골라 `column_map`으로 미리보기를 다시 부를 수 있다. 422 `entity_not_importable`(프로젝트 허브처럼 사람만 쓰는 위치의 엔티티, `03` 2.3)은 엔티티 선택 옆에 문구로 알린다. (검토 필요)
 3. **실행**: `POST /api/templates/batch {job_id, skip_invalid}`. 오류(`error`)나 충돌(`conflict`) 행이 있으면 "문제 행 건너뛰기"를 켜야 버튼이 켜진다. 끝날 때까지 기다린다. 결과는 `created` 수, `skipped`의 행과 코드, 그리고 `batch_id`의 롤백 미리보기(6.3) 링크다. 404 `import_expired`는 미리보기부터 다시 한다.
 
 ### 7.4 프로파일 빠른 동작
 
-`quick_actions[]`는 Quick Capture의 선택 단계와 명령 팔레트에 나온다. `create` 동작은 7.1과 같은 흐름을 `kind=action`으로 탄다. `patch` 동작(evidence-lab의 `set_device_status`)은 맨 위에 대상 노트 선택(`target.entity` 타입의 `NoteCombobox`)을 두고, 대상을 읽어 얻은 `sha256`을 `If-Match`로 `POST /api/templates/render`를 보낸다. Workspace에 열린 노트의 타입이 `target.entity`이면 그 노트를 대상으로 미리 넣는다. `target_filter`에 맞지 않는 대상은 서버가 422 `param_invalid`로 거절한다.
+`quick_actions[]`는 Quick Capture의 선택 단계와 명령 팔레트에 나온다. `create` 동작은 7.1과 같은 흐름을 `kind=action`으로 탄다. `patch` 동작(`device-lineage-eln`의 `set_device_status`)은 맨 위에 대상 노트 선택(`target.entity` 타입의 `NoteCombobox`)을 두고, 대상을 읽어 얻은 `sha256`을 `If-Match`로 `POST /api/templates/render`를 보낸다. Workspace에 열린 노트의 타입이 `target.entity`이면 그 노트를 대상으로 미리 넣는다. `target_filter`에 맞지 않는 대상은 서버가 422 `param_invalid`로 거절한다. `patch` 폼도 빈 필수 필드를 막지 않는다. 서버가 패치한 뒤의 값으로 필수 키를 구해 폼의 빈 필드에 `⟦?⟧`를 넣고 `filled_keys`로 알리므로(`03` 2.2) 화면은 7.1의 미리보기와 만들기처럼 그 키를 보여 준다.
 
 ## 8. 계보와 캔버스
 
@@ -548,15 +550,15 @@ function layoutLineage(nodes: { id: string; column: number }[], edges: { source:
 | `backlinks` | 같은 표다. 앞의 세 열(링크한 노트, 그 타입, 링크의 종류와 필드)은 서버가 준 순서 그대로 고정한다(`01` 6장) |
 | `lineage` | 높이 420px의 읽기 전용 `LineageCanvas`(`graph`, `root` 강조)와 노드 목록 표(이름, 타입, 상태), "Lineage에서 열기"(`/lineage?root=<root>`) |
 
-- `BarChart`는 자체 SVG 컴포넌트다(D-23에 차트 라이브러리가 없다). `view.x` 열이 범주, `view.y` 열이 숫자이고 막대마다 값을 적는다. 색은 `--accent` 하나다. 범주가 50개를 넘으면 그리지 않고 표만 보여 준다. (검토 필요)
+- `BarChart`는 자체 SVG 컴포넌트다(D-23에 차트 라이브러리가 없다). `table`과 `sql` 결과를 프리셋의 `view` 키로 막대그래프로도 보여 준다는 D-21이 근거다. `view.x` 열이 범주, `view.y` 열이 숫자이고 막대마다 값을 적는다. 색은 `--accent` 하나다. 범주가 50개를 넘으면 그리지 않고 표만 보여 준다. (검토 필요)
 - 422 `param_invalid`는 `details.param`의 입력란에 붙인다. 504 `query_timeout`은 문구와 "다시 실행", 404 `preset_not_found`는 프리셋 목록을 다시 받는다.
 
 ### 9.4 분석 버튼과 결과 서랍
 
-- 분석 대상은 활성 프로파일의 `analysis` 블록(`GET /api/profiles/{id}`의 `profile.analysis`)으로 안다. 행의 타입이 `analysis.entity`이고 `state_field`의 값이 `pending_value`이면 "분석 실행" 버튼을 그린다(evidence-lab에서는 `status: raw`인 측정 노트다). `GET /api/measurements/pending`의 `blocked`를 경로로 맞춰, 막힌 행은 버튼을 끄고 조건의 문구를 적는다.
+- 분석 대상은 활성 프로파일의 `analysis` 블록(`GET /api/profiles/{id}`의 `profile.analysis`)으로 안다. 행의 타입이 `analysis.entity`이고 `state_field`의 값이 `pending_value`이면 "분석 실행" 버튼을 그린다(evidence-lab에서는 `status: raw`인 측정 노트다). `GET /api/measurements/pending`의 `blocked`를 경로로 맞춘다. `rollback_hold`만 걸린 행은 버튼을 켜 두고, 누르면 "롤백으로 되돌린 분석을 다시 실행한다"는 확인을 받은 뒤 보낸다. 수동 실행은 이 조건을 넘어 진행하고 성공하면 보류가 풀린다(`03` 3.2, `05` 3.7). `needs_path`를 비롯한 그 밖의 값이 걸린 행은 버튼을 끄고 조건의 문구를 적는다.
 - "분석 실행"은 `POST /api/measurements/run {paths}`다. 여러 행을 골라 한 번에 100개까지 보낸다. `rejected`의 행은 코드의 문구와 함께 알린다.
 - 처리된 행의 "다시 분석"은 `POST /api/measurements/reanalyze {path, waive: []}`를 먼저 보낸다. 409 `confirmation_required`이면 `details.conditions`를 확인란으로 보여 주고 사용자가 확인한 것을 `waive`에 담아 다시 보낸다. `needs_path`는 확인할 수 없고 "원본 경로를 먼저 적어라"를 안내한다(D-18).
-- `ResultDrawer`는 `GET /api/measurements/result?path=`를 그린다: `state`, `quality` 배지와 `quality_reasons`, `fields` 표(키, 값, 단위), `plots`의 그림(`GET /api/attachments/file?path=`, `quicklook`이 먼저), `data_path.display`(호스트 경로, 복사 버튼)와 `data_path.error`의 문구, `last_run`(플러그인, 시작 시각, 걸린 시간, `outcome`, `error_code`, `batch_id`의 롤백 링크), "노트 열기". 분석 대상이 아닌 행의 서랍은 속성 표와 본문 미리보기다. 플롯이 없으면 "플롯 없음", `last_run`이 `null`이면 "아직 분석되지 않았다"를 적는다.
+- `ResultDrawer`는 `GET /api/measurements/result?path=`를 그린다: `state`, `quality` 배지와 `quality_reasons`, `fields` 표(키, 값, 단위), `plots`의 그림(`GET /api/attachments/file?path=`, `quicklook`이 먼저), `data_path.display`(호스트 경로, 복사 버튼)와 `data_path.error`의 문구, `last_run`(플러그인, 시작 시각, 걸린 시간, `outcome`, `error_code`, `batch_id`의 롤백 링크), "노트 열기". 분석 대상이 아닌 행의 서랍은 속성 표와 본문 미리보기다. 플롯이 없으면 "플롯 없음", `last_run`이 `null`이면 "아직 분석되지 않았다"를 적는다. `quality_reasons`, `plots`, `last_run`은 노트가 아니라 서버의 실행 기록(`analysis_runs`)에서 온다. 노트에는 출력 필드와 상태·품질만 있으므로 화면은 frontmatter에서 분석 출처를 찾지 않는다(D-18).
 
 ## 10. 테스트
 
@@ -586,14 +588,14 @@ function layoutLineage(nodes: { id: string; column: number }[], edges: { source:
 
 | 파일 | 내용 | vitest가 확인하는 것 |
 |---|---|---|
-| `backend/tests/data/ofm_vectors.json` | 조사의 77개 벡터(위키링크 25, 임베드 크기 6, PDF 파라미터 3, 콜아웃 28, 태그 9, 블록 id 6) | `wikilinks`, `embed_sizes`, `callouts` 묶음 59개가 `lib/ofm.ts`의 결과와 같다. 나머지 묶음은 화면이 해석하지 않으므로 백엔드만 쓴다 |
-| `backend/tests/data/canvas/sample.canvas`, `backend/tests/data/canvas/canvas_cases.json` | 공식 샘플과 유효 22건, 무효 34건(`05` 5장) | 유효한 문서마다 `flowToCanvas(doc, …canvasToFlow(doc))`가 입력과 깊은 비교로 같고 바뀌지 않은 요소는 같은 객체다 |
+| `backend/tests/data/ofm/ofm_vectors.json` | 조사의 77개 벡터(위키링크 25, 임베드 크기 6, PDF 파라미터 3, 콜아웃 28, 태그 9, 블록 id 6) | `wikilinks`, `embed_sizes`, `callouts` 묶음 59개가 `lib/ofm.ts`의 결과와 같다. 나머지 묶음은 화면이 해석하지 않으므로 백엔드만 쓴다 |
+| `backend/tests/data/canvas/official-sample.canvas`, `backend/tests/data/canvas/canvas_cases.json` | 공식 샘플과 유효 22건, 무효 34건(`05` 5장) | 유효한 문서마다 `flowToCanvas(doc, …canvasToFlow(doc))`가 입력과 깊은 비교로 같고 바뀌지 않은 요소는 같은 객체다 |
 
 ### 10.4 반드시 두는 테스트
 
-- 미리보기: `test_preview_plugin_order_sanitises_before_decorating`, `test_preview_script_iframe_and_event_attributes_removed`, `test_preview_frontmatter_block_not_rendered`, `test_preview_wikilink_alias_and_heading_become_internal_link`, `test_preview_image_embed_uses_attachment_endpoint_with_width`, `test_preview_wikilink_inside_code_left_as_text`, `test_preview_model_variant_renders_no_img_and_no_raw_html`, `test_preview_streaming_open_mermaid_fence_shown_as_code`.
-- Mermaid: `test_mermaid_options_are_frozen_and_block_remote_images`, `test_mermaid_hostile_labels_produce_no_script_or_handler`, `test_mermaid_syntax_error_sets_error_state_and_shows_code_and_line_as_text`, `test_mermaid_source_change_updates_without_remount`, `test_mermaid_internal_link_click_calls_on_open_note_and_prevents_default`, `test_mermaid_unregistered_type_reports_unsupported_diagram`.
+- 미리보기: `test_preview_plugin_order_sanitises_before_decorating`, `test_preview_script_iframe_and_event_attributes_removed`, `test_preview_frontmatter_block_not_rendered`, `test_preview_wikilink_alias_and_heading_become_internal_link`, `test_preview_image_embed_uses_attachment_endpoint_with_width`, `test_preview_wikilink_inside_code_left_as_text`, `test_preview_model_variant_renders_no_img_and_no_raw_html`, `test_preview_streaming_open_mermaid_fence_shown_as_code`, `test_wikilink_click_opens_path_from_notes_resolve_and_reports_ambiguous`.
+- Mermaid: `test_mermaid_options_are_frozen_and_block_remote_images`, `test_mermaid_hostile_labels_produce_no_script_or_handler`, `test_mermaid_syntax_error_sets_error_state_and_shows_code_and_line_as_text`, `test_mermaid_source_change_updates_without_remount`, `test_mermaid_internal_link_click_calls_on_open_note_and_prevents_default`, `test_mermaid_gitgraph_and_journey_render_from_full_entry`, `test_mermaid_text_without_diagram_type_reports_unsupported_diagram`.
 - 에디터: `test_editor_external_value_does_not_echo_on_change`, `test_editor_wikilink_completion_active_in_body_and_frontmatter`, `test_editor_frontmatter_completion_inserts_quoted_link`, `test_editor_knap_mode_keeps_markdown_and_adds_knap_classes`, `test_properties_status_change_sends_single_key_patch_with_if_match`, `test_properties_readonly_while_text_buffer_dirty`, `test_save_conflict_opens_dialog_with_disk_diff`, `test_save_overwrite_resends_with_current_sha256`, `test_external_change_reloads_clean_buffer_and_keeps_dirty_buffer`.
-- 셸과 API: `test_api_send_adds_request_header_and_if_match`, `test_api_error_envelope_becomes_api_error_with_code`, `test_ws_vault_changed_skips_own_write_and_invalidates_others`, `test_ws_hello_invalidates_all_queries`, `test_ws_reconnect_backoff_resets_after_hello`, `test_i18n_ko_and_en_have_same_placeholders`, `test_i18n_every_known_code_has_message`, `test_palette_opens_on_mod_k_and_filters_by_keyword_in_both_languages`, `test_shell_claude_disabled_disables_assistant_input_only`.
+- 셸과 API: `test_api_send_adds_request_header_and_if_match`, `test_api_error_envelope_becomes_api_error_with_code`, `test_ws_vault_changed_skips_own_write_and_invalidates_others`, `test_ws_hello_invalidates_all_queries`, `test_ws_reconnect_backoff_resets_after_hello`, `test_i18n_ko_and_en_have_same_placeholders`, `test_i18n_every_known_code_has_message`, `test_palette_opens_on_mod_k_and_filters_by_keyword_in_both_languages`, `test_shell_claude_disabled_disables_assistant_input_only`, `test_adoption_gate_dirty_worktree_lists_paths_and_disables_confirm`.
 - 계보와 캔버스: `test_layout_same_column_nodes_share_x`, `test_lineage_of_cyclic_edges_terminates`, `test_canvas_roundtrip_reuses_untouched_objects`, `test_canvas_move_changes_only_x_and_y_as_integers`, `test_canvas_unknown_type_and_keys_preserved`, `test_canvas_defaults_not_materialised`, `test_canvas_edge_without_sides_draws_but_saves_no_sides`, `test_canvas_group_drag_moves_contained_nodes`.
-- 표와 화면: `test_table_blank_and_uncertain_values_sort_last_both_directions`, `test_table_number_range_and_enum_filters_combine_with_and`, `test_preset_note_cells_render_links_and_null_path_as_unresolved`, `test_approvals_evidence_span_highlight_uses_code_points`, `test_approvals_null_span_disables_approve`, `test_quick_capture_default_not_overwriting_touched_field`, `test_quick_capture_preview_warns_filled_keys`, `test_sse_parser_handles_split_chunks_and_discard_partial`.
+- 표와 화면: `test_table_blank_and_uncertain_values_sort_last_both_directions`, `test_table_number_range_and_enum_filters_combine_with_and`, `test_preset_note_cells_render_links_and_null_path_as_unresolved`, `test_approvals_evidence_span_highlight_uses_code_points`, `test_approvals_null_span_disables_approve`, `test_related_slide_unlink_calls_approvals_unlink`(`candidate_path`가 `null`인 자동 연결에만 버튼이 있고 `import_path`, `slide_number`, `target_note`를 보낸다), `test_slide_number_shown_with_at_least_two_digits`, `test_table_rollback_hold_row_runs_after_confirm_and_needs_path_row_disabled`, `test_quick_capture_default_not_overwriting_touched_field`, `test_quick_capture_preview_warns_filled_keys`, `test_sse_parser_handles_split_chunks_and_discard_partial`.

@@ -1,0 +1,79 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://example.invalid/schemas/jsoncanvas-1.0.schema.json",
+  "title": "JSON Canvas 1.0 (jsoncanvas.org/spec/1.0, 2024-03-11)",
+  "type": "object",
+  "properties": {
+    "nodes": { "type": "array", "items": { "$ref": "#/$defs/node" } },
+    "edges": { "type": "array", "items": { "$ref": "#/$defs/edge" } }
+  },
+  "additionalProperties": true,
+  "$defs": {
+    "canvasColor": {
+      "type": "string",
+      "pattern": "^([1-6]|#[0-9A-Fa-f]{6})$"
+    },
+    "side": { "enum": ["top", "right", "bottom", "left"] },
+    "end": { "enum": ["none", "arrow"] },
+    "node": {
+      "type": "object",
+      "required": ["id", "type", "x", "y", "width", "height"],
+      "properties": {
+        "id": { "type": "string", "minLength": 1 },
+        "type": { "enum": ["text", "file", "link", "group"] },
+        "x": { "type": "integer" },
+        "y": { "type": "integer" },
+        "width": { "type": "integer" },
+        "height": { "type": "integer" },
+        "color": { "$ref": "#/$defs/canvasColor" }
+      },
+      "additionalProperties": true,
+      "allOf": [
+        {
+          "if": { "properties": { "type": { "const": "text" } }, "required": ["type"] },
+          "then": { "required": ["text"], "properties": { "text": { "type": "string" } } }
+        },
+        {
+          "if": { "properties": { "type": { "const": "file" } }, "required": ["type"] },
+          "then": {
+            "required": ["file"],
+            "properties": {
+              "file": { "type": "string", "minLength": 1 },
+              "subpath": { "type": "string", "pattern": "^#" }
+            }
+          }
+        },
+        {
+          "if": { "properties": { "type": { "const": "link" } }, "required": ["type"] },
+          "then": { "required": ["url"], "properties": { "url": { "type": "string" } } }
+        },
+        {
+          "if": { "properties": { "type": { "const": "group" } }, "required": ["type"] },
+          "then": {
+            "properties": {
+              "label": { "type": "string" },
+              "background": { "type": "string" },
+              "backgroundStyle": { "enum": ["cover", "ratio", "repeat"] }
+            }
+          }
+        }
+      ]
+    },
+    "edge": {
+      "type": "object",
+      "required": ["id", "fromNode", "toNode"],
+      "properties": {
+        "id": { "type": "string", "minLength": 1 },
+        "fromNode": { "type": "string" },
+        "fromSide": { "$ref": "#/$defs/side" },
+        "fromEnd": { "$ref": "#/$defs/end" },
+        "toNode": { "type": "string" },
+        "toSide": { "$ref": "#/$defs/side" },
+        "toEnd": { "$ref": "#/$defs/end" },
+        "color": { "$ref": "#/$defs/canvasColor" },
+        "label": { "type": "string" }
+      },
+      "additionalProperties": true
+    }
+  }
+}

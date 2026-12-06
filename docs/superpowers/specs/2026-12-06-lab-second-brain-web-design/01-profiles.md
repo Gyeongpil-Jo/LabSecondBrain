@@ -25,7 +25,7 @@
 
 깨진 프로파일은 기동을 멈추지 않는다. 프로파일마다 `ProfileLoadReport`를 만들어 설정 화면과 알림에 보인다. 오류가 없는 프로파일만 "설치된 프로파일"이다. 오류가 있는 프로파일은 선택할 수 없고 타입 해석에 들어가지 않는다. 다만 검증에 실패한 사용자 프로파일도 `folders` 블록을 읽을 수 있으면(YAML이 파싱되고 `folders`가 매핑이면) 그 가운데 2.2의 규칙에 맞는 역할 폴더 값은 보호 규칙의 합집합(12장)에 넣는다(D-06). 그 프로파일의 엔티티 폴더와 `agent_patch_keys`는 넣지 않는다.
 
-- **1단계(정적)**: 기동과 `reload()` 때 모든 프로파일에 적용한다. 256 KiB 이하의 UTF-8 파일을 `yaml.safe_load`(중복 키는 오류)로 읽고, 모르는 키를 금지한 Pydantic 모델로 검증한 뒤 교차 참조를 확인한다.
+- **1단계(정적)**: 기동과 `reload()` 때 모든 프로파일에 적용한다. 256 KiB 이하의 UTF-8 파일을 `yaml.load(text, Loader=UniqueKeySafeLoader)`로 읽는다. `UniqueKeySafeLoader`는 `yaml.SafeLoader`의 하위 클래스이고 `construct_mapping`에서 같은 키가 두 번 나오면 깊이와 상관없이 `ConstructorError`를 낸다(`yaml.safe_load`는 중복 키를 오류로 내지 않고 뒤의 값을 쓴다). 그 뒤 모르는 키를 금지한 Pydantic 모델로 검증하고 교차 참조를 확인한다. 테스트: `test_profile_yaml_duplicate_key_is_yaml_error`.
 - **2단계(실행)**: 사용자 프로파일을 저장할 때와 활성화할 때, 그리고 내장 프로파일은 CI에서 적용한다. 템플릿마다 `knap validate`와 시험 렌더(3.1)를 하고, `sql` 프리셋과 `audit_checks`를 빈 뷰 스키마에 prepare한다.
 - **내장 프로파일끼리의 규칙**: CI의 `test_builtin_profiles_share_only_common_entities`가 확인한다. 둘 이상의 내장 프로파일이 선언한 타입은 엔티티 정의 전체와 템플릿 파일의 바이트가 같아야 한다(8.4의 공통 엔티티). 그 밖의 타입과 엔티티 폴더는 내장 프로파일 사이에서 겹치면 안 된다. 사용자 프로파일에는 이 규칙을 적용하지 않는다(복제본은 원본과 같은 타입을 선언한다).
 
@@ -74,7 +74,7 @@ class ProfileRegistry:                                            # backend/core
 
 - `entity_for_type`, `field_type`, `required_keys`, `agent_patch_keys`, `literature`는 활성 프로파일, 내장 프로파일(`evidence-lab`, `device-lineage-eln`, `computational-sim` 순), 사용자 프로파일(id 오름차순) 순서로 찾아 처음 나온 정의를 쓴다.
 - `agent_patch_keys`는 그 타입이 `analysis.entity`이면 모든 `analysis_plugins[].output_fields`와 `state_field`, `quality_field`이고, 아니면 빈 집합이다(D-05, D-18). 분석 출처는 노트의 키가 아니므로 여기에 없다. 워커는 배치를 시작할 때 받은 스냅샷으로 그 배치를 끝낸다.
-- `required_keys`는 `VaultWriter`와 폼이 `fill_required`(`02` 10.2)에 넘길 필수 키를 구할 때 부른다. `values`는 선언 타입으로 읽은 그 노트의 값이고 `required_when`은 3.3의 평가기로 판정한다. 선언이 없는 타입이면 빈 튜플이다.
+- `required_keys`는 `VaultWriter`와 폼이 `fill_required`(`02` 10.2)에 넘길 필수 키를 구할 때, 그리고 `patch` 빠른 동작의 호출자가 패치를 적용한 뒤의 값에서 빈 필수 키를 찾을 때(3.2의 3) 부른다. `values`는 선언 타입으로 읽은 그 노트의 값이고 `required_when`은 3.3의 평가기로 판정한다. 선언이 없는 타입이면 빈 튜플이다.
 - `id_patterns`는 질문 속 ID 참조 인식(`04-claude-mcp.md` 3.1)이, `lineage_edges`는 계보 계산(`LineageService`, `05-api.md` 3.9)이 쓴다. 다른 프로파일 타입의 노트 하나에 대한 계보 요약은 `entity_for_type()`이 준 정의의 `parent_link_fields`를 읽는다.
 - `ProfileSnapshot`은 불변 Pydantic 모델이고 `model_dump(mode="json")`의 결과가 2장의 표와 같은 키의 JSON이다. `05-api.md` 3.12가 이것을 응답에 그대로 싣고, 관리 함수도 그 절의 경로가 부른다(규칙은 11장).
 
@@ -124,7 +124,7 @@ class ProfileRegistry:                                            # backend/core
 
 ### 2.3 `entities.<type>`
 
-타입 이름은 `^[a-z][a-z0-9_]*$`이고 노트 frontmatter의 `type` 값이다. `ppt_import`, `ppt_link_candidate`, `ppt_knowledge`, `weekly_audit`, `web_clip`은 코어가 만드는 노트의 타입으로 예약되어 있어 프로파일이 선언할 수 없다(형식은 `03-workers.md`).
+타입 이름은 `^[a-z][a-z0-9_]*$`이고 노트 frontmatter의 `type` 값이다. `ppt_import`, `ppt_link_candidate`, `ppt_knowledge`, `weekly_audit`, `web_clip`은 코어가 만드는 노트의 타입으로 예약되어 있어 프로파일이 선언할 수 없다. 형식은 `03-workers.md`가 소유하고, 다섯 타입의 템플릿은 프로파일이 아니라 `backend/core_templates/<타입>.knap.md`에 있다(`03-workers.md` 2.1).
 
 | 키 | 타입 | 필수 | 의미 |
 |---|---|---|---|
@@ -169,7 +169,7 @@ class ProfileRegistry:                                            # backend/core
 | | `module`, `output_fields` | `^[a-z_][a-z0-9_]*$`인 모듈 이름(`plugins/<module>.py`로만 해석한다)과 기록할 수 있는 필드키 목록(모두 `number`, `owner: plugin`) |
 | | `params`, `timeout_s` | 임계값과 설정의 map(스칼라 또는 스칼라 목록)과 시간 제한(초, 기본 60, 최대 600). 지수 표기는 `5.0e-6`처럼 소수점과 부호를 쓴다(PyYAML은 `5e-6`을 문자열로 읽는다) |
 | `ppt_target_entities[]` | `entity`, `via` | 이 타입의 노트 이름이 PPT 파일 이름이나 본문에 나오면 대상 후보다(D-16, 찾는 방법은 `03-workers.md`). `via`가 있으면 그 `link` 필드가 가리키는 노트를 대상으로 삼는다 |
-| `literature` | `import_entity`, `note_entity` | `@citekey.import.md`와 `@citekey.md`의 엔티티. 둘 다 `folder`가 `{literature}`이고 `filename_template`이 `@{citekey}.import`, `@{citekey}`여야 한다. `import_entity`는 `quick_capture: false`이고 `owner: human` 필드는 `status`만 둘 수 있다(다시 만들어도 유지되는 사람 소유 키다. `02-vault-core.md` 3.3의 `human_owned_keys`와 4장) |
+| `literature` | `import_entity`, `note_entity` | `@citekey.import.md`와 `@citekey.md`의 엔티티. 둘 다 `folder`가 `{literature}`이고 `filename_template`이 `@{citekey}.import`, `@{citekey}`여야 한다. `import_entity`는 `quick_capture: false`이고 `owner: human` 필드는 `status`만 둘 수 있다(다시 만들어도 유지되는 사람 소유 키다. `02-vault-core.md` 3.3 `human_owned_keys`의 `lit_import: [status]`와 4장). 엔티티에 "기계가 만든다"는 표시 키는 따로 없고 이 `import_entity` 지정이 그 표시다 |
 | | `citekey.pattern`, `citekey.generate` | citekey 검증 정규식과 생성 규칙(8.3) |
 | `audit_checks[]` | `id`, `title`, `severity`, `sql` | 식별자, LocalizedText, `warning` 또는 `info`, 점검 SQL(5장) |
 
@@ -285,7 +285,7 @@ audit_checks:                             # 활성 소자의 누락 기록: 쿨�
 | `list` | `text`의 목록 | 문자열의 배열(`[]`) | `{{ key \| yaml_property:"key" }}` | 항목 입력 |
 
 - `owner: plugin` 필드는 변수로 넘기지 않고 템플릿에 `key:`만 적는다.
-- **빈 값**: 키 없음, `null`, `""`, `[]`, `⟦?⟧`는 모두 빈 값이다. 필수 검사, 필터 식, 점검이 똑같이 다룬다. `sql` 프리셋은 `02` 9.2의 뷰가 주는 값을 그대로 본다(`⟦?⟧`는 문자열로 남는다).
+- **빈 값**: 키 없음, `null`, `""`, `[]`, `⟦?⟧`는 모두 빈 값이다. 필수 검사, 필터 식, 점검이 똑같이 다룬다. `sql` 프리셋은 `02` 9.2의 뷰가 주는 값을 그대로 본다(빈 값과 `⟦?⟧`는 `text`, `num`이 `NULL`인 행으로 보인다).
 - **예약 변수**: `note_name`(확정된 basename), `seq`(정수), `today`(`YYYY-MM-DD`), `now`(`YYYY-MM-DDTHH:MM:SS`). `literature.import_entity`의 템플릿에는 `clip_markdown`, `clip_description`, `clip_published`, `clip_arxiv_id`, `clip_pdf_url`도 넘긴다. 웹 클리퍼가 채우는 문자열이고(`03-workers.md` 7.5) 일괄 가져오기에서는 `""`다.
 - **필드 키로 쓸 수 없는 이름**: 예약 변수, `type`, `generated_by`, `body_sha256`, `source_path`, `source_sha256`, `content_hash`, `loop`, Obsidian 기본 속성 `publish`, `permalink`, `description`, `image`, `cover`, 그리고 knap 예약어 `if`, `elseif`, `else`, `endif`, `for`, `in`, `endfor`, `set`, `and`, `or`, `not`, `contains`, `true`, `false`, `null`. `tags`, `aliases`, `cssclasses`를 선언하려면 `list`여야 한다.
 - **템플릿 형식**: 첫 줄은 `---`이고 frontmatter에 `type: <타입>`을 리터럴로 적는다. frontmatter 안에서는 `{% if %}`, `{% for %}`, 주석, `{{- -}}`를 쓰지 않는다. 줄이 합쳐지거나 들여쓰기가 깨진다.
@@ -298,7 +298,7 @@ audit_checks:                             # 활성 소자의 누락 기록: 쿨�
 
 1. `quick_capture: true`인 활성 프로파일의 엔티티마다 폼 하나가 생긴다. `quick_actions`는 그 위에 따로 나열한다.
 2. 입력란은 `owner: human`이고 `in_form: true`인 필드를 선언 순서대로 놓는다. `filename_template`이 없는 엔티티는 맨 위에 "노트 이름" 입력란을 둔다.
-3. 필수 표시는 `required_fields`와 `required_when`에서 나온다. 필수 필드를 비운 채 저장해도 거부하지 않는다. 백엔드가 `⟦?⟧`를 넣고 채운 키 이름을 응답에 담으며, 화면은 저장 전에 그 사실을 알린다. `patch` 동작도 같다. 파일 이름 토큰에 쓰이는 필드만은 비울 수 없다(4장).
+3. 필수 표시는 `required_fields`와 `required_when`에서 나온다. 필수 필드를 비운 채 저장해도 거부하지 않는다. 백엔드가 `⟦?⟧`를 넣고 채운 키 이름을 응답의 `filled_keys`에 담으며, 화면은 저장 전에 그 사실을 알린다. `patch` 동작은 `fill_required`를 거치지 않으므로 호출자(`03-workers.md` 2.2)가 채운다. 패치 값을 적용한 뒤의 값으로 `required_keys(type, values)`(1.2)를 구하고, 그 가운데 그 동작의 `fields`에 있으면서 빈 키를 `"⟦?⟧"`로 적어 `filled_keys`에 담는다. 폼에 없는 필수 키는 건드리지 않는다. 파일 이름 토큰에 쓰이는 필드만은 비울 수 없다(4장).
 4. `link`, `link_list`의 선택지는 `link_to` 타입의 노트 중 `options_filter`를 만족하는 것이다. 폼에서는 없는 노트를 가리킬 수 없다(422 `unknown_link_target`).
 5. 서버는 입력 검증(타입 변환, 기본값과 `default_query` 적용), 이름 확정(4장), `knap render`, `check_rendered`(평면 YAML 확인, `03-workers.md` 2.1), `fill_required`(`02` 10.2), 배타 생성(`VaultWriter.create`)을 이 순서로 한다. 필수 표기는 렌더한 뒤의 텍스트에 한다(3.1). 일련번호가 있는 이름은 `create_with_sequence`(`02` 10.3) 안에서 확정하고 렌더한다. 폼에는 저장 전에 예상 이름을 보여 준다.
 
@@ -336,7 +336,7 @@ value  = 숫자 | "true" | "false" | 큰따옴표 문자열 | 공백 없는 단�
 
 - **`id_pattern`**은 새 이름의 검증과 PPT 대상 인식에 쓴다. 이미 있는 노트가 패턴과 다르면 점검이 `name_pattern_mismatch`로만 알린다. `id_field`가 있는 엔티티는 그 키에 basename을 적는다.
 - **빈 토큰**: 토큰이 가리키는 필드가 비었거나 `⟦?⟧`이면 이름을 만들지 않는다. 폼은 422 `name_token_missing`으로 거부하고 일괄 가져오기는 그 행을 거부한다. `folder`의 `{필드키}` 토큰도 같다.
-- **일련번호**는 `create_with_sequence`(`02` 10.3)가 할당한다. 넘기는 `SequenceScope.pattern`은 `filename_template`과 `sequence.scope`에서 만들고 `id_pattern`은 쓰지 않는다. 토큰 밖의 글자는 `re.escape`한 리터럴로, `{seq:0Nd}`는 `(?P<seq>[0-9]+)`로, `sequence.scope`에 든 필드의 토큰은 지금 값의 리터럴로, 나머지 토큰은 `.+`로 바꾼다. `folder`는 엔티티 `folder`의 첫 `{필드키}` 앞까지이고 `width`는 N이다. 번호는 폴더와 무관하게 볼트 전체의 basename에서 이 패턴으로 센다. 일괄 가져오기는 입력 행 순서대로 번호를 받는다.
+- **일련번호**는 `create_with_sequence`(`02` 10.3)가 할당한다. 넘기는 `SequenceScope.pattern`은 `filename_template`과 `sequence.scope`에서 만들고 `id_pattern`은 쓰지 않는다. 토큰 밖의 글자는 `re.escape`한 리터럴로, `{seq:0Nd}`는 `(?P<seq>[0-9]+)`로, `sequence.scope`에 든 필드의 토큰은 지금 값의 리터럴로, 나머지 토큰은 `.+`로 바꾼다. 자릿수 N은 호출자의 `render(seq)`가 이름을 만들 때 채운다(`02` 10.3). 번호는 폴더와 무관하게 볼트 전체의 basename에서 이 패턴으로 센다. 일괄 가져오기는 입력 행 순서대로 번호를 받는다.
 - **정리와 검사**: 외부 문자열(CSV 값, 웹 페이지 제목)에서 온 토큰 값은 `safe_filename()`(`02` 1.1)을 거친다. 완성된 이름이 `02` 1.1의 새 이름 규칙을 어기면 422 `invalid_name`, `id_pattern`에 맞지 않으면 422 `name_pattern_mismatch`다.
 - **링크 해석**: 위키링크는 Obsidian과 같이 basename으로 찾는다. `|별칭`과 `#헤딩`을 떼고 대소문자를 무시한다. 절차와 같은 이름이 여럿일 때의 선택은 `02` 9.3이 소유한다. 계보, 필터 식, 폼의 선택지는 노트로 해석된 링크(`links.dst_id`가 있는 것)만 쓴다.
 
@@ -369,7 +369,7 @@ value  = 숫자 | "true" | "false" | 큰따옴표 문자열 | 공백 없는 단�
 프리셋의 키는 `id`(`^[a-z][a-z0-9_]*$`, 프로파일 안에서 유일), `title`(LocalizedText), `description`(선택), `kind`(`table`, `sql`, `lineage`, `backlinks` 중 하나, D-21), `params`(선택), `spec`, `view`(선택)다. 프리셋은 Tables 화면의 탭으로, 파라미터는 결과 위의 입력란으로 보인다. 응답 형식은 `05-api.md`가 소유한다.
 
 - `params[]`의 키는 `name`, `label`, `type`(`number`, `integer`, `text`, `enum`, `date`, `note`), `default`, `required`, `values`(`enum`), `note_types`(`note`), `min`, `max`다. `note` 파라미터는 노트 이름을 받아 노트로 해석하고, 해석되지 않으면 422다.
-- `view`는 `{type: table}`(기본) 또는 `{type: bar, x: <열>, y: <열>}`이고 `table`, `sql`에만 쓴다.
+- `view`는 `{type: table}`(기본) 또는 `{type: bar, x: <열>, y: <열>}`이고 `table`, `sql`에만 쓴다. 막대그래프는 같은 결과를 보는 방식 하나이고 프리셋의 종류를 늘리지 않는다(D-21).
 
 | `kind` | `spec` 키 | 타입 | 의미 |
 |---|---|---|---|
@@ -394,8 +394,13 @@ value  = 숫자 | "true" | "false" | 큰따옴표 문자열 | 공백 없는 단�
 ## 7. 분석 플러그인
 
 ```python
-# backend/plugin_api.py — 플러그인이 import하는 유일한 앱 모듈
+# backend/plugin_api.py — 플러그인이 import하는 유일한 앱 모듈. 다른 backend 모듈을 import하지 않는다
 PLUGIN_API_VERSION = 1
+QUALITY_VALUES = ("ok", "check")
+PLOT_NAME_PATTERN = re.compile(r"^[a-z0-9_]{1,40}$")
+MAX_PLOTS = 4
+MAX_PLOT_BYTES = 5 * 1024 * 1024          # 5 MiB
+# JsonValue = None | bool | int | float | str | list[JsonValue] | dict[str, JsonValue]
 
 @dataclass(frozen=True)
 class AnalysisContext:
@@ -410,9 +415,10 @@ class AnalysisContext:
 @dataclass(frozen=True)
 class AnalysisResult:
     fields: Mapping[str, float]           # 키는 output_fields의 부분집합
-    plots: Mapping[str, str] = field(default_factory=dict)  # 이름(^[a-z0-9_]{1,40}$) → output_dir 안의 PNG. 4개 이하, 각 5 MiB 이하
+    plots: Mapping[str, str] = field(default_factory=dict)  # 플롯 이름(PLOT_NAME_PATTERN) → output_dir 기준 상대 파일 이름(PNG). MAX_PLOTS개 이하, 각 MAX_PLOT_BYTES 이하
     quality: Literal["ok", "check"] = "check"
     quality_reasons: Sequence[str] = ()   # check면 한 개 이상
+    def shape_errors(self) -> tuple[str, ...]: ...   # 프로파일과 파일 없이 알 수 있는 계약 위반. 예외를 내지 않는다(7.1)
 
 class PluginInputError(Exception): ...    # 데이터를 읽을 수 없거나 형식이 다르다
 
@@ -425,10 +431,11 @@ class BaseAnalysisPlugin(ABC):
 ### 7.1 로딩, 결정론, 결과 처리
 
 - 모듈 파일은 `BaseAnalysisPlugin`의 하위 클래스 `Plugin` 하나를 내보낸다. 기법 하나에 스크립트 하나다. `module`은 그 프로파일의 `plugins/<module>.py`로만 해석하고, 1단계 검증은 파일이 있는지만 본다.
-- 플러그인 코드는 실행마다 띄우는 자식 프로세스에서만 import하고 앱 프로세스는 import하지 않는다. 자식 프로세스의 환경, 시간·메모리 한도, 결과 전달 방식, 플롯을 `{attachments}` 아래에 두는 경로는 `03-workers.md`가 소유한다.
+- 플러그인 코드는 실행마다 띄우는 자식 프로세스에서만 import하고 앱 프로세스는 import하지 않는다. 자식 프로세스의 환경, 시간·메모리 한도, 결과 전달 방식, 플롯을 `{attachments}/Analysis_Plots/<노트 이름>.<플롯 이름>.png`로 옮기는 일은 `03-workers.md` 3장이 소유한다.
 - 쓸 수 있는 것은 표준 라이브러리, `numpy`, `scipy`, `matplotlib`(`Agg`), `backend.plugin_api`, 같은 `plugins/` 안의 모듈이다.
 - 같은 입력 바이트와 같은 `params`에는 같은 `fields`를 돌려준다. 난수를 쓰려면 고정 시드를 쓴다. 시계와 네트워크를 쓰지 않고, `data_path` 밖을 읽지 않으며 `output_dir` 밖에 쓰지 않는다.
 - 계산할 수 없는 값은 추정하지 않는다. 그 필드를 결과에서 빼고 이유를 `quality_reasons`에 적는다. 물리적 해석을 문장으로 만들지 않고, `quality_reasons`에는 판정 조건만 적는다(예: `snr 3.1 < min_snr 5.0`).
+- `AnalysisResult.shape_errors()`는 프로파일과 파일 시스템 없이 알 수 있는 위반을 문자열 목록으로 돌려준다: `quality`가 `QUALITY_VALUES` 밖, `check`인데 이유가 없음, 빈 문자열인 이유, 숫자가 아닌 `fields` 값(불리언 포함), `MAX_PLOTS` 초과, `PLOT_NAME_PATTERN`에 맞지 않는 플롯 이름. `output_fields` 밖의 키와 플롯 파일의 위치·크기는 실행기가 확인한다. NaN과 무한대는 여기서 위반이 아니고 아래 표대로 분석기가 그 필드를 비운다.
 
 분석기는 `output_fields`, 상태 필드, 품질 필드만 줄 단위로 바꾼다(D-05, D-18).
 
@@ -436,18 +443,18 @@ class BaseAnalysisPlugin(ABC):
 |---|---|
 | 정상 | 유한한 숫자인 출력 필드를 기록한다. 상태는 `done_value`, 품질은 플러그인의 값이다 |
 | 결과에 없는 출력 필드가 있거나 값이 NaN·무한대 | 그 필드는 빈 값으로 두고(다시 분석한 경우 이전 값을 지운다) 품질을 `check`로 낮추며 이유를 더한다 |
-| `fields`에 `output_fields` 밖의 키가 있음, `check`인데 이유가 없음, 플롯이 규격 밖 | 결과 전체를 버린다. 노트는 바꾸지 않고 알림을 올린다 |
+| `shape_errors()`가 비어 있지 않음(`check`인데 이유가 없음 등), `fields`에 `output_fields` 밖의 키가 있음, 플롯 파일이 `output_dir` 안에 없거나 `MAX_PLOT_BYTES`를 넘음 | 결과 전체를 버린다. 노트는 바꾸지 않고 알림을 올린다 |
 | `PluginInputError`, 그 밖의 예외, 시간 초과, 비정상 종료 | 노트는 바꾸지 않고 알림을 올린다. 상태는 대기 그대로다 |
 
 ### 7.2 내장 플러그인
 
-세 플러그인 모두 입력은 UTF-8 CSV(BOM 허용, 쉼표 구분, 첫 행이 헤더)이고 열은 헤더 이름으로 찾는다. 숫자가 아닌 행은 버리고, 버린 행이 `max_bad_row_fraction`(기본 0.01)을 넘으면 `check`다. 플롯은 `quicklook` 하나다. 아래 기본값은 모두 제안이다 (검토 필요).
+세 플러그인 모두 입력은 UTF-8 CSV(BOM 허용, 쉼표 구분, 첫 행이 헤더)이고 열은 헤더 이름으로 찾는다. 숫자가 아닌 행은 버리고, 버린 행의 비율이 `params`의 `max_bad_row_fraction`(기본 0.01)을 넘으면 `check`다. 플롯은 이름이 `quicklook`인 PNG 하나다(예: `plots = {"quicklook": "quicklook.png"}`). 아래 기본값은 모두 제안이다 (검토 필요).
 
 | 플러그인 | `params`와 기본값 | `quality: check` 조건 |
 |---|---|---|
-| `raman_spectrum` | `primary_window_cm1: [2600, 2800]`, `reference_window_cm1: [1500, 1650]`, `min_points: 50`, `min_window_points: 10`, `min_snr: 5.0`, `min_r2: 0.90`, `width_range_cm1: [5, 150]` | 유효 행이 `min_points` 미만. 창 안의 점이 `min_window_points` 미만. 피팅이 수렴하지 않음. 피크 높이를 잔차 표준편차로 나눈 값이 `min_snr` 미만. 피팅 R²가 `min_r2` 미만. 반치폭이 `width_range_cm1` 밖. 중심이 창 끝에서 한 점 이내. 기준 피크 높이가 0 이하 (검토 필요) |
-| `iv_transport` | `v_threshold_V: 5.0e-6`, `normal_fit_fraction: 0.2`, `min_points: 50`, `min_fit_points: 5`, `min_r2: 0.98`, `max_ic_fraction: 0.8` | 유효 행이 `min_points` 미만. 전압이 임계값을 넘는 점이 없음. 첫 점부터 임계값을 넘음. `Ic`가 최대 전류의 `max_ic_fraction`을 넘음. 정상 구간의 점이 `min_fit_points` 미만. 직선 피팅 R²가 `min_r2` 미만. `Rn`이 0 이하 (검토 필요) |
-| `trajectory_summary` | `time_column: time`, `observable: energy`, `min_frames: 100`, `equil_tol: 0.25`, `max_discard: 0.5`, `n_blocks: 5`, `max_drift_sigma: 1.0`, `max_rel_sem: 0.02` | 유효 프레임이 `min_frames` 미만. 평형 시점을 찾지 못함. 드리프트의 절댓값이 `max_drift_sigma` × 표준편차를 넘음. 블록 표준오차가 `max_rel_sem` × 평균의 절댓값을 넘음 (검토 필요) |
+| `raman_spectrum` | `primary_window_cm1: [2600, 2800]`, `reference_window_cm1: [1500, 1650]`, `min_points: 50`, `min_window_points: 10`, `min_snr: 5.0`, `min_r2: 0.90`, `width_range_cm1: [5, 150]`, `max_bad_row_fraction: 0.01` | 유효 행이 `min_points` 미만. 창 안의 점이 `min_window_points` 미만. 피팅이 수렴하지 않음. 피크 높이를 잔차 표준편차로 나눈 값이 `min_snr` 미만. 피팅 R²가 `min_r2` 미만. 반치폭이 `width_range_cm1` 밖. 중심이 창 끝에서 한 점 이내. 기준 피크 높이가 0 이하 (검토 필요) |
+| `iv_transport` | `v_threshold_V: 5.0e-6`, `normal_fit_fraction: 0.2`, `min_points: 50`, `min_fit_points: 5`, `min_r2: 0.98`, `max_ic_fraction: 0.8`, `max_bad_row_fraction: 0.01` | 유효 행이 `min_points` 미만. 전압이 임계값을 넘는 점이 없음. 첫 점부터 임계값을 넘음. `Ic`가 최대 전류의 `max_ic_fraction`을 넘음. 정상 구간의 점이 `min_fit_points` 미만. 직선 피팅 R²가 `min_r2` 미만. `Rn`이 0 이하 (검토 필요) |
+| `trajectory_summary` | `time_column: time`, `observable: energy`, `min_frames: 100`, `equil_tol: 0.25`, `max_discard: 0.5`, `n_blocks: 5`, `max_drift_sigma: 1.0`, `max_rel_sem: 0.02`, `max_bad_row_fraction: 0.01` | 유효 프레임이 `min_frames` 미만. 평형 시점을 찾지 못함. 드리프트의 절댓값이 `max_drift_sigma` × 표준편차를 넘음. 블록 표준오차가 `max_rel_sem` × 평균의 절댓값을 넘음 (검토 필요) |
 
 ## 8. `evidence-lab`
 
@@ -484,7 +491,7 @@ class BaseAnalysisPlugin(ABC):
 
 - 엣지는 `sample → measurement`(`measurement.sample`, one, 필수)와 `measurement → analysis`(`analysis.measurements`, many, 선택)다. `lineage_chain: [sample, measurement, analysis]`.
 - `ppt_target_entities: [{entity: sample}, {entity: measurement, via: sample}]`. 측정 ID가 나오면 그 시료를 대상으로 삼는다.
-- `analysis` 블록은 `entity: measurement`, `selector_field: technique`, `state_field: status`(`raw` → `processed`), `quality_field: quality`, `data_path_field: raw_path`다. `analysis_plugins`는 `raman_spectrum`(`when: [Raman]`, `output_fields: [peak_position, peak_width, intensity_ratio]`) 하나다.
+- `analysis` 블록은 `entity: measurement`, `selector_field: technique`, `state_field: status`(`raw` → `processed`), `quality_field: quality`, `data_path_field: raw_path`다. `analysis_plugins`는 `raman_spectrum`(`when: [Raman]`, `output_fields: [peak_position, peak_width, intensity_ratio]`) 하나다. 그 `params`는 7.2 표의 여덟 값이고 `max_bad_row_fraction: 0.01`도 그중 하나다.
 - `literature` 블록은 `import_entity: literature_import`, `note_entity: literature`, `citekey: {pattern: "^[a-z][a-z0-9_-]{2,63}$", generate: "{author}{year}{word}"}`다. 내장 3종이 같은 블록을 갖는다(8.4). citekey는 다음 순서로 정한다.
   1. 가져온 자료(BibTeX, CSL-JSON)에 키가 있으면 소문자로 바꾸고 `[a-z0-9_-]` 밖의 문자를 지운 뒤 `pattern`에 맞으면 쓴다.
   2. 아니면 `generate`로 만든다. `{author}`는 첫 저자의 성, `{year}`는 출판 연도 네 자리, `{word}`는 제목에서 `a`, `an`, `the`, `on`, `of`, `in`, `for`, `and`, `to`를 뺀 첫 단어다. 각 부분은 NFKD로 풀어 결합 문자를 지우고 소문자 `[a-z0-9]`만 남긴다. 남는 것이 없으면 저자는 `anon`, 연도는 `nd`, 단어는 생략한다.
@@ -529,7 +536,7 @@ LEFT JOIN props i ON i.note_id = n.note_id AND i.key = 'issue' WHERE n.type = 'i
 | `concept` | `aliases`: list, Obsidian 기본 속성 | `aliases` (검토 필요) |
 | `project` | `status`: enum(`active`, `paused`, `done`), 기본 `active`<br>`key_literature`: link_list → `literature`<br>`key_measurements`: link_list → `any`<br>`key_analyses`: link_list → `any`<br>`key_concepts`: link_list → `concept`<br>`ideas`: link_list → `any` | `status` (검토 필요) |
 
-- `literature_import`는 `quick_capture: false`이고 웹 클리퍼와 BibTeX·CSL-JSON 일괄 가져오기가 만든다. 템플릿은 `## 서지 정보`에 `clip_description`, `clip_published`, `clip_arxiv_id`, `clip_pdf_url`을, `## 본문`에 `clip_markdown`을 넣는다(3.1의 예약 변수). `status`는 사람 소유 키라서(`02` 3.3의 `human_owned_keys`와 4장) 가져오기 노트를 다시 만들어도 유지된다.
+- `literature_import`는 `quick_capture: false`이고 웹 클리퍼와 BibTeX·CSL-JSON 일괄 가져오기가 만든다. 템플릿은 `## 서지 정보`에 `clip_description`, `clip_published`, `clip_arxiv_id`, `clip_pdf_url`을, `## 본문`에 `clip_markdown`을 넣는다(3.1의 예약 변수). `status`는 사람 소유 키라서(`02` 3.3 `human_owned_keys`의 `lit_import: [status]`와 4장) 가져오기 노트를 다시 만들어도 유지된다.
 - 허브의 `key_measurements`, `key_analyses`, `ideas`는 `link_to: any`다. 세 프로파일의 선언이 같아야 하는데 측정·분석·아이디어에 해당하는 타입이 프로파일마다 다르기 때문이다(`measurement`, `run`, `sim_run` 등) (검토 필요). `key_*`는 사람만 고른다.
 - 공통 엔티티에는 `parent_link_fields`가 없다. 계보, 분석 대상, 프리셋은 프로파일마다 따로 정한다.
 
@@ -569,7 +576,7 @@ LEFT JOIN props i ON i.note_id = n.note_id AND i.key = 'issue' WHERE n.type = 'i
 - 활성 쿨다운은 `date_end`가 빈 `cooldown` 노트다. 새 런에는 선택한 소자가 `devices`에 들어 있는 활성 쿨다운이 정확히 하나일 때만 그것을 연결한다(3.3).
 - `ppt_target_entities: [{entity: device}]`. `analysis` 블록은 2.6과 같고 `iv_transport`의 `output_fields`는 `[Ic, Rn, IcRn]`이다. 플러그인은 YAML의 `kind`로만 고르고 파일 이름은 보지 않는다. `IV-gate`만 `iv_transport`가 맡고 나머지 셋은 `no_plugin`으로 보고된다. 사람이 다른 이름으로 만든 기존 런 노트도 그대로 쓴다. `audit_checks`는 2.6의 `cooldown_device_without_run` 하나다.
 - 빠른 동작 `new_run`: 폼은 (1) `device`(`type: device`이고 `status != dead`인 노트만 제안), (2) `kind`(네 값 중 하나), (3) `date`(기본 오늘)다. 이름을 `{date} R{번호} {소자} {종류}`로 만들고 `22_Runs`에 `run.knap.md`로 노트를 만든 뒤 연다. `cooldown`은 서버가 활성 쿨다운으로 채우고, 채웠는지를 응답에 담는다.
-- 빠른 동작 `set_device_status`: 소자 하나를 골라 `status`를 바꾼다(예: `bonded` → `dead`). `dead`를 고르면 `death_cause`를 함께 묻는다. 그 소자 노트의 `status`, `death_cause` 줄만 바뀐다.
+- 빠른 동작 `set_device_status`: 소자 하나를 골라 `status`를 바꾼다(예: `bonded` → `dead`). `dead`를 고르면 `death_cause`를 함께 묻고, 비워 두면 `death_cause: "⟦?⟧"`로 적어 `filled_keys`로 알린다(3.2의 3). 그 소자 노트의 `status`, `death_cause` 줄만 바뀐다.
 
 ### 9.4 프리셋 6종
 

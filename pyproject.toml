@@ -1,0 +1,42 @@
+# Tool settings only (ruff, black, pytest). This file has no package metadata;
+# dependencies live in backend/requirements*.in (see docs 07 chapter 3).
+
+[tool.black]
+line-length = 88
+target-version = ["py311"]
+extend-exclude = '''
+/(
+    \.venv
+  | node_modules
+  | data
+  | \.research
+  | frontend
+)/
+'''
+
+[tool.ruff]
+line-length = 88
+target-version = "py311"
+extend-exclude = [".venv", "node_modules", "data", ".research", "frontend"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "ANN", "TID251"]
+
+[tool.ruff.lint.flake8-tidy-imports.banned-api]
+"datetime.datetime.now".msg = "Use backend.core.clock.now_local() (D-29)."
+"datetime.datetime.today".msg = "Use backend.core.clock.now_local() (D-29)."
+"datetime.date.today".msg = "Use backend.core.clock.today_local() (D-29)."
+
+[tool.ruff.lint.per-file-ignores]
+"backend/core/clock.py" = ["TID251"]
+
+[tool.pytest.ini_options]
+testpaths = ["backend/tests"]
+pythonpath = ["."]
+addopts = "--strict-markers"
+markers = [
+    "requires_soffice: needs LibreOffice (soffice) and pdftoppm; skipped when missing unless LSB_REQUIRE_SOFFICE=1",
+    "live: calls the real Claude API; runs only with LSB_LIVE_CLAUDE=1 and a key",
+    "e2e: API end-to-end tests against a running container",
+    "ui: headless Playwright smoke tests against a running container",
+]
