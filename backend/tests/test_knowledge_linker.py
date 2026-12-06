@@ -9,7 +9,8 @@ from __future__ import annotations
 import hashlib
 import json
 import threading
-from collections.abc import Callable, Sequence
+import time
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any, Final
 
@@ -17,7 +18,7 @@ import httpx2
 import pytest
 
 from backend.app_context import AppContext
-from backend.core import notifications
+from backend.core import git_manager, notifications
 from backend.core.clock import now_local
 from backend.core.guardrails import WriteOrigin
 from backend.core.link_verification import normalize_evidence
@@ -31,10 +32,12 @@ from backend.core.ppt_format import (
     SlideSection,
     build_import_note,
     candidate_name,
+    parse_import_note,
     parse_knowledge_note,
     read_candidate,
     serialise_candidate,
 )
+from backend.core.proc import ToolResult
 from backend.tests.claude_fakes import (
     FakeClaudeTransport,
     json_response,
@@ -54,6 +57,8 @@ from backend.workers.knowledge_linker import (
     KnowledgeLinker,
     install,
 )
+from backend.workers.knowledge_store import Deck
+from backend.workers.knowledge_track_a import LiteratureEntry, title_key, track_a_links
 from backend.workers.supervisor import JobContext, Tick
 
 SOURCE: Final = "TBG/2026-10/group meeting.pptx"
@@ -72,6 +77,8 @@ MAGIC_SLIDE: Final = (
     "Flat bands appear in twisted bilayer graphene near the magic angle."
 )
 RAMAN_SLIDE: Final = "Raman 2D band linewidth broadens for our samples at small twist."
+LONG_SLIDE_LINES: Final = 5_000
+LONG_SLIDE_BUDGET_S: Final = 1.0
 
 
 # --- helpers ------------------------------------------------------------------------
@@ -356,6 +363,53 @@ def test_track_a_short_title_not_matched(
     linker.sync()
 
     assert knowledge(app_ctx).entries == ()
+
+
+def test_track_a_title_broken_over_two_lines_starts_at_first_line(
+    app_ctx: AppContext, linker: KnowledgeLinker
+) -> None:
+    first = "Ref: Disorder mapping of twist angle in twisted"
+    write_deck(
+        app_ctx,
+        [f"Intro line\n{first}\nbilayer graphene by Raman 2D linewidth\nOutro"],
+    )
+
+    linker.sync()
+
+    [entry] = knowledge(app_ctx).entries
+    assert (entry.target_note, entry.evidence_sentence) == (
+        "@park2024disorder.import",
+        first,
+    )
+
+
+def test_track_a_title_in_five_thousand_line_slide_links_quickly() -> None:
+    title = "Raman spectroscopy of graphene and graphite layers"
+    reference = f"Ref: Ferrari et al., {title}"
+    rows = "\n".join(f"row {i} | a | b" for i in range(LONG_SLIDE_LINES))
+    note = parse_import_note(
+        build_import_note(
+            import_note(
+                [f"{rows}\n{reference}"],
+                content_hash=CONTENT_A,
+                source_sha=SOURCE_SHA_A,
+            )
+        )
+    )
+    deck = Deck(IMPORT_PATH, "0" * 64, note)
+    literature = [
+        LiteratureEntry("ferrari2006", "@ferrari2006.import", "", title_key(title))
+    ]
+
+    started = time.perf_counter()
+    links = track_a_links(deck, literature, lambda name: None)
+    elapsed = time.perf_counter() - started
+
+    assert [(link.target_note, link.link_method) for link in links] == [
+        ("@ferrari2006.import", "direct_quote")
+    ]
+    assert links[0].evidence_sentence == reference
+    assert elapsed < LONG_SLIDE_BUDGET_S
 
 
 # --- unlink -------------------------------------------------------------------------
@@ -902,6 +956,65 @@ def test_sync_keeps_track_b_status_of_existing_knowledge_note(
     note = knowledge(app_ctx)
     assert note.track_b_status == "disabled"
     assert len(note.entries) == 1
+
+
+@pytest.mark.parametrize(
+    "copy_path",
+    [
+        KNOWLEDGE_PATH.replace(".knowledge.md", ".knowledge 1.md"),
+        f"00_Inbox/{DECK}.knowledge.md",
+    ],
+    ids=["obsidian_copy_in_folder", "copy_outside_folder"],
+)
+def test_sync_with_copied_knowledge_note_writes_original(
+    app_ctx: AppContext, linker: KnowledgeLinker, copy_path: str
+) -> None:
+    write_deck(app_ctx, ["Compare with [[Magic angle]] results."])
+    linker.sync()
+    copied = disk(app_ctx, KNOWLEDGE_PATH)
+    put_file(app_ctx, copy_path, copied)
+    write_deck(
+        app_ctx,
+        ["Compare with [[Magic angle]] results.", RAMAN_SLIDE],
+        content_hash=CONTENT_B,
+        source_sha=SOURCE_SHA_B,
+    )
+
+    report = linker.sync()
+
+    assert report.result["written"] == [KNOWLEDGE_PATH]
+    assert knowledge(app_ctx).content_hash == CONTENT_B
+    assert disk(app_ctx, copy_path) == copied
+
+
+def test_sync_after_unrelated_note_created_opens_no_batch(
+    app_ctx: AppContext, linker: KnowledgeLinker, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    write_deck(app_ctx, ["Compare with [[Magic angle]] results.", RAMAN_SLIDE])
+    add_candidate(app_ctx, candidate(1, "Compare with", "Fraunhofer pattern"))
+    linker.sync()
+    linker.sync()
+    git_calls: list[Sequence[str]] = []
+    run_tool = git_manager.run_tool
+
+    def counting_run_tool(
+        argv: Sequence[str],
+        *,
+        stdin: bytes | None = None,
+        timeout_s: float,
+        extra_env: Mapping[str, str] | None = None,
+    ) -> ToolResult:
+        git_calls.append(argv)
+        return run_tool(argv, stdin=stdin, timeout_s=timeout_s, extra_env=extra_env)
+
+    monkeypatch.setattr(git_manager, "run_tool", counting_run_tool)
+    put_file(app_ctx, "00_Inbox/shopping list.md", "milk\n")
+
+    report = linker.sync()
+
+    assert report.result["written"] == []
+    assert report.batch_ids == ()
+    assert git_calls == []
 
 
 # --- worker contract ----------------------------------------------------------------
