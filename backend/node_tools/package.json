@@ -1,0 +1,14 @@
+{
+  "name": "lab-second-brain-node-tools",
+  "private": true,
+  "type": "module",
+  "description": "Pinned Node CLIs and libraries the backend runs as child processes (knap, defuddle + linkedom clip bridge).",
+  "engines": {
+    "node": ">=24"
+  },
+  "dependencies": {
+    "defuddle": "0.19.13",
+    "knap": "0.6.0",
+    "linkedom": "0.18.15"
+  }
+}
