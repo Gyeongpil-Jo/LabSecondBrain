@@ -2,7 +2,7 @@
 .env.*
 .venv/
 .cache/
-data/
+/data/
 node_modules/
 frontend/dist/
 __pycache__/
@@ -10,3 +10,4 @@ __pycache__/
 .ruff_cache/
 .DS_Store
 .research/
+.worktrees/

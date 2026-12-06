@@ -1,0 +1,1242 @@
+"""Tests for the profile loader and registry (docs 01 1.2, 2-7, 11, 12)."""
+
+from __future__ import annotations
+
+import copy
+import hashlib
+import json
+from collections.abc import Callable, Mapping
+from pathlib import Path
+from typing import Any, Final
+
+import pytest
+import yaml
+
+from backend.core.knap_runner import KNAP_BIN, KnapRunner
+from backend.core.profile_loader import (
+    BUILTIN_ORDER,
+    MAX_PROFILE_BYTES,
+    PLUGIN_TRUST_FILE,
+    BadProfileIdError,
+    FileNotEditableError,
+    LocalizedPair,
+    NoActiveProfileError,
+    PluginFile,
+    PluginFilesChangedError,
+    PluginTrustRequiredError,
+    ProfileFileExistsError,
+    ProfileIdTakenError,
+    ProfileInvalidError,
+    ProfileLoadReport,
+    ProfileNotFoundError,
+    ProfilePathInvalidError,
+    ProfileReadOnlyError,
+    ProfileRegistry,
+    ProfileWriteConflictError,
+    UniqueKeySafeLoader,
+)
+
+REPO_ROOT: Final = Path(__file__).resolve().parents[2]
+PROFILES_DIR: Final = REPO_ROOT / "profiles"
+MINI_ID: Final = "mini-lab"
+COMMON_FOLDERS: Final[Mapping[str, str]] = {
+    "inbox": "00_Inbox",
+    "ppt_review": "00_Inbox/PPT_연결검토",
+    "analysis": "30_Analysis",
+    "ppt_imports": "30_Analysis/PPT_Imports",
+    "ppt_knowledge": "30_Analysis/PPT_Knowledge",
+    "literature": "40_Literature",
+    "concepts": "50_Concepts",
+    "projects": "70_Projects",
+    "dashboards": "90_Dashboards",
+    "templates": "99_Templates",
+    "attachments": "_attachments",
+}
+SAMPLE_TEMPLATE: Final = """---
+type: sample
+date: {{ date | yaml }}
+status: {{ status | yaml }}
+issue: {{ issue | yaml }}
+---
+# {{ note_name }}
+"""
+RUN_TEMPLATE: Final = """---
+type: run
+sample: {{ sample | wikilink | yaml }}
+kind: {{ kind | yaml }}
+data_path: {{ data_path | yaml }}
+state: {{ state | yaml }}
+quality: {{ quality | yaml }}
+value:
+---
+# {{ note_name }}
+"""
+PLUGIN_SOURCE: Final = """from backend.plugin_api import BaseAnalysisPlugin
+
+
+class Plugin(BaseAnalysisPlugin):
+    def run(self, ctx):
+        raise NotImplementedError
+"""
+
+
+# --- fixtures and builders ------------------------------------------------------
+
+
+def minimal_profile(profile_id: str = MINI_ID) -> dict[str, Any]:
+    """A small pack that passes both stages: two entities, one edge, one plugin."""
+    return {
+        "schema_version": 1,
+        "id": profile_id,
+        "name": {"ko": "미니 랩", "en": "Mini lab"},
+        "folders": dict(COMMON_FOLDERS),
+        "entities": {
+            "sample": {
+                "label": "Sample",
+                "folder": "10_Mini_Samples",
+                "id_pattern": "^S-[0-9]{2,}$",
+                "id_example": "S-01",
+                "template": "sample.knap.md",
+                "required_fields": ["date"],
+                "fields": [
+                    {"key": "date", "type": "date", "default": "$today"},
+                    {"key": "status", "type": "enum", "values": ["ok", "issue"]},
+                    {
+                        "key": "issue",
+                        "type": "text",
+                        "required_when": "status == issue",
+                    },
+                ],
+            },
+            "run": {
+                "label": {"ko": "런", "en": "Run"},
+                "folder": "20_Mini_Runs/{kind}",
+                "template": "run.knap.md",
+                "fields": [
+                    {"key": "sample", "type": "link", "link_to": ["sample"]},
+                    {"key": "kind", "type": "enum", "values": ["a", "b"]},
+                    {"key": "data_path", "type": "path"},
+                    {
+                        "key": "state",
+                        "type": "enum",
+                        "values": ["raw", "done"],
+                        "owner": "system",
+                    },
+                    {
+                        "key": "quality",
+                        "type": "enum",
+                        "values": ["ok", "check"],
+                        "owner": "system",
+                    },
+                    {"key": "value", "type": "number", "owner": "plugin"},
+                ],
+                "parent_link_fields": [
+                    {
+                        "field": "sample",
+                        "parent": "sample",
+                        "cardinality": "one",
+                        "required": True,
+                    }
+                ],
+            },
+        },
+        "lineage_chain": ["sample", "run"],
+        "analysis": {
+            "entity": "run",
+            "selector_field": "kind",
+            "state_field": "state",
+            "pending_value": "raw",
+            "done_value": "done",
+            "quality_field": "quality",
+            "data_path_field": "data_path",
+        },
+        "analysis_plugins": [
+            {"id": "mini", "when": ["a"], "module": "mini", "output_fields": ["value"]}
+        ],
+    }
+
+
+def write_pack(
+    root: Path,
+    profile: Mapping[str, Any] | str,
+    *,
+    dir_name: str = MINI_ID,
+    templates: Mapping[str, str] | None = None,
+    plugins: Mapping[str, str] | None = None,
+) -> Path:
+    pack = root / dir_name
+    (pack / "templates").mkdir(parents=True, exist_ok=True)
+    text = profile if isinstance(profile, str) else dump_yaml(profile)
+    (pack / "profile.yaml").write_text(text, encoding="utf-8")
+    default_templates = {"sample.knap.md": SAMPLE_TEMPLATE, "run.knap.md": RUN_TEMPLATE}
+    for name, body in (default_templates if templates is None else templates).items():
+        (pack / "templates" / name).write_text(body, encoding="utf-8")
+    plugin_sources = {"mini.py": PLUGIN_SOURCE} if plugins is None else plugins
+    if plugin_sources:
+        (pack / "plugins").mkdir(exist_ok=True)
+    for name, body in plugin_sources.items():
+        (pack / "plugins" / name).write_text(body, encoding="utf-8")
+    return pack
+
+
+def dump_yaml(data: Mapping[str, Any]) -> str:
+    return yaml.safe_dump(dict(data), allow_unicode=True, sort_keys=False)
+
+
+@pytest.fixture
+def knap() -> KnapRunner:
+    return KnapRunner([str(KNAP_BIN)])
+
+
+@pytest.fixture
+def user_root(tmp_path: Path) -> Path:
+    path = tmp_path / "user_profiles"
+    path.mkdir()
+    return path
+
+
+@pytest.fixture
+def empty_builtin_root(tmp_path: Path) -> Path:
+    path = tmp_path / "builtin"
+    path.mkdir()
+    return path
+
+
+RegistryFactory = Callable[..., ProfileRegistry]
+
+
+@pytest.fixture
+def make_registry(
+    user_root: Path, state_dir: Path, knap: KnapRunner
+) -> RegistryFactory:
+    def build(
+        builtin_root: Path = PROFILES_DIR,
+        active_profile: str | None = None,
+        persist_active: Callable[[str], None] | None = None,
+    ) -> ProfileRegistry:
+        return ProfileRegistry(
+            builtin_root,
+            user_root,
+            state_dir,
+            active_profile=active_profile,
+            knap=knap,
+            persist_active=persist_active,
+        )
+
+    return build
+
+
+@pytest.fixture
+def registry(make_registry: RegistryFactory) -> ProfileRegistry:
+    return make_registry()
+
+
+def report_for(
+    registry: ProfileRegistry, profile_id: str, source: str | None = None
+) -> ProfileLoadReport:
+    return next(
+        report
+        for report in registry.reports()
+        if report.id == profile_id and source in (None, report.source)
+    )
+
+
+def error_codes(report: ProfileLoadReport) -> set[str]:
+    return {item.code for item in report.errors}
+
+
+def stage1_codes(
+    make_registry: RegistryFactory,
+    user_root: Path,
+    profile: Mapping[str, Any] | str,
+    **pack_options: object,
+) -> set[str]:
+    write_pack(user_root, profile, **pack_options)
+    registry = make_registry()
+    dir_name = str(pack_options.get("dir_name", MINI_ID))
+    return error_codes(report_for(registry, dir_name, "user"))
+
+
+def mutated(change: Callable[[dict[str, Any]], None]) -> dict[str, Any]:
+    profile = copy.deepcopy(minimal_profile())
+    change(profile)
+    return profile
+
+
+def sha256_of(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+# --- built-in packs -------------------------------------------------------------
+
+
+def test_builtin_profiles_load_without_errors(registry: ProfileRegistry) -> None:
+    reports = registry.reports()
+    assert [report.id for report in reports] == list(BUILTIN_ORDER)
+    assert all(report.valid and not report.errors for report in reports), reports
+    assert [snapshot.id for snapshot in registry.installed()] == list(BUILTIN_ORDER)
+
+
+@pytest.mark.parametrize("profile_id", BUILTIN_ORDER)
+def test_builtin_profile_passes_stage_two(
+    registry: ProfileRegistry, profile_id: str
+) -> None:
+    report = registry.validate(profile_id)
+    assert report.errors == ()
+    assert report.valid
+
+
+def test_minimal_user_profile_passes_both_stages(
+    make_registry: RegistryFactory, user_root: Path
+) -> None:
+    write_pack(user_root, minimal_profile())
+    registry = make_registry()
+    assert report_for(registry, MINI_ID).valid
+    assert registry.validate(MINI_ID).errors == ()
+
+
+def test_snapshot_dump_uses_profile_yaml_keys(registry: ProfileRegistry) -> None:
+    dumped = registry.get("device-lineage-eln").model_dump(mode="json")
+    assert dumped["entities"]["device"]["status_colors"]["dead"] == "1"
+    death_causes = next(p for p in dumped["query_presets"] if p["id"] == "death_causes")
+    assert death_causes["spec"]["aggregates"] == [
+        {"fn": "count", "field": None, "as": "devices"}
+    ]
+    assert dumped["analysis"]["pending_value"] == "raw"
+
+
+def test_snapshot_is_immutable(registry: ProfileRegistry) -> None:
+    snapshot = registry.get("evidence-lab")
+    with pytest.raises(ValueError):
+        snapshot.id = "other"  # type: ignore[misc]
+
+
+# --- yaml_error -----------------------------------------------------------------
+
+
+def test_profile_yaml_duplicate_key_is_yaml_error(
+    make_registry: RegistryFactory, user_root: Path
+) -> None:
+    text = dump_yaml(minimal_profile()) + "lineage_chain: [sample]\n"
+    assert stage1_codes(make_registry, user_root, text) == {"yaml_error"}
+
+
+def test_nested_duplicate_key_raises_in_unique_key_loader() -> None:
+    with pytest.raises(yaml.constructor.ConstructorError):
+        yaml.load("a:\n  b: 1\n  b: 2\n", Loader=UniqueKeySafeLoader)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "- just\n- a list\n",
+        "key: [unclosed\n",
+        "x: '" + "a" * MAX_PROFILE_BYTES + "'\n",
+    ],
+    ids=["not_a_mapping", "parse_failure", "too_large"],
+)
+def test_unreadable_profile_yaml_is_yaml_error(
+    make_registry: RegistryFactory, user_root: Path, text: str
+) -> None:
+    assert stage1_codes(make_registry, user_root, text) == {"yaml_error"}
+
+
+def test_profile_yaml_that_is_not_utf8_is_yaml_error(
+    make_registry: RegistryFactory, user_root: Path
+) -> None:
+    pack = write_pack(user_root, minimal_profile())
+    (pack / "profile.yaml").write_bytes(b"id: \xff\xfe\n")
+    assert error_codes(report_for(make_registry(), MINI_ID)) == {"yaml_error"}
+
+
+# --- schema_error ---------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        lambda p: p.update(colour="red"),
+        lambda p: p["entities"]["sample"].update(colour="red"),
+        lambda p: p.update(schema_version=2),
+        lambda p: p.pop("lineage_chain"),
+        lambda p: p["entities"]["sample"].update(quick_capture="yes"),
+        lambda p: p["entities"]["sample"]["fields"].append({"key": "x", "type": "int"}),
+        lambda p: p["entities"]["sample"]["fields"].append(
+            {"key": "u", "type": "enum"}
+        ),
+    ],
+    ids=[
+        "unknown_top_level_key",
+        "unknown_entity_key",
+        "schema_version_two",
+        "missing_required_key",
+        "type_mismatch",
+        "unknown_field_type",
+        "enum_without_values",
+    ],
+)
+def test_schema_violation_is_schema_error(
+    make_registry: RegistryFactory,
+    user_root: Path,
+    change: Callable[[dict[str, Any]], None],
+) -> None:
+    codes = stage1_codes(make_registry, user_root, mutated(change))
+    assert codes == {"schema_error"}
+
+
+# --- bad_id ---------------------------------------------------------------------
+
+
+def test_id_that_differs_from_directory_is_bad_id(
+    make_registry: RegistryFactory, user_root: Path
+) -> None:
+    profile = minimal_profile("other-lab")
+    assert stage1_codes(make_registry, user_root, profile) == {"bad_id"}
+
+
+def test_malformed_id_is_bad_id(
+    make_registry: RegistryFactory, user_root: Path
+) -> None:
+    profile = minimal_profile("Mini_Lab")
+    codes = stage1_codes(make_registry, user_root, profile, dir_name="Mini_Lab")
+    assert codes == {"bad_id"}
+
+
+def test_user_profile_with_builtin_id_is_bad_id(
+    make_registry: RegistryFactory, user_root: Path
+) -> None:
+    profile = minimal_profile("evidence-lab")
+    codes = stage1_codes(make_registry, user_root, profile, dir_name="evidence-lab")
+    assert codes == {"bad_id"}
+
+
+# --- bad_folders ----------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        lambda p: p["folders"].pop("ppt_review"),
+        lambda p: p["folders"].update(inbox="00_Inbox/../x"),
+        lambda p: p["folders"].update(inbox="/00_Inbox"),
+        lambda p: p["folders"].update(concepts="40_Literature"),
+        lambda p: p["entities"]["sample"].update(folder="{attachments}"),
+        lambda p: p["entities"]["sample"].update(folder="_attachments/Samples"),
+        lambda p: p["entities"]["run"].update(folder="20_Mini_Runs/{data_path}"),
+    ],
+    ids=[
+        "missing_common_role",
+        "dot_dot_segment",
+        "leading_slash",
+        "two_roles_share_a_folder",
+        "entity_in_forbidden_role",
+        "entity_under_forbidden_folder",
+        "folder_token_of_wrong_type",
+    ],
+)
+def test_folder_rule_violation_is_bad_folders(
+    make_registry: RegistryFactory,
+    user_root: Path,
+    change: Callable[[dict[str, Any]], None],
+) -> None:
+    codes = stage1_codes(make_registry, user_root, mutated(change))
+    assert codes == {"bad_folders"}
+
+
+# --- reserved_name --------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        lambda p: p["entities"].update(ppt_import=p["entities"].pop("sample")),
+        lambda p: p["entities"]["sample"]["fields"].append(
+            {"key": "type", "type": "text"}
+        ),
+        lambda p: p["entities"]["sample"]["fields"].append(
+            {"key": "seq", "type": "text"}
+        ),
+        lambda p: p["entities"]["sample"]["fields"].append(
+            {"key": "tags", "type": "text"}
+        ),
+    ],
+    ids=["reserved_type", "type_key", "reserved_variable", "tags_not_a_list"],
+)
+def test_reserved_name_is_reserved_name(
+    make_registry: RegistryFactory,
+    user_root: Path,
+    change: Callable[[dict[str, Any]], None],
+) -> None:
+    profile = mutated(change)
+    if "ppt_import" in profile["entities"]:
+        profile["lineage_chain"] = ["ppt_import", "run"]
+        link = profile["entities"]["run"]
+        link["fields"][0]["link_to"] = ["ppt_import"]
+        link["parent_link_fields"][0]["parent"] = "ppt_import"
+    assert "reserved_name" in stage1_codes(make_registry, user_root, profile)
+
+
+# --- unknown_reference ----------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("change", "templates", "plugins"),
+    [
+        (lambda p: p["lineage_chain"].append("ghost"), None, None),
+        (
+            lambda p: p["entities"]["sample"].update(required_fields=["nope"]),
+            None,
+            None,
+        ),
+        (lambda p: p["entities"]["sample"].update(folder="{shelf}"), None, None),
+        (lambda p: None, {"sample.knap.md": SAMPLE_TEMPLATE}, None),
+        (lambda p: None, None, {}),
+        (lambda p: None, None, {"mini.py": "def run():\n    return 1\n"}),
+        (lambda p: p["analysis_plugins"][0].update(when=["zzz"]), None, None),
+    ],
+    ids=[
+        "undeclared_type",
+        "undeclared_field",
+        "undeclared_role",
+        "missing_template",
+        "missing_plugin_file",
+        "plugin_without_class",
+        "plugin_selector_value",
+    ],
+)
+def test_dangling_reference_is_unknown_reference(
+    make_registry: RegistryFactory,
+    user_root: Path,
+    change: Callable[[dict[str, Any]], None],
+    templates: Mapping[str, str] | None,
+    plugins: Mapping[str, str] | None,
+) -> None:
+    profile = mutated(change)
+    codes = stage1_codes(
+        make_registry, user_root, profile, templates=templates, plugins=plugins
+    )
+    assert "unknown_reference" in codes
+    assert codes <= {"unknown_reference", "bad_lineage"}
+
+
+def test_preset_variable_without_parameter_is_unknown_reference(
+    make_registry: RegistryFactory, user_root: Path
+) -> None:
+    preset = {
+        "id": "by_kind",
+        "title": "By kind",
+        "kind": "table",
+        "spec": {"entity": "run", "where": "kind == $wanted"},
+    }
+    profile = mutated(lambda p: p.update(query_presets=[preset]))
+    assert stage1_codes(make_registry, user_root, profile) == {"unknown_reference"}
+
+
+# --- bad_pattern ----------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        lambda p: p["entities"]["sample"].update(id_pattern="^S-[0-9"),
+        lambda p: p["entities"]["sample"].update(id_pattern="a" * 201),
+        lambda p: p["entities"]["sample"].update(id_example="X-01"),
+        lambda p: p["entities"]["sample"].update(filename_template="S-{colour}"),
+        lambda p: p["entities"]["sample"].update(filename_template="S-{status:YYMMDD}"),
+        lambda p: p["entities"]["sample"].update(filename_template="S-{seq:02d}"),
+        lambda p: p["entities"]["sample"].update(filename_template="S-{date"),
+    ],
+    ids=[
+        "pattern_does_not_compile",
+        "pattern_too_long",
+        "example_does_not_match",
+        "unknown_token_field",
+        "date_format_on_enum",
+        "seq_without_sequence",
+        "unbalanced_brace",
+    ],
+)
+def test_name_rule_error_is_bad_pattern(
+    make_registry: RegistryFactory,
+    user_root: Path,
+    change: Callable[[dict[str, Any]], None],
+) -> None:
+    codes = stage1_codes(make_registry, user_root, mutated(change))
+    assert codes == {"bad_pattern"}
+
+
+# --- bad_filter -----------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "expression",
+    ["status === issue", "status == issue or date is empty", "date contains 5"],
+    ids=["syntax", "or_is_not_supported", "operator_for_type"],
+)
+def test_broken_filter_is_bad_filter(
+    make_registry: RegistryFactory, user_root: Path, expression: str
+) -> None:
+    def change(profile: dict[str, Any]) -> None:
+        profile["entities"]["sample"]["fields"][2]["required_when"] = expression
+
+    codes = stage1_codes(make_registry, user_root, mutated(change))
+    assert codes == {"bad_filter"}
+
+
+def test_filter_on_undeclared_field_is_unknown_reference(
+    make_registry: RegistryFactory, user_root: Path
+) -> None:
+    def change(profile: dict[str, Any]) -> None:
+        profile["entities"]["sample"]["fields"][2]["required_when"] = "colour == red"
+
+    codes = stage1_codes(make_registry, user_root, mutated(change))
+    assert codes == {"unknown_reference"}
+
+
+# --- bad_lineage ----------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        lambda p: p.update(lineage_chain=["run", "sample"]),
+        lambda p: p.update(lineage_chain=["sample"]),
+        lambda p: p["entities"]["run"]["parent_link_fields"][0].update(
+            cardinality="many"
+        ),
+        lambda p: p["entities"]["run"]["fields"][0].update(link_to=["run"]),
+    ],
+    ids=[
+        "parent_after_child",
+        "edge_type_not_in_chain",
+        "cardinality_mismatch",
+        "link_to_without_parent",
+    ],
+)
+def test_lineage_rule_violation_is_bad_lineage(
+    make_registry: RegistryFactory,
+    user_root: Path,
+    change: Callable[[dict[str, Any]], None],
+) -> None:
+    codes = stage1_codes(make_registry, user_root, mutated(change))
+    assert codes == {"bad_lineage"}
+
+
+# --- bad_preset -----------------------------------------------------------------
+
+
+def preset(kind: str, spec: Mapping[str, Any], **extra: object) -> dict[str, Any]:
+    return {"id": "p1", "title": "P", "kind": kind, "spec": dict(spec), **extra}
+
+
+@pytest.mark.parametrize(
+    "item",
+    [
+        preset("sql", {"sql": "SELECT name FROM notes; DROP TABLE notes"}),
+        preset("sql", {"sql": "DELETE FROM notes"}),
+        preset("table", {"sql": "SELECT 1"}),
+        preset("table", {"entity": "run", "group_by": "kind"}),
+        preset("table", {"entity": "run", "limit": 9000}),
+        preset(
+            "lineage", {"root_param": "root"}, params=[{"name": "root", "type": "text"}]
+        ),
+        preset("table", {"entity": "run"}, view={"type": "bar", "x": "kind"}),
+    ],
+    ids=[
+        "semicolon",
+        "not_select",
+        "spec_for_other_kind",
+        "group_without_aggregates",
+        "limit_over_maximum",
+        "root_param_not_a_note",
+        "bar_without_y",
+    ],
+)
+def test_preset_spec_error_is_bad_preset(
+    make_registry: RegistryFactory, user_root: Path, item: dict[str, Any]
+) -> None:
+    profile = mutated(lambda p: p.update(query_presets=[item]))
+    assert stage1_codes(make_registry, user_root, profile) == {"bad_preset"}
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "SELECT name FROM idx_files",
+        "SELECT nme FROM notes",
+        "SELECT * FROM sqlite_master",
+    ],
+    ids=["internal_table", "unknown_column", "schema_table"],
+)
+def test_sql_that_does_not_prepare_is_bad_preset_in_stage_two(
+    make_registry: RegistryFactory, user_root: Path, sql: str
+) -> None:
+    audit = {"id": "a1", "title": "A", "severity": "info", "sql": sql}
+    write_pack(user_root, mutated(lambda p: p.update(audit_checks=[audit])))
+    registry = make_registry()
+    assert report_for(registry, MINI_ID).valid
+    assert error_codes(registry.validate(MINI_ID)) == {"bad_preset"}
+
+
+def test_sql_preset_with_parameters_prepares(
+    make_registry: RegistryFactory, user_root: Path
+) -> None:
+    item = preset(
+        "sql",
+        {"sql": "SELECT n.name AS note FROM notes n WHERE n.name = :who LIMIT :top"},
+        params=[{"name": "who", "type": "text"}, {"name": "top", "type": "integer"}],
+    )
+    write_pack(user_root, mutated(lambda p: p.update(query_presets=[item])))
+    assert make_registry().validate(MINI_ID).errors == ()
+
+
+# --- bad_template ---------------------------------------------------------------
+
+
+def test_template_with_knap_syntax_error_is_bad_template(
+    make_registry: RegistryFactory, user_root: Path
+) -> None:
+    broken = SAMPLE_TEMPLATE.replace("{{ issue | yaml }}", "{{ issue | yaml ")
+    templates = {"sample.knap.md": broken, "run.knap.md": RUN_TEMPLATE}
+    write_pack(user_root, minimal_profile(), templates=templates)
+    registry = make_registry()
+    assert report_for(registry, MINI_ID).valid
+    report = registry.validate(MINI_ID)
+    assert error_codes(report) == {"bad_template"}
+    assert {item.path for item in report.errors} == {"templates/sample.knap.md"}
+
+
+@pytest.mark.parametrize(
+    "template",
+    [
+        SAMPLE_TEMPLATE.replace("issue: {{ issue | yaml }}\n", ""),
+        SAMPLE_TEMPLATE.replace("type: sample", "type: run"),
+        SAMPLE_TEMPLATE.replace("---\n#", "extra: 1\n---\n#"),
+    ],
+    ids=["declared_key_missing", "wrong_type", "undeclared_key"],
+)
+def test_trial_render_mismatch_is_bad_template(
+    make_registry: RegistryFactory, user_root: Path, template: str
+) -> None:
+    templates = {"sample.knap.md": template, "run.knap.md": RUN_TEMPLATE}
+    write_pack(user_root, minimal_profile(), templates=templates)
+    report = make_registry().validate(MINI_ID)
+    assert error_codes(report) == {"bad_template"}
+
+
+def test_stage_two_without_knap_is_bad_template(
+    user_root: Path, state_dir: Path
+) -> None:
+    write_pack(user_root, minimal_profile())
+    registry = ProfileRegistry(PROFILES_DIR, user_root, state_dir, knap=None)
+    assert error_codes(registry.validate(MINI_ID)) == {"bad_template"}
+
+
+def test_validate_uses_draft_files_without_writing(
+    make_registry: RegistryFactory, user_root: Path
+) -> None:
+    pack = write_pack(user_root, minimal_profile())
+    before = (pack / "profile.yaml").read_bytes()
+    registry = make_registry()
+    draft = dump_yaml(mutated(lambda p: p.update(colour="red")))
+    report = registry.validate(MINI_ID, {"profile.yaml": draft})
+    assert error_codes(report) == {"schema_error"}
+    assert (pack / "profile.yaml").read_bytes() == before
+
+
+# --- active profile and lookups (01 1.2, 12, D-06) ------------------------------
+
+
+def test_active_without_profile_raises_no_active_profile(
+    make_registry: RegistryFactory,
+) -> None:
+    registry = make_registry(active_profile="not-installed")
+    with pytest.raises(NoActiveProfileError):
+        registry.active()
+    assert registry.id_patterns() == []
+    assert registry.lineage_edges() == []
+
+
+def test_get_unknown_profile_raises_profile_not_found(
+    registry: ProfileRegistry,
+) -> None:
+    with pytest.raises(ProfileNotFoundError):
+        registry.get("no-such-lab")
+
+
+def test_set_active_persists_through_callback(make_registry: RegistryFactory) -> None:
+    saved: list[str] = []
+    registry = make_registry(persist_active=saved.append)
+    snapshot = registry.set_active("device-lineage-eln")
+    assert snapshot.id == "device-lineage-eln"
+    assert registry.active().id == "device-lineage-eln"
+    assert saved == ["device-lineage-eln"]
+
+
+def test_set_active_on_invalid_profile_raises_profile_invalid(
+    make_registry: RegistryFactory, user_root: Path
+) -> None:
+    write_pack(user_root, mutated(lambda p: p.update(colour="red")))
+    registry = make_registry()
+    with pytest.raises(ProfileInvalidError):
+        registry.set_active(MINI_ID)
+    with pytest.raises(NoActiveProfileError):
+        registry.active()
+
+
+def test_common_type_without_active_profile_uses_first_builtin(
+    registry: ProfileRegistry,
+) -> None:
+    assert registry.entity_for_type("concept") is not None
+    assert registry.entity_for_type("concept")[0] == "evidence-lab"  # type: ignore[index]
+
+
+def test_common_type_resolves_to_active_profile_first(
+    make_registry: RegistryFactory,
+) -> None:
+    registry = make_registry(active_profile="computational-sim")
+    found = registry.entity_for_type("project")
+    assert found is not None and found[0] == "computational-sim"
+
+
+def test_clone_declaration_wins_only_when_active(
+    make_registry: RegistryFactory, user_root: Path
+) -> None:
+    registry = make_registry()
+    registry.clone("evidence-lab", "my-lab")
+    found = registry.entity_for_type("sample")
+    assert found is not None and found[0] == "evidence-lab"
+    active_clone = make_registry(active_profile="my-lab")
+    found = active_clone.entity_for_type("sample")
+    assert found is not None and found[0] == "my-lab"
+
+
+def test_unknown_type_has_no_entity(registry: ProfileRegistry) -> None:
+    assert registry.entity_for_type("ppt_import") is None
+    assert registry.field_type("ppt_import", "slide_number") is None
+    assert registry.required_keys("ppt_import", {}) == ()
+
+
+@pytest.mark.parametrize(
+    ("note_type", "key", "expected"),
+    [
+        ("measurement", "sample", ("link", False)),
+        ("cooldown", "devices", ("link", True)),
+        ("cooldown", "wiring", ("text", True)),
+        ("run", "IcRn", ("number", False)),
+        ("stack", "success", ("bool", False)),
+        ("measurement", "raw_path", ("path", False)),
+        ("measurement", "undeclared", None),
+    ],
+)
+def test_field_type_returns_value_type_and_list_flag(
+    registry: ProfileRegistry,
+    note_type: str,
+    key: str,
+    expected: tuple[str, bool] | None,
+) -> None:
+    assert registry.field_type(note_type, key) == expected
+
+
+def test_required_keys_add_required_when_that_holds(registry: ProfileRegistry) -> None:
+    assert registry.required_keys("device", {"status": "bonded"}) == ("status",)
+    dead = registry.required_keys("device", {"status": "dead"})
+    assert dead == ("status", "death_cause")
+
+
+def test_agent_patch_keys_cover_analysis_entity_only(
+    registry: ProfileRegistry,
+) -> None:
+    assert registry.agent_patch_keys("measurement") == frozenset(
+        {"peak_position", "peak_width", "intensity_ratio", "status", "quality"}
+    )
+    assert registry.agent_patch_keys("run") == frozenset(
+        {"Ic", "Rn", "IcRn", "status", "quality"}
+    )
+    assert registry.agent_patch_keys("sample") == frozenset()
+    assert registry.agent_patch_keys("unknown_type") == frozenset()
+
+
+def test_role_paths_and_entity_folders_union_installed_profiles(
+    registry: ProfileRegistry,
+) -> None:
+    assert registry.role_paths("literature") == ["40_Literature"]
+    assert registry.role_paths("instruments") == ["60_Instruments"]
+    assert registry.role_paths("no_such_role") == []
+    folders = registry.entity_folders()
+    for expected in ("10_Samples", "20_Measurements", "14_Devices", "25_Sim_Runs"):
+        assert expected in folders
+    assert "40_Literature" in folders and "30_Analysis" in folders
+    assert len(folders) == len(set(folders))
+
+
+def test_invalid_user_profile_still_protects_its_role_folders(
+    make_registry: RegistryFactory, user_root: Path
+) -> None:
+    def change(profile: dict[str, Any]) -> None:
+        profile["folders"]["inbox"] = "01_Mini_Inbox"
+        profile["folders"]["bad role"] = "x"
+        profile["folders"]["concepts"] = "../escape"
+        profile["colour"] = "red"
+
+    write_pack(user_root, mutated(change))
+    registry = make_registry()
+    assert not report_for(registry, MINI_ID).valid
+    assert registry.role_paths("inbox") == ["00_Inbox", "01_Mini_Inbox"]
+    assert registry.role_paths("concepts") == ["50_Concepts"]
+    assert "10_Mini_Samples" not in registry.entity_folders()
+    assert registry.entity_for_type("sample") is not None
+    assert registry.entity_for_type("sample")[0] == "evidence-lab"  # type: ignore[index]
+
+
+def test_literature_follows_lookup_order(make_registry: RegistryFactory) -> None:
+    found = make_registry().literature()
+    assert found is not None
+    assert found[0] == "evidence-lab"
+    assert found[1].import_entity == "literature_import"
+    found = make_registry(active_profile="computational-sim").literature()
+    assert found is not None and found[0] == "computational-sim"
+
+
+def test_id_patterns_come_from_active_profile(make_registry: RegistryFactory) -> None:
+    registry = make_registry(active_profile="device-lineage-eln")
+    patterns = dict(registry.id_patterns())
+    assert "sample" not in patterns
+    assert patterns["device"].fullmatch("G-JJ-003")
+    assert patterns["run"].fullmatch("2026-10-26 R01 G-JJ-001 gate sweep")
+
+
+def test_lineage_edges_come_from_active_parent_link_fields(
+    make_registry: RegistryFactory,
+) -> None:
+    registry = make_registry(active_profile="device-lineage-eln")
+    edges = {
+        (edge.parent, edge.child, edge.field, edge.cardinality, edge.required)
+        for edge in registry.lineage_edges()
+    }
+    assert edges == {
+        ("flake", "stack", "flakes", "many", True),
+        ("protocol", "stack", "protocol", "one", False),
+        ("stack", "device", "stack", "one", False),
+        ("device", "cooldown", "devices", "many", True),
+        ("device", "run", "device", "one", True),
+        ("cooldown", "run", "cooldown", "one", False),
+    }
+
+
+# --- clone (01 11) --------------------------------------------------------------
+
+
+def test_clone_copies_bytes_and_rewrites_only_header(
+    registry: ProfileRegistry, user_root: Path
+) -> None:
+    report = registry.clone(
+        "device-lineage-eln", "my-eln", LocalizedPair(ko="내 ELN", en="My ELN")
+    )
+    assert report.valid and report.source == "user"
+    source = PROFILES_DIR / "device-lineage-eln"
+    target = user_root / "my-eln"
+    for rel in ("templates/run.knap.md", "plugins/iv_transport.py"):
+        assert (target / rel).read_bytes() == (source / rel).read_bytes()
+    assert not (target / "plugins" / "__pycache__").exists()
+    original = (source / "profile.yaml").read_text(encoding="utf-8").splitlines()
+    cloned = (target / "profile.yaml").read_text(encoding="utf-8").splitlines()
+    assert set(original) - set(cloned) == {
+        "id: device-lineage-eln",
+        "name: {ko: 소자 계보 ELN, en: Device lineage ELN}",
+    }
+    assert set(cloned) - set(original) == {
+        "id: my-eln",
+        'name: {ko: "내 ELN", en: "My ELN"}',
+        'cloned_from: "device-lineage-eln"',
+    }
+    snapshot = registry.get("my-eln")
+    assert snapshot.cloned_from == "device-lineage-eln"
+    assert snapshot.name == LocalizedPair(ko="내 ELN", en="My ELN")
+
+
+def test_clone_without_name_keeps_original_name(registry: ProfileRegistry) -> None:
+    registry.clone("evidence-lab", "copy-lab")
+    assert registry.get("copy-lab").name == registry.get("evidence-lab").name
+
+
+@pytest.mark.parametrize("new_id", ["evidence-lab", "copy-lab"])
+def test_clone_to_existing_id_raises_profile_id_taken(
+    registry: ProfileRegistry, new_id: str
+) -> None:
+    registry.clone("evidence-lab", "copy-lab")
+    with pytest.raises(ProfileIdTakenError):
+        registry.clone("evidence-lab", new_id)
+
+
+@pytest.mark.parametrize("new_id", ["Bad_Id", "x", "../escape", ".hidden"])
+def test_clone_to_malformed_id_raises_bad_id(
+    registry: ProfileRegistry, new_id: str
+) -> None:
+    with pytest.raises(BadProfileIdError):
+        registry.clone("evidence-lab", new_id)
+
+
+def test_clone_of_unknown_profile_raises_profile_not_found(
+    registry: ProfileRegistry,
+) -> None:
+    with pytest.raises(ProfileNotFoundError):
+        registry.clone("no-such-lab", "new-lab")
+
+
+# --- files and saving (01 11) ---------------------------------------------------
+
+
+def test_list_files_marks_only_user_yaml_and_templates_editable(
+    registry: ProfileRegistry,
+) -> None:
+    builtin = {item.path: item for item in registry.list_files("evidence-lab")}
+    assert "profile.yaml" in builtin and "plugins/raman_spectrum.py" in builtin
+    assert not any(item.editable for item in builtin.values())
+    assert not any("__pycache__" in path for path in builtin)
+    registry.clone("evidence-lab", "copy-lab")
+    cloned = {item.path: item for item in registry.list_files("copy-lab")}
+    assert cloned["profile.yaml"].editable
+    assert cloned["templates/sample.knap.md"].editable
+    assert not cloned["plugins/raman_spectrum.py"].editable
+    plugin = PROFILES_DIR / "evidence-lab" / "plugins" / "raman_spectrum.py"
+    assert cloned["plugins/raman_spectrum.py"].sha256 == sha256_of(plugin)
+
+
+def test_read_file_returns_text_and_hash(registry: ProfileRegistry) -> None:
+    text, digest = registry.read_file("evidence-lab", "templates/sample.knap.md")
+    path = PROFILES_DIR / "evidence-lab" / "templates" / "sample.knap.md"
+    assert text == path.read_text(encoding="utf-8")
+    assert digest == sha256_of(path)
+
+
+@pytest.mark.parametrize(
+    ("path", "error"),
+    [
+        ("plugins/raman_spectrum.py", FileNotEditableError),
+        ("../evidence-lab/profile.yaml", ProfilePathInvalidError),
+        ("templates/Bad Name.knap.md", ProfilePathInvalidError),
+    ],
+)
+def test_read_file_outside_editable_set_is_refused(
+    registry: ProfileRegistry, path: str, error: type[Exception]
+) -> None:
+    with pytest.raises(error):
+        registry.read_file("evidence-lab", path)
+
+
+def test_save_file_on_builtin_raises_profile_read_only(
+    registry: ProfileRegistry,
+) -> None:
+    text, digest = registry.read_file("evidence-lab", "profile.yaml")
+    with pytest.raises(ProfileReadOnlyError):
+        registry.save_file("evidence-lab", "profile.yaml", text, if_match=digest)
+
+
+def test_save_profile_yaml_with_matching_hash_updates_registry(
+    registry: ProfileRegistry, user_root: Path
+) -> None:
+    registry.clone("evidence-lab", "copy-lab")
+    text, digest = registry.read_file("copy-lab", "profile.yaml")
+    edited = text.replace(
+        "label: {ko: 시료, en: Sample}", "label: {ko: 표본, en: Specimen}"
+    )
+    report = registry.save_file("copy-lab", "profile.yaml", edited, if_match=digest)
+    assert report.valid
+    assert (user_root / "copy-lab" / "profile.yaml").read_text(
+        encoding="utf-8"
+    ) == edited
+    assert registry.get("copy-lab").entities["sample"].label == LocalizedPair(
+        ko="표본", en="Specimen"
+    )
+
+
+def test_save_file_with_stale_hash_raises_write_conflict(
+    registry: ProfileRegistry,
+) -> None:
+    registry.clone("evidence-lab", "copy-lab")
+    text, _digest = registry.read_file("copy-lab", "profile.yaml")
+    with pytest.raises(ProfileWriteConflictError) as raised:
+        registry.save_file("copy-lab", "profile.yaml", text, if_match="0" * 64)
+    assert raised.value.current_text == text
+
+
+def test_save_invalid_profile_yaml_keeps_file_and_raises_profile_invalid(
+    registry: ProfileRegistry, user_root: Path
+) -> None:
+    registry.clone("evidence-lab", "copy-lab")
+    path = user_root / "copy-lab" / "profile.yaml"
+    before = path.read_bytes()
+    text, digest = registry.read_file("copy-lab", "profile.yaml")
+    with pytest.raises(ProfileInvalidError) as raised:
+        registry.save_file(
+            "copy-lab", "profile.yaml", text + "colour: red\n", if_match=digest
+        )
+    assert error_codes(raised.value.report) == {"schema_error"}
+    assert path.read_bytes() == before
+
+
+def test_save_new_template_creates_it_and_existing_needs_hash(
+    registry: ProfileRegistry, user_root: Path
+) -> None:
+    registry.clone("evidence-lab", "copy-lab")
+    body = "---\ntype: note\n---\n# {{ note_name }}\n"
+    report = registry.save_file(
+        "copy-lab", "templates/extra.knap.md", body, if_match=None
+    )
+    assert report.valid
+    saved = user_root / "copy-lab" / "templates" / "extra.knap.md"
+    assert saved.read_text(encoding="utf-8") == body
+    with pytest.raises(ProfileFileExistsError):
+        registry.save_file("copy-lab", "templates/extra.knap.md", body, if_match=None)
+
+
+def test_save_template_that_breaks_knap_is_refused(
+    registry: ProfileRegistry, user_root: Path
+) -> None:
+    registry.clone("evidence-lab", "copy-lab")
+    text, digest = registry.read_file("copy-lab", "templates/idea.knap.md")
+    broken = text.replace("}}", "", 1)
+    with pytest.raises(ProfileInvalidError) as raised:
+        registry.save_file(
+            "copy-lab", "templates/idea.knap.md", broken, if_match=digest
+        )
+    assert error_codes(raised.value.report) == {"bad_template"}
+    saved = user_root / "copy-lab" / "templates" / "idea.knap.md"
+    assert saved.read_text(encoding="utf-8") == text
+
+
+def test_save_plugin_file_raises_file_not_editable(registry: ProfileRegistry) -> None:
+    registry.clone("evidence-lab", "copy-lab")
+    with pytest.raises(FileNotEditableError):
+        registry.save_file(
+            "copy-lab", "plugins/raman_spectrum.py", "x = 1\n", if_match=None
+        )
+
+
+# --- plugin trust (01 11) -------------------------------------------------------
+
+
+def test_builtin_profile_trust_is_not_required(registry: ProfileRegistry) -> None:
+    trust = registry.trust_status("evidence-lab")
+    assert trust.trust == "not_required"
+    assert [item.path for item in trust.files] == ["plugins/raman_spectrum.py"]
+
+
+def test_user_profile_without_plugins_trust_is_not_required(
+    make_registry: RegistryFactory, user_root: Path
+) -> None:
+    profile = mutated(lambda p: (p.pop("analysis"), p.pop("analysis_plugins")))
+    write_pack(user_root, profile, plugins={})
+    assert make_registry().trust_status(MINI_ID).trust == "not_required"
+
+
+def test_trust_is_required_until_confirmed(
+    registry: ProfileRegistry, state_dir: Path
+) -> None:
+    registry.clone("evidence-lab", "copy-lab")
+    before = registry.trust_status("copy-lab")
+    assert before.trust == "required"
+    assert before.confirmed_at is None
+    with pytest.raises(PluginTrustRequiredError) as raised:
+        registry.set_active("copy-lab")
+    assert raised.value.trust.files == before.files
+
+    shown = [PluginFile(path=f.path, sha256=f.sha256) for f in before.files]
+    after = registry.confirm_trust("copy-lab", shown)
+    assert after.trust == "confirmed"
+    assert after.confirmed_at == "2026-10-06T09:00:00+09:00"
+    record = json.loads((state_dir / PLUGIN_TRUST_FILE).read_text(encoding="utf-8"))
+    assert record["copy-lab"]["files"] == [
+        {"path": f.path, "sha256": f.sha256} for f in before.files
+    ]
+    assert registry.set_active("copy-lab").id == "copy-lab"
+
+
+def test_changed_plugin_file_invalidates_trust(
+    registry: ProfileRegistry, user_root: Path
+) -> None:
+    registry.clone("evidence-lab", "copy-lab")
+    files = registry.trust_status("copy-lab").files
+    registry.confirm_trust("copy-lab", files)
+    plugin = user_root / "copy-lab" / "plugins" / "raman_spectrum.py"
+    plugin.write_text(
+        plugin.read_text(encoding="utf-8") + "\n# edited\n", encoding="utf-8"
+    )
+    assert registry.trust_status("copy-lab").trust == "required"
+
+
+def test_added_plugin_file_invalidates_trust(
+    registry: ProfileRegistry, user_root: Path
+) -> None:
+    registry.clone("evidence-lab", "copy-lab")
+    registry.confirm_trust("copy-lab", registry.trust_status("copy-lab").files)
+    (user_root / "copy-lab" / "plugins" / "helper.py").write_text("X = 1\n")
+    status = registry.trust_status("copy-lab")
+    assert status.trust == "required"
+    assert "plugins/helper.py" in {item.path for item in status.files}
+
+
+def test_missing_trust_record_invalidates_trust(
+    registry: ProfileRegistry, state_dir: Path
+) -> None:
+    registry.clone("evidence-lab", "copy-lab")
+    registry.confirm_trust("copy-lab", registry.trust_status("copy-lab").files)
+    (state_dir / PLUGIN_TRUST_FILE).unlink()
+    assert registry.trust_status("copy-lab").trust == "required"
+
+
+def test_confirm_with_stale_file_list_raises_plugin_files_changed(
+    registry: ProfileRegistry, state_dir: Path
+) -> None:
+    registry.clone("evidence-lab", "copy-lab")
+    current = registry.trust_status("copy-lab").files
+    stale = [PluginFile(path=current[0].path, sha256="0" * 64)]
+    with pytest.raises(PluginFilesChangedError) as raised:
+        registry.confirm_trust("copy-lab", stale)
+    assert raised.value.files == current
+    assert not (state_dir / PLUGIN_TRUST_FILE).exists()
+
+
+def test_reload_picks_up_new_user_profile(
+    registry: ProfileRegistry, user_root: Path
+) -> None:
+    assert MINI_ID not in {report.id for report in registry.reports()}
+    write_pack(user_root, minimal_profile())
+    reports = registry.reload()
+    assert report_for(registry, MINI_ID).valid
+    assert reports[-1].id == MINI_ID
+
+
+def test_hidden_and_underscore_directories_are_not_discovered(
+    make_registry: RegistryFactory, user_root: Path
+) -> None:
+    write_pack(user_root, minimal_profile(".hidden"), dir_name=".hidden")
+    write_pack(user_root, minimal_profile("_draft"), dir_name="_draft")
+    ids = {report.id for report in make_registry().reports()}
+    assert ids == set(BUILTIN_ORDER)
+
+
+def test_only_user_profiles_from_empty_builtin_root_are_listed(
+    make_registry: RegistryFactory, user_root: Path, empty_builtin_root: Path
+) -> None:
+    write_pack(user_root, minimal_profile())
+    registry = make_registry(builtin_root=empty_builtin_root)
+    assert [report.id for report in registry.reports()] == [MINI_ID]
+    found = registry.entity_for_type("sample")
+    assert found is not None and found[0] == MINI_ID
+
+
+def test_active_profile_returns_after_broken_pack_is_fixed(
+    make_registry: RegistryFactory, user_root: Path
+) -> None:
+    pack = write_pack(user_root, minimal_profile())
+    registry = make_registry(active_profile=MINI_ID)
+    assert registry.active().id == MINI_ID
+    good = (pack / "profile.yaml").read_bytes()
+    (pack / "profile.yaml").write_bytes(good + b"colour: red\n")
+    registry.reload()
+    assert registry.active_id() is None
+    (pack / "profile.yaml").write_bytes(good)
+    registry.reload()
+    assert registry.active().id == MINI_ID
