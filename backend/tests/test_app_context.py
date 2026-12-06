@@ -1,0 +1,341 @@
+"""AppContext: service wiring, the first-run states and the service registry."""
+
+from __future__ import annotations
+
+import subprocess
+from collections.abc import Sequence
+from dataclasses import dataclass
+from pathlib import Path
+
+import pytest
+
+from backend.app_context import (
+    NOTIFICATIONS,
+    WORKERS,
+    AppContext,
+    ServiceAlreadyRegisteredError,
+    ServiceKey,
+    ServiceNotRegisteredError,
+    ServiceRegistry,
+    ToolCapabilities,
+    build_context,
+    probe_tools,
+)
+from backend.core.knap_runner import KNAP_BIN, KnapRunner
+from backend.core.profile_registry import ProfileNotFoundError
+from backend.core.vault_state import InstanceLockedError, VaultAdoptionError
+from backend.settings import Settings, build_settings
+from backend.tests.conftest import INDEX_READY_TIMEOUT_S, app_environ
+
+
+@dataclass
+class _Clipper:
+    name: str
+
+
+@dataclass
+class _Workers:
+    items: Sequence[object]
+
+    def status(self) -> Sequence[object]:
+        return self.items
+
+
+@dataclass
+class _Notifications:
+    count: int
+
+    def open_count(self) -> int:
+        return self.count
+
+
+@dataclass(frozen=True)
+class _WorkerStatus:
+    name: str
+    state: str
+
+
+CLIPPER = ServiceKey("web_clipper", _Clipper)
+
+
+def _settings(
+    tmp_path: Path, *, vault_exists: bool = True, **overrides: str
+) -> Settings:
+    """Settings over ``tmp_path``; an existing empty vault folder gets seeded."""
+    vault = tmp_path / "vault"
+    state = tmp_path / "state"
+    profiles = tmp_path / "user_profiles"
+    folders = (state, profiles, vault) if vault_exists else (state, profiles)
+    for folder in folders:
+        folder.mkdir(exist_ok=True)
+    return build_settings(app_environ(vault, state, profiles, **overrides))
+
+
+def _git(vault: Path, *args: str) -> str:
+    result = subprocess.run(
+        ["git", "-C", str(vault), *args], capture_output=True, text=True, check=True
+    )
+    return result.stdout
+
+
+# --- service registry -----------------------------------------------------------------
+
+
+def test_service_registry_get_returns_registered_service() -> None:
+    registry = ServiceRegistry()
+    clipper = _Clipper("clip")
+
+    registry.register(CLIPPER, clipper)
+
+    assert registry.get(CLIPPER) is clipper
+    assert registry.find(CLIPPER) is clipper
+    assert CLIPPER in registry
+
+
+def test_service_registry_missing_key_raises_clear_error() -> None:
+    registry = ServiceRegistry()
+
+    with pytest.raises(ServiceNotRegisteredError, match="web_clipper"):
+        registry.get(CLIPPER)
+    assert registry.find(CLIPPER) is None
+
+
+def test_service_registry_second_registration_is_refused() -> None:
+    registry = ServiceRegistry()
+    registry.register(CLIPPER, _Clipper("one"))
+
+    with pytest.raises(ServiceAlreadyRegisteredError, match="web_clipper"):
+        registry.register(CLIPPER, _Clipper("two"))
+
+
+def test_service_registry_wrong_type_is_refused() -> None:
+    registry = ServiceRegistry()
+
+    with pytest.raises(TypeError, match="web_clipper"):
+        registry.register(CLIPPER, "not a clipper")  # type: ignore[arg-type]
+
+
+def test_service_registry_checks_protocol_keys_by_shape() -> None:
+    registry = ServiceRegistry()
+
+    registry.register(NOTIFICATIONS, _Notifications(2))
+
+    with pytest.raises(TypeError, match="workers"):
+        registry.register(WORKERS, _Notifications(1))  # type: ignore[arg-type]
+
+
+def test_service_registry_lifecycle_order_is_registration_order() -> None:
+    registry = ServiceRegistry()
+    first, second = _Lifecycle("first"), _Lifecycle("second")
+
+    registry.register(ServiceKey("first", _Lifecycle), first, lifecycle=True)
+    registry.register(ServiceKey("second", _Lifecycle), second, lifecycle=True)
+    registry.register(CLIPPER, _Clipper("plain"))
+
+    assert registry.lifecycles() == [first, second]
+
+
+@dataclass
+class _Lifecycle:
+    name: str
+
+    async def start(self) -> None:
+        return None
+
+    async def stop(self) -> None:
+        return None
+
+
+# --- first run (docs 02 8.3) ----------------------------------------------------------
+
+
+def test_empty_vault_is_seeded_and_ready_for_writes(app_ctx: AppContext) -> None:
+    vault = app_ctx.vault_state.vault_path
+
+    assert app_ctx.vault_state.condition == "initialized"
+    assert (vault / ".labsb" / "vault.yaml").is_file()
+    assert (vault / ".git").is_dir()
+    assert app_ctx.registry.active_id() == "evidence-lab"
+    assert app_ctx.audit is not None
+    assert app_ctx.indexer is not None
+    assert app_ctx.indexer.status == "ready"
+    assert app_ctx.status().index == "ready"
+
+
+def test_missing_vault_is_unavailable_without_vault_services(tmp_path: Path) -> None:
+    settings = _settings(tmp_path, vault_exists=False)
+
+    ctx = build_context(settings)
+    try:
+        status = ctx.status()
+        assert status.vault == "unavailable"
+        assert status.reason == "missing"
+        assert ctx.audit is None and ctx.indexer is None and ctx.writer is None
+        assert not ctx.vault_ready()
+        ctx.start_index()  # nothing to build; must not fail
+    finally:
+        ctx.close()
+    assert not settings.vault_path.exists()
+
+
+def test_foreign_folder_requires_adoption_and_writes_nothing(tmp_path: Path) -> None:
+    settings = _settings(tmp_path)
+    note = settings.vault_path / "Existing.md"
+    note.write_text("# mine\n", encoding="utf-8")
+
+    ctx = build_context(settings)
+    try:
+        assert ctx.status().vault == "adoption_required"
+        assert ctx.indexer is None
+        assert ctx.registry.active_id() is None
+    finally:
+        ctx.close()
+    assert sorted(p.name for p in settings.vault_path.iterdir()) == ["Existing.md"]
+
+
+def test_adopt_initializes_vault_activates_profile_and_builds_index(
+    tmp_path: Path,
+) -> None:
+    settings = _settings(tmp_path)
+    (settings.vault_path / "Existing.md").write_text("# mine\n", encoding="utf-8")
+    ctx = build_context(settings)
+    try:
+        status = ctx.adopt("device-lineage-eln")
+        assert status.vault == "initialized"
+        assert ctx.registry.active_id() == "device-lineage-eln"
+        assert ctx.vault_state.active_profile() == "device-lineage-eln"
+        assert ctx.wait_index_ready(INDEX_READY_TIMEOUT_S)
+        assert ctx.indexer is not None
+        assert ctx.indexer.find_by_name("Existing") == ["Existing.md"]
+    finally:
+        ctx.close()
+
+
+def test_adopt_unknown_profile_is_refused_before_writing(tmp_path: Path) -> None:
+    settings = _settings(tmp_path)
+    (settings.vault_path / "Existing.md").write_text("# mine\n", encoding="utf-8")
+    ctx = build_context(settings)
+    try:
+        with pytest.raises(ProfileNotFoundError):
+            ctx.adopt("no-such-profile")
+        assert ctx.status().vault == "adoption_required"
+    finally:
+        ctx.close()
+    assert not (settings.vault_path / ".labsb").exists()
+
+
+def test_adopt_initialized_vault_is_not_adoptable(app_ctx: AppContext) -> None:
+    with pytest.raises(VaultAdoptionError) as caught:
+        app_ctx.adopt("evidence-lab")
+
+    assert caught.value.code == "vault_not_adoptable"
+
+
+def test_restart_keeps_stored_active_profile(tmp_path: Path) -> None:
+    settings = _settings(tmp_path)
+    first = build_context(settings)
+    first.close()
+    restarted = build_context(_settings(tmp_path, ACTIVE_PROFILE="computational-sim"))
+    try:
+        assert restarted.registry.active_id() == "evidence-lab"
+    finally:
+        restarted.close()
+
+
+def test_second_context_on_same_state_is_refused(app_ctx: AppContext) -> None:
+    with pytest.raises(InstanceLockedError):
+        build_context(app_ctx.settings)
+
+
+def test_close_releases_instance_lock(tmp_path: Path) -> None:
+    settings = _settings(tmp_path)
+    build_context(settings).close()
+
+    again = build_context(settings)
+    again.close()
+
+
+def test_close_commits_human_edits(tmp_path: Path) -> None:
+    settings = _settings(tmp_path)
+    ctx = build_context(settings)
+    vault = ctx.vault_state.vault_path
+    (vault / "Edited in Obsidian.md").write_text("# edit\n", encoding="utf-8")
+
+    ctx.close()
+
+    subjects = _git(vault, "log", "--format=%s").splitlines()
+    assert subjects[0].startswith("[human] edits")
+    assert _git(vault, "status", "--porcelain") == ""
+
+
+# --- status (docs 05 3.1) -------------------------------------------------------------
+
+
+def test_status_payload_has_vault_fields_and_app_extras(app_ctx: AppContext) -> None:
+    payload = app_ctx.status_payload()
+
+    assert payload["vault"] == "initialized"
+    assert payload["git"] == "ok"
+    assert payload["index"] == "ready"
+    assert payload["audit"] == "ok"
+    assert payload["policy"] == "ok"
+    assert payload["watch_mode"] == "poll"
+    assert payload["active_profile"] == "evidence-lab"
+    assert payload["claude"] == {
+        "enabled": False,
+        "model": "claude-sonnet-5-5",
+        "reason": "no_api_key",
+        "last_error": None,
+    }
+    assert payload["workers"] == []
+    assert payload["open_notifications"] == 0
+
+
+def test_status_payload_reads_registered_workers_and_notifications(
+    app_ctx: AppContext,
+) -> None:
+    app_ctx.services.register(WORKERS, _Workers([_WorkerStatus("analyzer", "idle")]))
+    app_ctx.services.register(NOTIFICATIONS, _Notifications(3))
+
+    payload = app_ctx.status_payload()
+
+    assert payload["workers"] == [{"name": "analyzer", "state": "idle"}]
+    assert payload["open_notifications"] == 3
+
+
+def test_claude_is_enabled_with_a_key(tmp_path: Path) -> None:
+    ctx = build_context(_settings(tmp_path), api_key="sk-ant-test-key")
+    try:
+        assert ctx.claude.status().enabled is True
+    finally:
+        ctx.close()
+
+
+# --- tools (docs 03 1.4) --------------------------------------------------------------
+
+
+def test_probe_tools_finds_the_pinned_knap() -> None:
+    tools = probe_tools(KnapRunner([str(KNAP_BIN)]))
+
+    assert tools.knap is True
+    assert "knap" not in tools.reasons
+    for name in ("clip_bridge", "ppt_render"):
+        assert getattr(tools, name) is (name not in tools.reasons)
+
+
+def test_probe_tools_reports_missing_knap_with_a_reason(tmp_path: Path) -> None:
+    tools = probe_tools(KnapRunner([str(tmp_path / "no-knap")]))
+
+    assert tools.knap is False
+    assert tools.reasons["knap"] == "not_installed"
+    assert str(tmp_path) not in " ".join(tools.reasons.values())
+
+
+def test_build_context_uses_the_given_tool_probe(tmp_path: Path) -> None:
+    fixed = ToolCapabilities(knap=False, clip_bridge=True, ppt_render=False)
+
+    ctx = build_context(_settings(tmp_path), tool_probe=lambda runner: fixed)
+    try:
+        assert ctx.tools is fixed
+    finally:
+        ctx.close()

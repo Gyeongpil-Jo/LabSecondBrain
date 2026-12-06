@@ -1,0 +1,37 @@
+version: 1
+read_only_roots: [{id: raw, container_path: /data/raw}, {id: ppt_watch, container_path: /data/ppt_watch}]
+writable_extensions: {anywhere: [".md", ".canvas"], attachments: [".png"]}
+path_classes:                     # 위에서 아래로, 첫 일치. 보호 클래스가 기계 소유 클래스보다 먼저다
+  - {id: template, patterns: ["{templates}/**"]}                      # 보호
+  - {id: lit_import, patterns: ["{literature}/**/@*.import.md"]}      # 기계 소유
+  - {id: lit_human, patterns: ["{literature}/**/*.md"]}               # 보호(사람 해석)
+  - {id: project_hub, patterns: ["{projects}/**/*.md"]}               # 보호(frontmatter, 본문, 새 파일)
+  - {id: candidate, patterns: ["{ppt_review}/**/*.md"]}               # 기계 소유, 사람 키 decision
+  - {id: ppt_import, patterns: ["{ppt_imports}/**/*.import.md"]}      # 기계 소유
+  - {id: ppt_knowledge, patterns: ["{ppt_knowledge}/**/*.md"]}        # 기계 소유
+  - {id: audit_report, patterns: ["{dashboards}/Weekly_Audit_*.md"]}  # 기계 소유
+  - {id: canvas, patterns: ["**/*.canvas"]}                           # 사람
+  - {id: generated_attachment, patterns: ["{attachments}/PPT_Imports/**/*.png", "{attachments}/Analysis_Plots/**/*.png"]}
+  - {id: attachment, patterns: ["{attachments}/**"]}                  # 사람. 앱은 쓰지 않는다
+  - {id: inbox_note, patterns: ["{inbox}/**/*.md"]}                   # 사람
+  - {id: entity_note, patterns: ["{entity:*}/**/*.md"]}               # 사람 + 선언된 기계 필드
+  - {id: other_note, patterns: ["**/*.md"]}                           # 사람
+human_edit: {ops: [create, overwrite, patch_frontmatter, trash, write_canvas], classes_excluded: [generated_attachment, attachment], require_if_match: [overwrite, patch_frontmatter, trash, write_canvas]}
+allow:                            # human_edit이 아닌 주체의 허용 목록. 여기 없으면 거부
+  - {id: create.machine, origins: [agent, human_triggered], op: create, classes: [candidate, ppt_import, ppt_knowledge, audit_report]}
+  - {id: create.by_request, origins: [human_triggered], op: create, classes: [lit_import, inbox_note, entity_note]}
+  - {id: overwrite.generated, origins: [agent, human_triggered], op: overwrite, classes: [ppt_import, ppt_knowledge, audit_report], when: [generated_unedited]}
+  - {id: overwrite.lit_import, origins: [human_triggered], op: overwrite, classes: [lit_import], when: [generated_unedited]}
+  - {id: patch.machine_keys, origins: [agent, human_triggered], op: patch_frontmatter, classes: [candidate, ppt_import, ppt_knowledge, audit_report], when: [machine_keys]}
+  - {id: patch.lit_import, origins: [human_triggered], op: patch_frontmatter, classes: [lit_import], when: [machine_keys]}
+  - {id: patch.declared_keys, origins: [agent, human_triggered], op: patch_frontmatter, classes: [entity_note], when: [declared_agent_keys]}
+  - {id: attach.generated, origins: [agent, human_triggered], op: write_attachment, classes: [generated_attachment]}
+  - {id: restore.rollback, origins: [human_triggered], details: ["system:rollback"], op: restore, classes: ["*"], when: [rollback_scope]}
+origin_detail_limits: [{prefix: "llm:", only_rules: [create.machine], only_classes: [candidate]}]
+content_checks: {candidate_initial: {decision: pending}}   # human_edit이 아닌 주체의 생성에만 적용
+generated:
+  classes: [lit_import, candidate, ppt_import, ppt_knowledge, audit_report]
+  stamp_keys: [generated_by, body_sha256]
+  human_owned_keys: {"*": [tags, aliases, cssclasses], candidate: [decision], ppt_import: [project, target], lit_import: [status]}
+patch: {never_keys: [type, decision, tags, aliases, cssclasses]}
+limits: {max_note_bytes: 5242880, max_attachment_bytes: 20971520}
