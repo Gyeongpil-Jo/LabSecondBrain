@@ -3,7 +3,7 @@ import { defineConfig, globalIgnores } from 'eslint/config'
 import tseslint from 'typescript-eslint'
 
 // 06 1.3: only src/lib/mermaid.ts may import pele, and only src/api/ may use
-// fetch and WebSocket.
+// fetch and WebSocket (src/test/ holds the mocks of 10.1 and is exempt too).
 const peleImportRule = [
   'error',
   {
@@ -33,7 +33,7 @@ export default defineConfig([
   },
   {
     files: ['src/**/*.{ts,tsx}'],
-    ignores: ['src/api/**'],
+    ignores: ['src/api/**', 'src/test/**'],
     rules: { 'no-restricted-globals': networkGlobalsRule },
   },
 ])

@@ -1,6 +1,12 @@
 import '@testing-library/jest-dom/vitest'
 import { cleanup } from '@testing-library/react'
-import { afterEach } from 'vitest'
+import { afterEach, vi } from 'vitest'
+
+// test/api.ts (fetch) and test/ws.ts (WebSocket) replace globals through
+// vi.stubGlobal; restore the real ones after every test in every environment.
+afterEach(() => {
+  vi.unstubAllGlobals()
+})
 
 // jsdom stubs (06 10.2). Files marked `// @vitest-environment node` have no
 // HTMLElement, so every stub is skipped there.
