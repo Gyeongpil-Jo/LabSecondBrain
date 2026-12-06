@@ -19,6 +19,7 @@ import yaml
 from pydantic import ValidationError
 
 from backend.core import clock
+from backend.core.index_schema import VIEW_NAMES, VIEW_SCHEMA
 from backend.core.knap_runner import (
     KnapDiagnostic,
     KnapError,
@@ -60,15 +61,6 @@ SAMPLE_NUMBER: Final = 1.5
 SAMPLE_LINK: Final = "Sample note"
 SAMPLE_ITEM: Final = "sample item"
 SAMPLE_SEQ: Final = 1
-VIEW_SCHEMA: Final = (
-    "CREATE TABLE notes (note_id INTEGER, path TEXT, name TEXT, type TEXT,"
-    " title TEXT, mtime TEXT)",
-    "CREATE TABLE props (note_id INTEGER, key TEXT, type TEXT, text TEXT,"
-    " num REAL, idx INTEGER)",
-    "CREATE TABLE links (src_id INTEGER, dst_name TEXT, dst_id INTEGER,"
-    " field TEXT, kind TEXT)",
-)
-VIEW_NAMES: Final = frozenset({"notes", "props", "links"})
 
 
 # --- stage one ------------------------------------------------------------------

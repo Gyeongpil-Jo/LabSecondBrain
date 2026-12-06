@@ -9,16 +9,21 @@ function here is pure: the router and ``VaultWriter`` do the file I/O.
 from __future__ import annotations
 
 import copy
+import hashlib
 import json
 import math
+import unicodedata
 from collections import Counter
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import asdict, dataclass, field
 from functools import cache
 from pathlib import Path
-from typing import Any, Literal
+from typing import TYPE_CHECKING, Any, Final, Literal
 
 from jsonschema import Draft202012Validator, ValidationError
+
+if TYPE_CHECKING:  # the graph types; imported for annotations only, keeping I/O out
+    from backend.core.lineage_service import LineageGraph, LineageNode
 
 SCHEMA_PATH = Path(__file__).resolve().parent / "schemas" / "jsoncanvas-1.0.schema.json"
 
@@ -432,3 +437,133 @@ def plan_save(
         new_violations=[v for v in violations if v not in preexisting],
         carried=[v for v in violations if v in preexisting],
     )
+
+
+# ---------- exporting a lineage graph as a new canvas (05 5.4) ----------
+
+# 05 5.4 (검토 필요): server layout grid and the default node size.
+LINEAGE_COLUMN_SPACING: Final = 440
+LINEAGE_ROW_SPACING: Final = 180
+LINEAGE_NODE_WIDTH: Final = 320
+LINEAGE_NODE_HEIGHT: Final = 140
+LINEAGE_EDGE_FROM_SIDE: Final = "right"
+LINEAGE_EDGE_TO_SIDE: Final = "left"
+CANVAS_ID_HEX_CHARS: Final = 16
+ROUND_HALF: Final = 0.5
+
+
+@dataclass(frozen=True)
+class Box:
+    """A node position sent by the browser; a missing size takes the default."""
+
+    x: float
+    y: float
+    width: float | None = None
+    height: float | None = None
+
+
+class _IdAllocator:
+    """Element ids from ``sha256(input)``; a clash re-hashes ``input + "\\nN"``."""
+
+    def __init__(self) -> None:
+        self._taken: set[str] = set()
+
+    def allocate(self, text: str) -> str:
+        candidate = _short_hash(text)
+        suffix = 0
+        while candidate in self._taken:
+            suffix += 1
+            candidate = _short_hash(f"{text}\n{suffix}")
+        self._taken.add(candidate)
+        return candidate
+
+
+def _short_hash(text: str) -> str:
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()[:CANVAS_ID_HEX_CHARS]
+
+
+def _round_half_up(value: float) -> int:
+    return math.floor(value + ROUND_HALF)
+
+
+def _lineage_name_key(node: LineageNode) -> tuple[int, str, str]:
+    name = unicodedata.normalize("NFC", node.name).casefold()
+    return node.column, name, node.path
+
+
+def _server_layout(nodes: Sequence[LineageNode]) -> dict[str, Box]:
+    """Columns from ``LineageNode.column``, rows by NFC casefold name (05 5.4)."""
+    rows: Counter[int] = Counter()
+    boxes: dict[str, Box] = {}
+    for node in nodes:
+        row = rows[node.column]
+        rows[node.column] += 1
+        boxes[node.path] = Box(
+            x=node.column * LINEAGE_COLUMN_SPACING,
+            y=row * LINEAGE_ROW_SPACING,
+        )
+    return boxes
+
+
+def _lineage_boxes(
+    nodes: Sequence[LineageNode], positions: Mapping[str, Box] | None
+) -> Mapping[str, Box]:
+    """The browser's positions when every node has one, else the server layout."""
+    if positions and all(node.path in positions for node in nodes):
+        return positions
+    return _server_layout(nodes)
+
+
+def _lineage_file_node(node_id: str, node: LineageNode, box: Box) -> dict[str, Any]:
+    width = LINEAGE_NODE_WIDTH if box.width is None else box.width
+    height = LINEAGE_NODE_HEIGHT if box.height is None else box.height
+    item: dict[str, Any] = {
+        "id": node_id,
+        "type": "file",
+        "file": node.path,
+        "x": _round_half_up(box.x),
+        "y": _round_half_up(box.y),
+        "width": _round_half_up(width),
+        "height": _round_half_up(height),
+    }
+    if node.color is not None:
+        item["color"] = node.color
+    return item
+
+
+def build_lineage_canvas(
+    graph: LineageGraph, positions: Mapping[str, Box] | None
+) -> dict[str, Any]:
+    """A new canvas document for a lineage graph (05 5.4).
+
+    ``file`` nodes in column, row order; ``right`` → ``left`` edges from parent to
+    child labelled with the link field; ids are the first 16 hex characters of
+    ``sha256("node\\n" + path)`` and ``sha256("edge\\n" + parent + "\\n" + field +
+    "\\n" + child)``. ``missing`` links do not become nodes. Validate the result
+    with ``find_violations`` before writing it.
+    """
+    ordered = sorted(graph.nodes, key=_lineage_name_key)
+    boxes = _lineage_boxes(ordered, positions)
+    ids = _IdAllocator()
+    node_ids: dict[str, str] = {}
+    nodes: list[dict[str, Any]] = []
+    for node in ordered:
+        node_id = ids.allocate(f"node\n{node.path}")
+        node_ids[node.path] = node_id
+        nodes.append(_lineage_file_node(node_id, node, boxes[node.path]))
+    edges: list[dict[str, Any]] = []
+    for edge in graph.edges:
+        if edge.source not in node_ids or edge.target not in node_ids:
+            continue
+        edge_id = ids.allocate(f"edge\n{edge.source}\n{edge.field}\n{edge.target}")
+        edges.append(
+            {
+                "id": edge_id,
+                "fromNode": node_ids[edge.source],
+                "fromSide": LINEAGE_EDGE_FROM_SIDE,
+                "toNode": node_ids[edge.target],
+                "toSide": LINEAGE_EDGE_TO_SIDE,
+                "label": edge.field,
+            }
+        )
+    return {NODES_KEY: nodes, EDGES_KEY: edges}

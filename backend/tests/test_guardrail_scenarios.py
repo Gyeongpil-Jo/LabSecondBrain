@@ -1,0 +1,388 @@
+"""End-to-end guardrail scenarios on a seeded vault (develop.md Step 2, 07 7).
+
+develop.md Step 2 asks pytest to show:
+1. an ``agent`` cannot delete a note, write ``@citekey.md`` or overwrite a
+   machine-owned file a person edited;
+2. a ``human`` edit is allowed and ends up in a Git commit;
+3. ``.canvas`` files round-trip through ``jsoncanvas``;
+4. ``knap validate`` and ``render`` work.
+
+Every write goes through ``VaultWriter`` on a vault seeded from
+``sample_vault/`` by ``VaultState`` (02 8.3), with the real profiles,
+``config/rules.yaml``, index, audit log and git.
+"""
+
+from __future__ import annotations
+
+import hashlib
+from collections.abc import Iterator
+from pathlib import Path
+from typing import Final
+
+import pytest
+
+from backend.core.guardrails import GuardrailViolationError, WriteOrigin
+from backend.core.jsoncanvas import dumps_canvas, loads_canvas
+from backend.core.knap_runner import KNAP_BIN, KnapRunner, check_rendered
+from backend.core.note_file import body_sha256, parse_note
+from backend.tests.test_vault_state import run_git
+from backend.tests.test_vault_writer import WriterStack, build_stack
+
+HE: Final = WriteOrigin.HUMAN_EDIT
+HT: Final = WriteOrigin.HUMAN_TRIGGERED
+AG: Final = WriteOrigin.AGENT
+
+REPO_ROOT: Final = Path(__file__).resolve().parents[2]
+SAMPLE_TEMPLATE: Final = REPO_ROOT / "profiles" / "evidence-lab" / "templates"
+LIT_IMPORT: Final = "40_Literature/@park2024disorder.import.md"
+LIT_HUMAN: Final = "40_Literature/@seo2025moire.md"
+PROJECT_HUB: Final = "70_Projects/트위스트 이중층 그래핀.md"
+MEASUREMENT: Final = "20_Measurements/Raman/Raman-261006-01.md"
+MEASUREMENT_2: Final = "20_Measurements/Raman/Raman-261007-01.md"
+SAMPLE_NOTE: Final = "10_Samples/S-261006-01.md"
+KNOWLEDGE: Final = "30_Analysis/PPT_Knowledge/LabMeeting-261006.md"
+KNOWLEDGE_TEXT: Final = (
+    '---\ntype: ppt_knowledge\ntitle: "Lab meeting"\n---\n# Lab meeting\n\n'
+    "Slide 01 links [[S-261006-01]].\n"
+)
+CANVAS: Final = "90_Dashboards/Device lineage.canvas"
+NEW_CANVAS: Final = "90_Dashboards/Round trip.canvas"
+PLUGIN: Final = "plugin:raman_spectrum"
+CLIPPER: Final = "worker:web_clipper"
+
+
+def sha(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+@pytest.fixture
+def seeded(tmp_path: Path) -> Iterator[WriterStack]:
+    built = build_stack(tmp_path)
+    yield built
+    built.close()
+
+
+def last_denied(stack: WriterStack) -> tuple[str | None, str | None, str | None]:
+    record = [r for r in stack.records() if r.result == "denied"][-1]
+    return record.code, record.path, record.origin
+
+
+# --- 1. what an agent may not do ----------------------------------------------------
+
+
+def test_agent_trash_of_note_is_delete_forbidden(seeded: WriterStack) -> None:
+    original = seeded.read(SAMPLE_NOTE)
+    with seeded.writer.batch(AG, "worker:vault_audit", "tidy") as batch:
+        with pytest.raises(GuardrailViolationError) as caught:
+            batch.trash(SAMPLE_NOTE, if_match=sha(original))
+    assert caught.value.code == "delete_forbidden"
+    assert seeded.read(SAMPLE_NOTE) == original
+    assert not (seeded.vault / ".trash").exists()
+    assert last_denied(seeded) == ("delete_forbidden", SAMPLE_NOTE, "agent")
+
+
+@pytest.mark.parametrize(
+    ("origin", "detail", "code"),
+    [
+        (AG, "worker:knowledge_linker", "human_area"),
+        (HT, CLIPPER, "human_area"),
+        (AG, "llm:track_b", "llm_origin_forbidden"),
+    ],
+)
+def test_non_human_write_of_citekey_note_is_refused(
+    seeded: WriterStack, origin: WriteOrigin, detail: str, code: str
+) -> None:
+    original = seeded.read(LIT_HUMAN)
+    new_note = "40_Literature/@kim2026twist.md"
+    with seeded.writer.batch(origin, detail, "literature") as batch:
+        with pytest.raises(GuardrailViolationError) as overwrite:
+            batch.overwrite(LIT_HUMAN, "---\ntype: literature\n---\nrewritten\n")
+        with pytest.raises(GuardrailViolationError) as create:
+            batch.create(new_note, "---\ntype: literature\n---\n# new\n")
+    assert overwrite.value.code == create.value.code == code
+    assert seeded.read(LIT_HUMAN) == original
+    assert not (seeded.vault / new_note).exists()
+
+
+def test_agent_overwrite_of_human_edited_generated_file_is_blocked(
+    seeded: WriterStack,
+) -> None:
+    with seeded.writer.batch(AG, "worker:knowledge_linker", "sync") as batch:
+        batch.write_generated(KNOWLEDGE, KNOWLEDGE_TEXT)
+    edited = seeded.read(KNOWLEDGE).decode().replace("Slide 01", "Slide 01 (checked)")
+    (seeded.vault / KNOWLEDGE).write_text(edited, encoding="utf-8")
+    with seeded.writer.batch(AG, "worker:knowledge_linker", "sync") as batch:
+        with pytest.raises(GuardrailViolationError) as caught:
+            batch.write_generated(KNOWLEDGE, KNOWLEDGE_TEXT + "\nSlide 02.\n")
+    assert caught.value.code == "generated_file_edited"
+    assert seeded.read(KNOWLEDGE).decode() == edited
+    pending = seeded.vault_state.pending.list()
+    assert [entry.path for entry in pending] == [KNOWLEDGE]
+    assert "generated_blocked" in seeded.notifier.kinds()
+
+
+# --- 2. a human edit is allowed and committed ------------------------------------
+
+
+def test_human_edit_allowed_and_human_commit_created(seeded: WriterStack) -> None:
+    current = seeded.read(PROJECT_HUB)
+    edited = current.decode() + "\n## 새 메모\n\n사람이 적은 내용.\n"
+    with seeded.writer.batch(HE, "api:notes.save", "save note") as batch:
+        result = batch.overwrite(PROJECT_HUB, edited, if_match=sha(current))
+    assert result.changed
+    assert seeded.read(PROJECT_HUB).decode() == edited
+    assert seeded.git.human_edits_pending
+    info = seeded.writer.commit_human_edits()
+    assert info is not None and info.kind == "human"
+    assert seeded.log("-1") == ["[human] edits (1 files)"]
+    files = run_git(seeded.vault, "show", "--name-only", "--format=", "HEAD")
+    assert files.splitlines() == [PROJECT_HUB]
+    allowed = [r for r in seeded.records() if r.result == "allowed"][-1]
+    assert (allowed.origin, allowed.path, allowed.op) == (
+        "human_edit",
+        PROJECT_HUB,
+        "overwrite",
+    )
+
+
+# --- 3. .canvas round trip through jsoncanvas -------------------------------------
+
+
+def test_canvas_round_trips_through_jsoncanvas_and_writer(seeded: WriterStack) -> None:
+    seeded_bytes = seeded.read(CANVAS)
+    document = loads_canvas(seeded_bytes)
+    text = dumps_canvas(document)
+    with seeded.writer.batch(HE, "api:canvas.create", "save as") as batch:
+        batch.write_canvas(NEW_CANVAS, text)
+        same = batch.write_canvas(NEW_CANVAS, text, if_match=sha(text.encode()))
+    assert not same.changed
+    assert loads_canvas(seeded.read(NEW_CANVAS)) == document
+    assert dumps_canvas(loads_canvas(seeded.read(NEW_CANVAS))) == text
+
+
+# --- 4. knap validate and render feed a human creation -----------------------------
+
+
+def test_knap_rendered_sample_is_created_with_filled_required_keys(
+    seeded: WriterStack,
+) -> None:
+    runner = KnapRunner([str(KNAP_BIN)])
+    template = SAMPLE_TEMPLATE / "sample.knap.md"
+    assert runner.validate(template) == []
+    variables = {
+        "note_name": "S-261006-03",
+        "date": "",
+        "material": "hBN",
+        "substrate": "",
+        "measurements": [],
+        "projects": ["트위스트 이중층 그래핀"],
+    }
+    rendered = runner.render(template, variables).output
+    check_rendered(
+        rendered,
+        note_type="sample",
+        expected={"material": "hBN"},
+        allowed_keys=("date", "material", "substrate", "measurements", "projects"),
+    )
+    with seeded.writer.batch(HE, "api:templates.render", "quick capture") as batch:
+        result = batch.create("10_Samples/S-261006-03.md", rendered)
+    assert result.filled_keys == ("date",)
+    note = parse_note(seeded.read("10_Samples/S-261006-03.md").decode())
+    assert note.get("date").value == "⟦?⟧"  # type: ignore[union-attr]
+    assert note.get("projects").value == ["[[트위스트 이중층 그래핀]]"]  # type: ignore[union-attr]
+
+
+# --- machine-owned files keep human-owned keys (02 chapter 4) ---------------------
+
+
+def test_regenerated_literature_import_keeps_human_status(seeded: WriterStack) -> None:
+    current = seeded.read(LIT_IMPORT)
+    with seeded.writer.batch(HE, "api:notes.properties", "status") as batch:
+        batch.patch_frontmatter(
+            LIT_IMPORT, {"status": "annotated"}, if_match=sha(current)
+        )
+    regenerated = (
+        current.decode()
+        .replace("## 본문\n", "## 본문\n\nNew extracted text.\n")
+        .replace('status: "imported"', 'status: "imported"')
+    )
+    with seeded.writer.batch(HT, CLIPPER, "clip again") as batch:
+        result = batch.write_generated(LIT_IMPORT, regenerated)
+    assert result.changed
+    note = parse_note(seeded.read(LIT_IMPORT).decode())
+    assert note.get("status").value == "annotated"  # type: ignore[union-attr]
+    assert "New extracted text." in note.body
+    assert note.get("generated_by").value == CLIPPER  # type: ignore[union-attr]
+    assert note.get("body_sha256").value == body_sha256(note.body)  # type: ignore[union-attr]
+
+
+# --- agents and LLM output on measurement frontmatter (D-05, 02 3.2) --------------
+
+
+def test_llm_origin_patch_entity_note_denied(seeded: WriterStack) -> None:
+    original = seeded.read(MEASUREMENT)
+    with seeded.writer.batch(AG, "llm:track_b", "suggest") as batch:
+        with pytest.raises(GuardrailViolationError) as caught:
+            batch.patch_frontmatter(MEASUREMENT, {"peak_position": 2700.0})
+    assert caught.value.code == "llm_origin_forbidden"
+    assert seeded.read(MEASUREMENT) == original
+    assert last_denied(seeded) == ("llm_origin_forbidden", MEASUREMENT, "agent")
+
+
+@pytest.mark.parametrize(
+    ("changes", "keys"),
+    [
+        ({"sample": "[[S-261006-02]]"}, ["sample"]),
+        ({"type": "sample"}, ["type"]),
+        ({"quality": "ok", "raw_path": "raman/other.csv"}, ["raw_path"]),
+    ],
+)
+def test_agent_patch_outside_agent_patch_keys_is_refused(
+    seeded: WriterStack, changes: dict[str, str], keys: list[str]
+) -> None:
+    original = seeded.read(MEASUREMENT)
+    with seeded.writer.batch(AG, PLUGIN, "analyze") as batch:
+        with pytest.raises(GuardrailViolationError) as caught:
+            batch.patch_frontmatter(MEASUREMENT, changes)
+    assert caught.value.code == "patch_key_not_allowed"
+    assert caught.value.details["keys"] == keys
+    assert seeded.read(MEASUREMENT) == original
+
+
+def test_agent_overwrite_of_measurement_note_is_refused(seeded: WriterStack) -> None:
+    original = seeded.read(MEASUREMENT)
+    with seeded.writer.batch(AG, PLUGIN, "analyze") as batch:
+        with pytest.raises(GuardrailViolationError) as caught:
+            batch.overwrite(MEASUREMENT, original.decode() + "\nmore\n")
+    assert caught.value.code == "default_deny"
+    assert seeded.read(MEASUREMENT) == original
+
+
+def test_agent_patch_of_agent_patch_keys_is_allowed(seeded: WriterStack) -> None:
+    keys = seeded.writer.policy.agent_patch_keys("measurement")
+    assert keys == {
+        "status",
+        "quality",
+        "peak_position",
+        "peak_width",
+        "intensity_ratio",
+    }
+    with seeded.writer.batch(AG, PLUGIN, "analyze") as batch:
+        batch.patch_frontmatter(MEASUREMENT, {"quality": "check"})
+    assert 'quality: "check"' in seeded.read(MEASUREMENT).decode()
+
+
+# --- {projects} is human-only (D-05) ------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("origin", "detail"),
+    [(HT, "worker:knowledge_linker"), (AG, "worker:knowledge_linker")],
+)
+def test_projects_folder_refuses_every_non_human_write(
+    seeded: WriterStack, origin: WriteOrigin, detail: str
+) -> None:
+    original = seeded.read(PROJECT_HUB)
+    new_hub = "70_Projects/New project.md"
+    new_canvas = "70_Projects/Map.canvas"
+    with seeded.writer.batch(origin, detail, "projects") as batch:
+        attempts = [
+            lambda: batch.create(new_hub, "---\ntype: project\n---\n# New\n"),
+            lambda: batch.overwrite(PROJECT_HUB, original.decode() + "x\n"),
+            lambda: batch.patch_frontmatter(PROJECT_HUB, {"status": "done"}),
+            lambda: batch.write_generated(PROJECT_HUB, original.decode() + "y\n"),
+            lambda: batch.write_canvas(new_canvas, '{"nodes": []}'),
+        ]
+        codes = []
+        for attempt in attempts:
+            with pytest.raises(GuardrailViolationError) as caught:
+                attempt()
+            codes.append(caught.value.code)
+    assert codes[:4] == ["human_area"] * 4
+    assert codes[4] == "default_deny"
+    assert seeded.read(PROJECT_HUB) == original
+    assert not (seeded.vault / new_hub).exists()
+    assert not (seeded.vault / new_canvas).exists()
+
+
+def test_projects_folder_accepts_human_edits(seeded: WriterStack) -> None:
+    current = seeded.read(PROJECT_HUB)
+    with seeded.writer.batch(HE, "api:notes.properties", "status") as batch:
+        batch.patch_frontmatter(
+            PROJECT_HUB, {"status": "paused"}, if_match=sha(current)
+        )
+        batch.create("70_Projects/New project.md", "---\ntype: project\n---\n# New\n")
+    assert 'status: "paused"' in seeded.read(PROJECT_HUB).decode()
+
+
+# --- rollback restores a batch and holds the paths (02 7.4) ------------------------
+
+
+def run_analysis_batch(seeded: WriterStack) -> str:
+    with seeded.writer.batch(AG, PLUGIN, "analyze Raman") as batch:
+        batch.patch_frontmatter(MEASUREMENT, {"quality": "check"})
+        batch.patch_frontmatter(MEASUREMENT_2, {"quality": "check"})
+        batch.write_generated(KNOWLEDGE, KNOWLEDGE_TEXT)
+        return batch.id
+
+
+def test_rollback_restores_batch_and_sets_hold(seeded: WriterStack) -> None:
+    before = {rel: seeded.read(rel) for rel in (MEASUREMENT, MEASUREMENT_2)}
+    batch_id = run_analysis_batch(seeded)
+    human = seeded.read(MEASUREMENT_2).decode().replace("check", "ok, checked by me")
+    (seeded.vault / MEASUREMENT_2).write_text(human, encoding="utf-8")
+
+    preview = seeded.writer.rollback_preview(batch_id)
+    assert sorted(preview.reverted) == sorted([MEASUREMENT, KNOWLEDGE])
+    result = seeded.writer.rollback(batch_id)
+
+    assert seeded.read(MEASUREMENT) == before[MEASUREMENT]
+    assert seeded.read(MEASUREMENT_2).decode() == human  # a conflict stays as is
+    assert [issue.path for issue in result.conflicts] == [MEASUREMENT_2]
+    assert not (seeded.vault / KNOWLEDGE).exists()
+    assert (seeded.vault / ".trash" / "LabMeeting-261006.md").exists()
+    assert seeded.index.find_by_name("LabMeeting-261006") == []
+    assert seeded.log("-1")[0] == f"[rollback] analyze Raman (batch {batch_id})"
+    assert seeded.writer.is_held(MEASUREMENT) and seeded.writer.is_held(KNOWLEDGE)
+
+    records = seeded.records()
+    summary = [r for r in records if r.result == "rollback"][-1]
+    assert summary.commit == result.commit
+    assert summary.details == {
+        "reverts": batch_id,
+        "paths": 2,
+        "skipped": 0,
+        "conflicts": 1,
+    }
+    restored = [r.path for r in records if r.op == "restore" and r.result == "allowed"]
+    assert sorted(restored) == sorted([MEASUREMENT, KNOWLEDGE])
+
+
+def test_held_path_refuses_agent_until_human_triggered_write(
+    seeded: WriterStack,
+) -> None:
+    batch_id = run_analysis_batch(seeded)
+    seeded.writer.rollback(batch_id)
+    restored = seeded.read(MEASUREMENT)
+    with seeded.writer.batch(AG, PLUGIN, "analyze Raman") as batch:
+        with pytest.raises(GuardrailViolationError) as caught:
+            batch.patch_frontmatter(MEASUREMENT, {"quality": "check"})
+    assert caught.value.code == "rollback_hold"
+    assert seeded.read(MEASUREMENT) == restored
+
+    with seeded.writer.batch(HT, PLUGIN, "analyze again") as batch:
+        batch.patch_frontmatter(MEASUREMENT, {"quality": "check"})
+    assert not seeded.writer.is_held(MEASUREMENT)
+    with seeded.writer.batch(AG, PLUGIN, "analyze Raman") as batch:
+        batch.patch_frontmatter(MEASUREMENT, {"quality": "ok"})
+    assert 'quality: "ok"' in seeded.read(MEASUREMENT).decode()
+
+
+def test_rollback_is_refused_while_writes_are_suspended(seeded: WriterStack) -> None:
+    batch_id = run_analysis_batch(seeded)
+    changed = seeded.read(MEASUREMENT)
+    (seeded.vault / ".git" / "MERGE_HEAD").write_text("0" * 40 + "\n")
+    with pytest.raises(GuardrailViolationError) as caught:
+        seeded.writer.rollback(batch_id)
+    assert caught.value.code == "writes_suspended"
+    assert seeded.read(MEASUREMENT) == changed

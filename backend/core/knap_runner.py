@@ -20,7 +20,7 @@ from typing import ClassVar, Final, Literal
 
 import yaml
 
-from backend.core.note_file import UNCERTAIN, parse_note
+from backend.core.note_file import NULL_WORDS, is_empty_value, parse_note
 from backend.core.proc import (
     ToolResult,
     ToolTimeoutError,
@@ -78,7 +78,6 @@ _CLI_PREFIX: Final = "knap: "
 ALWAYS_ALLOWED_KEYS: Final = frozenset({"type", "tags", "aliases", "cssclasses"})
 TYPE_KEY: Final = "type"
 UNTERMINATED_FENCE: Final = "unterminated_fence"
-PLAIN_EMPTY_SCALARS: Final = frozenset({"", "~", "null"})
 BOOL_WORDS: Final[Mapping[str, bool]] = {"true": True, "false": False}
 WIKILINK_OPEN: Final = "[["
 WIKILINK_CLOSE: Final = "]]"
@@ -474,21 +473,25 @@ def _is_plain(node: yaml.ScalarNode) -> bool:
 
 
 def _is_empty_node(node: yaml.Node | None) -> bool:
+    """Empty exactly when ``note_file`` reads the node as an empty value."""
     if node is None:
         return True
     if isinstance(node, yaml.SequenceNode):
-        return not node.value
-    if node.value in ("", UNCERTAIN):
+        return all(
+            isinstance(item, yaml.ScalarNode) and _is_empty_scalar(item)
+            for item in node.value
+        )
+    return isinstance(node, yaml.ScalarNode) and _is_empty_scalar(node)
+
+
+def _is_empty_scalar(node: yaml.ScalarNode) -> bool:
+    if _is_plain(node) and node.value in NULL_WORDS:
         return True
-    return _is_plain(node) and node.value in PLAIN_EMPTY_SCALARS
-
-
-def _is_empty_value(value: JsonValue) -> bool:
-    return value is None or value in ("", UNCERTAIN) or value == []
+    return is_empty_value(_nfc(node.value))
 
 
 def _matches(node: yaml.Node | None, value: JsonValue) -> bool:
-    if _is_empty_value(value):
+    if is_empty_value(value):
         return _is_empty_node(node)
     if node is None or _is_empty_node(node):
         return False

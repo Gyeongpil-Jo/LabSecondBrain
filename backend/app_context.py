@@ -1,0 +1,608 @@
+"""The core services of one running application and their wiring.
+
+``build_context(settings)`` builds them in the order of docs 02 8.3: profile
+registry, Git manager and vault state (which evaluates the vault folder and seeds
+or opens it), then policy, and, once the vault is ``initialized`` or
+``read_only``, the audit log, the index and ``VaultWriter``. A vault that is
+``unavailable`` or needs adoption gets none of the vault services until
+``AppContext.adopt()`` succeeds. ``close()`` stops the index, makes the final
+``[human]`` commit and releases the instance lock.
+
+Step 3 services (supervisor, notifications, workers, MCP) live in
+``AppContext.services``, a typed registry, so they never add fields here.
+"""
+
+from __future__ import annotations
+
+import dataclasses
+import logging
+import shutil
+import threading
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import (
+    Any,
+    Final,
+    Generic,
+    Protocol,
+    TypeVar,
+    cast,
+    runtime_checkable,
+)
+
+from pydantic import BaseModel
+
+from backend.api.ws import EventHub
+from backend.core.audit_log import AuditEntry, AuditLog
+from backend.core.claude_client import ClaudeService
+from backend.core.git_manager import GitError, GitSnapshotManager
+from backend.core.guardrails import DEFAULT_RULES_PATH, EffectivePolicy
+from backend.core.knap_runner import (
+    KNAP_BIN,
+    SUPPORTED_KNAP_VERSION,
+    KnapError,
+    KnapRunner,
+    KnapTimeoutError,
+    KnapUnavailableError,
+)
+from backend.core.paths import VaultPathConfig
+from backend.core.proc import ToolError, configure_tool_home, run_tool
+from backend.core.profile_registry import ProfileRegistry, ProfileRegistryError
+from backend.core.vault_indexer import Indexer
+from backend.core.vault_state import (
+    LABSB_DIRNAME,
+    VaultConfigError,
+    VaultState,
+    VaultStatus,
+    read_vault_config,
+)
+from backend.core.vault_writer import VaultWriter
+from backend.settings import REPO_ROOT, Settings
+
+logger = logging.getLogger(__name__)
+
+APP_VERSION: Final = "0.1.0"
+BUILTIN_PROFILES_DIR: Final = REPO_ROOT / "profiles"
+SAMPLE_VAULT_DIR: Final = REPO_ROOT / "sample_vault"
+NODE_TOOLS_DIR: Final = REPO_ROOT / "backend" / "node_tools"
+DEFUDDLE_PACKAGE_DIR: Final = NODE_TOOLS_DIR / "node_modules" / "defuddle"
+CLIP_BRIDGE_SCRIPT: Final = NODE_TOOLS_DIR / "clip-bridge.mjs"
+
+ATTACHMENTS_ROLE: Final = "attachments"
+GENERATED_ATTACHMENT_FOLDERS: Final = ("PPT_Imports", "Analysis_Plots")
+"""Sub-folders of ``{attachments}`` kept out of Git by default (docs 02 7.2)."""
+READY_CONDITIONS: Final = frozenset({"initialized", "read_only"})
+"""Vault conditions in which the vault services exist (docs 05 1.7)."""
+
+NODE_EXECUTABLE: Final = "node"
+PDFTOPPM_EXECUTABLE: Final = "pdftoppm"
+SOFFICE_EXECUTABLES: Final = ("soffice", "libreoffice")
+MACOS_SOFFICE: Final = Path("/Applications/LibreOffice.app/Contents/MacOS/soffice")
+SOFFICE_VERSION_TIMEOUT_S: Final = 10.0
+
+REASON_NOT_INSTALLED: Final = "not_installed"
+REASON_VERSION_MISMATCH: Final = "version_mismatch"
+REASON_FAILED: Final = "failed"
+REASON_TIMEOUT: Final = "timeout"
+
+T = TypeVar("T")
+
+
+# --- typed service registry -----------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class ServiceKey(Generic[T]):
+    """Names one service and the type it must have (a class or a Protocol)."""
+
+    name: str
+    type: type[T]
+
+
+class ServiceNotRegisteredError(LookupError):
+    def __init__(self, key: ServiceKey[Any]) -> None:
+        super().__init__(f"no service is registered under {key.name!r}")
+        self.key = key
+
+
+class ServiceAlreadyRegisteredError(ValueError):
+    def __init__(self, key: ServiceKey[Any]) -> None:
+        super().__init__(f"a service is already registered under {key.name!r}")
+        self.key = key
+
+
+@runtime_checkable
+class ManagedService(Protocol):
+    """A service the application lifespan starts and stops (docs 03 1.1)."""
+
+    async def start(self) -> None: ...
+
+    async def stop(self) -> None: ...
+
+
+class ServiceRegistry:
+    """Services added by later steps, looked up with their type.
+
+    ``register(key, service, lifecycle=True)`` also hands the service to the
+    lifespan, which starts services in registration order and stops them in
+    reverse order.
+    """
+
+    def __init__(self) -> None:
+        self._services: dict[str, object] = {}
+        self._lifecycles: list[ManagedService] = []
+        self._lock = threading.Lock()
+
+    def register(
+        self, key: ServiceKey[T], service: T, *, lifecycle: bool = False
+    ) -> None:
+        if not isinstance(service, key.type):
+            raise TypeError(
+                f"service for {key.name!r} must be a {key.type.__name__}, "
+                f"got {type(service).__name__}"
+            )
+        if lifecycle and not isinstance(service, ManagedService):
+            raise TypeError(f"service for {key.name!r} has no start() and stop()")
+        with self._lock:
+            if key.name in self._services:
+                raise ServiceAlreadyRegisteredError(key)
+            self._services[key.name] = service
+            if lifecycle:
+                self._lifecycles.append(cast(ManagedService, service))
+
+    def get(self, key: ServiceKey[T]) -> T:
+        service = self.find(key)
+        if service is None:
+            raise ServiceNotRegisteredError(key)
+        return service
+
+    def find(self, key: ServiceKey[T]) -> T | None:
+        with self._lock:
+            service = self._services.get(key.name)
+        return cast(T, service) if service is not None else None
+
+    def lifecycles(self) -> list[ManagedService]:
+        with self._lock:
+            return list(self._lifecycles)
+
+    def __contains__(self, key: object) -> bool:
+        if not isinstance(key, ServiceKey):
+            return False
+        with self._lock:
+            return key.name in self._services
+
+
+@runtime_checkable
+class WorkerStatusSource(Protocol):
+    """``WorkerSupervisor.status()`` of docs 03 1.1."""
+
+    def status(self) -> Sequence[object]: ...
+
+
+@runtime_checkable
+class NotificationCounter(Protocol):
+    """``NotificationService.open_count()`` of docs 03 8.1."""
+
+    def open_count(self) -> int: ...
+
+
+WORKERS: Final = ServiceKey("workers", WorkerStatusSource)
+NOTIFICATIONS: Final = ServiceKey("notifications", NotificationCounter)
+
+
+# --- external tools (docs 03 1.4) -----------------------------------------------------
+
+
+@dataclass(frozen=True)
+class ToolCapabilities:
+    """Which external tools work; ``reasons`` names why one does not."""
+
+    knap: bool
+    clip_bridge: bool
+    ppt_render: bool
+    reasons: Mapping[str, str] = field(default_factory=dict)
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "knap": self.knap,
+            "clip_bridge": self.clip_bridge,
+            "ppt_render": self.ppt_render,
+            "reasons": dict(self.reasons),
+        }
+
+
+ToolProbe = Callable[[KnapRunner], ToolCapabilities]
+
+
+def _knap_problem(knap: KnapRunner) -> str | None:
+    try:
+        version = knap.version()
+    except KnapUnavailableError:
+        return REASON_NOT_INSTALLED
+    except KnapTimeoutError:
+        return REASON_TIMEOUT
+    except KnapError:
+        return REASON_FAILED
+    if version != SUPPORTED_KNAP_VERSION:
+        return REASON_VERSION_MISMATCH
+    return None
+
+
+def _clip_bridge_problem() -> str | None:
+    if shutil.which(NODE_EXECUTABLE) is None:
+        return REASON_NOT_INSTALLED
+    if not DEFUDDLE_PACKAGE_DIR.is_dir() or not CLIP_BRIDGE_SCRIPT.is_file():
+        return REASON_NOT_INSTALLED
+    return None
+
+
+def _soffice_executable() -> str | None:
+    for name in SOFFICE_EXECUTABLES:
+        found = shutil.which(name)
+        if found is not None:
+            return found
+    return str(MACOS_SOFFICE) if MACOS_SOFFICE.is_file() else None
+
+
+def _ppt_render_problem() -> str | None:
+    soffice = _soffice_executable()
+    if soffice is None or shutil.which(PDFTOPPM_EXECUTABLE) is None:
+        return REASON_NOT_INSTALLED
+    try:
+        result = run_tool([soffice, "--version"], timeout_s=SOFFICE_VERSION_TIMEOUT_S)
+    except ToolError:
+        return REASON_TIMEOUT
+    return None if result.returncode == 0 else REASON_FAILED
+
+
+def probe_tools(knap: KnapRunner) -> ToolCapabilities:
+    """Check knap, the clip bridge and slide rendering once at start-up."""
+    problems = {
+        "knap": _knap_problem(knap),
+        "clip_bridge": _clip_bridge_problem(),
+        "ppt_render": _ppt_render_problem(),
+    }
+    return ToolCapabilities(
+        knap=problems["knap"] is None,
+        clip_bridge=problems["clip_bridge"] is None,
+        ppt_render=problems["ppt_render"] is None,
+        reasons={name: text for name, text in problems.items() if text is not None},
+    )
+
+
+# --- the context ----------------------------------------------------------------------
+
+
+def _jsonable(value: object) -> object:
+    """A worker status record as JSON data (dataclass, pydantic model or mapping)."""
+    if isinstance(value, BaseModel):
+        return value.model_dump(mode="json")
+    if dataclasses.is_dataclass(value) and not isinstance(value, type):
+        return dataclasses.asdict(value)
+    if isinstance(value, Mapping):
+        return dict(value)
+    return value
+
+
+@dataclass
+class AppContext:
+    """The core services of one application instance (docs 05 1, 02 8.3).
+
+    ``audit``, ``indexer`` and ``writer`` exist only while the vault is
+    ``initialized`` or ``read_only``; routes reach them through the
+    ``backend.api.deps`` preconditions.
+    """
+
+    settings: Settings
+    vault_state: VaultState
+    registry: ProfileRegistry
+    policy: EffectivePolicy
+    git: GitSnapshotManager
+    knap: KnapRunner
+    claude: ClaudeService
+    hub: EventHub
+    tools: ToolCapabilities
+    audit: AuditLog | None = None
+    indexer: Indexer | None = None
+    writer: VaultWriter | None = None
+    services: ServiceRegistry = field(default_factory=ServiceRegistry)
+    index_ready: threading.Event = field(default_factory=threading.Event)
+    _lock: threading.RLock = field(default_factory=threading.RLock, repr=False)
+    _index_thread: threading.Thread | None = field(default=None, repr=False)
+    _unsubscribe_index: Callable[[], None] | None = field(default=None, repr=False)
+    _closed: bool = field(default=False, repr=False)
+
+    # --- state ------------------------------------------------------------------
+
+    def vault_ready(self) -> bool:
+        """The vault services exist (``initialized`` or ``read_only``)."""
+        return self.vault_state.condition in READY_CONDITIONS
+
+    def status(self) -> VaultStatus:
+        """``VaultStatus`` with the index, audit and policy states filled in."""
+        indexer = self.indexer
+        status = self.vault_state.status(
+            index=indexer.status if indexer is not None else "building",
+            audit=self.audit.status if self.audit is not None else "ok",
+            policy=self.policy.status,
+        )
+        watching = indexer.watch_mode if indexer is not None else None
+        if watching is not None:
+            status = dataclasses.replace(status, watch_mode=watching)
+        return status
+
+    def status_payload(self) -> dict[str, object]:
+        """The docs 05 3.1 ``Status``: ``VaultStatus`` plus the app-wide fields."""
+        workers = self.services.find(WORKERS)
+        notifications = self.services.find(NOTIFICATIONS)
+        return {
+            **self.status().to_dict(),
+            "active_profile": self.registry.active_id(),
+            "claude": self.claude.status().model_dump(mode="json"),
+            "workers": (
+                [_jsonable(item) for item in workers.status()]
+                if workers is not None
+                else []
+            ),
+            "open_notifications": (
+                notifications.open_count() if notifications is not None else 0
+            ),
+        }
+
+    # --- vault services ---------------------------------------------------------
+
+    def _open_vault_services(self) -> None:
+        config = self.vault_state.config()
+        if config is None or not self.vault_ready() or self.indexer is not None:
+            return
+        vault = self.vault_state.vault_path
+        self.audit = AuditLog(vault / LABSB_DIRNAME)
+        indexer = Indexer(
+            vault,
+            self.settings.state_path,
+            self.registry,
+            vault_id=config.vault_id,
+            watch_mode=self.settings.watch_mode,
+        )
+        indexer.open()
+        self.indexer = indexer
+        self._unsubscribe_index = indexer.subscribe(self.hub.publish_vault_change)
+        self.writer = _build_writer(self)
+
+    def _sync_active_profile(self) -> None:
+        """Make the registry follow ``vault.yaml`` after seeding or adoption."""
+        stored = self.vault_state.active_profile()
+        if stored is None or self.registry.active_id() == stored:
+            return
+        try:
+            self.registry.set_active(stored)
+        except ProfileRegistryError as error:
+            logger.warning("profile %r was not activated: %s", stored, error.code)
+
+    def persist_active_profile(self, profile_id: str) -> None:
+        """``ProfileRegistry``'s ``persist_active``: write only a changed value."""
+        if self.vault_state.active_profile() != profile_id:
+            self.vault_state.set_active_profile(profile_id)
+
+    def adopt(self, profile_id: str) -> VaultStatus:
+        """Adopt the vault folder with ``profile_id`` (docs 02 8.3, 05 3.1).
+
+        The profile must be installed (``ProfileNotFoundError`` otherwise, before
+        anything is written). Then ``vault.yaml`` and Git are set up, the vault
+        services open and the index build starts.
+        """
+        self.registry.get(profile_id)
+        with self._lock:
+            self.vault_state.adopt(profile_id)
+            self._open_vault_services()
+            self._sync_active_profile()
+        self.start_index()
+        return self.status()
+
+    # --- index ------------------------------------------------------------------
+
+    def start_index(self) -> None:
+        """Build the index and start the watcher in a background thread (9.5)."""
+        with self._lock:
+            if self.indexer is None or self._index_thread is not None:
+                return
+            self._index_thread = threading.Thread(
+                target=self._build_index, name="index-build", daemon=True
+            )
+            self._index_thread.start()
+
+    def _build_index(self) -> None:
+        indexer = self.indexer
+        if indexer is None:
+            return
+        try:
+            indexer.build()
+            if not self._closed:
+                indexer.start_watching()
+        except Exception:
+            logger.exception("index build failed")
+        finally:
+            self.index_ready.set()
+
+    def wait_index_ready(self, timeout_s: float) -> bool:
+        """Wait for the start-up build; ``True`` when the index is ``ready``."""
+        self.index_ready.wait(timeout_s)
+        return self.indexer is not None and self.indexer.status == "ready"
+
+    # --- Git ----------------------------------------------------------------------
+
+    def arm_human_commit_timer(self) -> None:
+        """Start the ``[human]`` idle timer for edits made before start-up (7.3)."""
+        if self.vault_state.writes_allowed():
+            self.git.record_human_edit()
+
+    def _audit_git_event(self, result: str, details: Mapping[str, object]) -> None:
+        audit = self.audit
+        if audit is None:
+            return
+        path = details.get("path")
+        extra = {
+            key: value
+            for key, value in details.items()
+            if key != "path" and isinstance(value, str | int | float | bool)
+        }
+        audit.append(
+            AuditEntry(
+                result=result,  # type: ignore[arg-type]
+                path=path if isinstance(path, str) else None,
+                details=extra,
+            )
+        )
+
+    def commit_human_edits(self) -> None:
+        """The ``[human]`` commit, inside the writer's batch mutex when it exists."""
+        if self.writer is not None:
+            self.writer.commit_human_edits()
+        else:
+            self.git.commit_human_edits()
+
+    def _commit_human_edits_at_shutdown(self) -> None:
+        self.git.cancel_idle_timer()
+        if not self.vault_state.writes_allowed():
+            return
+        try:
+            self.commit_human_edits()
+        except GitError as error:
+            logger.warning("final [human] commit failed: %s", error)
+
+    # --- shutdown -----------------------------------------------------------------
+
+    def close(self) -> None:
+        """Stop the index, commit human edits, release the instance lock."""
+        with self._lock:
+            if self._closed:
+                return
+            self._closed = True
+            thread = self._index_thread
+        try:
+            if thread is not None:
+                thread.join()
+            if self._unsubscribe_index is not None:
+                self._unsubscribe_index()
+            if self.indexer is not None:
+                self.indexer.close()
+            self._commit_human_edits_at_shutdown()
+        finally:
+            self.vault_state.close()
+
+
+@dataclass
+class _LateContext:
+    """Callbacks the registry and Git manager need before the context exists."""
+
+    ctx: AppContext | None = None
+
+    def persist_active_profile(self, profile_id: str) -> None:
+        if self.ctx is None:
+            raise RuntimeError("the application context is not built yet")
+        self.ctx.persist_active_profile(profile_id)
+
+    def audit_git_event(self, result: str, details: Mapping[str, object]) -> None:
+        if self.ctx is not None:
+            self.ctx._audit_git_event(result, details)
+
+    def commit_human_edits(self) -> None:
+        """The idle timer's action (02 7.3)."""
+        if self.ctx is not None:
+            self.ctx.commit_human_edits()
+
+
+def _generated_attachment_folders(registry: ProfileRegistry) -> list[str]:
+    return [
+        f"{root}/{folder}/"
+        for root in registry.role_paths(ATTACHMENTS_ROLE)
+        for folder in GENERATED_ATTACHMENT_FOLDERS
+    ]
+
+
+def _stored_active_profile(vault_path: Path) -> str | None:
+    """``active_profile`` of an existing ``vault.yaml``, read without writing."""
+    try:
+        return read_vault_config(vault_path).active_profile
+    except (OSError, VaultConfigError):
+        return None
+
+
+def _build_writer(ctx: AppContext) -> VaultWriter | None:
+    """``VaultWriter`` over the vault services (docs 02 6.1)."""
+    if ctx.indexer is None or ctx.audit is None:
+        return None
+    return VaultWriter(
+        paths=VaultPathConfig(
+            root=ctx.vault_state.vault_path,
+            attachment_dirs=tuple(ctx.registry.role_paths(ATTACHMENTS_ROLE)),
+        ),
+        policy=ctx.policy,
+        profiles=ctx.registry,
+        index=ctx.indexer,
+        git=ctx.git,
+        audit=ctx.audit,
+        pending=ctx.vault_state.pending,
+        vault_state=ctx.vault_state,
+    )
+
+
+def build_context(
+    settings: Settings,
+    *,
+    api_key: str | None = None,
+    tool_probe: ToolProbe = probe_tools,
+) -> AppContext:
+    """Build the core services in the order of docs 02 8.3.
+
+    Raises ``InstanceLockedError`` when another instance holds the state folder
+    and ``AppDatabaseError`` when ``app.sqlite`` is newer than the app.
+    """
+    configure_tool_home(settings.state_path)
+    knap = KnapRunner([str(KNAP_BIN)])
+    late = _LateContext()
+    registry = ProfileRegistry(
+        BUILTIN_PROFILES_DIR,
+        settings.user_profiles_path,
+        settings.state_path,
+        active_profile=_stored_active_profile(settings.vault_path),
+        knap=knap,
+        persist_active=late.persist_active_profile,
+    )
+    git = GitSnapshotManager(
+        settings.vault_path,
+        settings.state_path,
+        on_human_idle=late.commit_human_edits,
+        audit_hook=late.audit_git_event,
+    )
+    vault_state = VaultState(
+        settings.vault_path,
+        settings.state_path,
+        git=git,
+        sample_vault_path=SAMPLE_VAULT_DIR,
+        seed_sample_vault=settings.seed_sample_vault,
+        initial_profile=settings.active_profile,
+        generated_attachment_folders=_generated_attachment_folders(registry),
+        watch_mode=settings.watch_mode,
+    )
+    vault_state.start()
+    try:
+        ctx = AppContext(
+            settings=settings,
+            vault_state=vault_state,
+            registry=registry,
+            policy=EffectivePolicy.load(DEFAULT_RULES_PATH, registry),
+            git=git,
+            knap=knap,
+            claude=ClaudeService(api_key, settings.claude_model),
+            hub=EventHub(),
+            tools=tool_probe(knap),
+        )
+        late.ctx = ctx
+        ctx._sync_active_profile()
+        ctx._open_vault_services()
+    except BaseException:
+        vault_state.close()
+        raise
+    return ctx
