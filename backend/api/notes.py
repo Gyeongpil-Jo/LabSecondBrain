@@ -20,7 +20,6 @@ from collections.abc import Collection, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import asdict, dataclass
 from datetime import datetime
-from pathlib import Path
 from typing import Annotated, Final, Literal
 
 from fastapi import APIRouter, Depends, Query, Response
@@ -82,7 +81,6 @@ NOTE_EXT: Final = ".md"
 CANVAS_EXT: Final = ".canvas"
 NOTE_EXTS: Final = frozenset({NOTE_EXT})
 TRASHABLE_EXTS: Final = frozenset({NOTE_EXT, CANVAS_EXT})
-TRASH_DIRNAME: Final = ".trash"
 SEPARATOR: Final = "/"
 LIST_SEPARATOR: Final = ","
 UTF16: Final = "utf-16-le"
@@ -734,26 +732,6 @@ def create_note(
     return saved.payload | {"filled_keys": list(result.filled_keys)}
 
 
-def _listing(folder: Path) -> frozenset[str]:
-    try:
-        return frozenset(os.listdir(folder))
-    except (FileNotFoundError, NotADirectoryError):
-        return frozenset()
-
-
-def _trashed_name(folder: Path, before: frozenset[str], sha256: str | None) -> str:
-    """The name ``trash`` gave the file: the new entry of ``.trash/`` with its bytes."""
-    added = sorted(_listing(folder) - before)
-    for name in added:
-        try:
-            data = (folder / name).read_bytes()
-        except OSError:
-            continue
-        if hashlib.sha256(data).hexdigest() == sha256:
-            return to_nfc(name)
-    return to_nfc(added[0]) if added else ""
-
-
 @router.post("/notes/trash")
 def trash_note(
     body: TrashBody,
@@ -764,16 +742,12 @@ def trash_note(
 ) -> dict[str, object]:
     """Move a ``.md`` or ``.canvas`` to ``.trash/`` (D-30); there is no restore."""
     require_ext(body.path, TRASHABLE_EXTS, BODY_LOC, _writable_exts(ctx))
-    trash_folder = writer.root / TRASH_DIRNAME
-    before = _listing(trash_folder)
     with current_on_conflict(ctx):
         with writer.batch(
             source.origin, source.origin_detail, f"trash {body.path}"
         ) as batch:
             result = batch.trash(body.path, if_match=expected)
-    name = _trashed_name(trash_folder, before, result.before_sha256)
-    trashed = name or result.path.rsplit(SEPARATOR, 1)[-1]
-    return {"path": result.path, "trashed_to": f"{TRASH_DIRNAME}{SEPARATOR}{trashed}"}
+    return {"path": result.path, "trashed_to": result.trashed_to}
 
 
 # --- search, names, links, resolve ----------------------------------------------------

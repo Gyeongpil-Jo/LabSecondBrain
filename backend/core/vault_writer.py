@@ -26,6 +26,7 @@ locks, the index refresh and the audit records.
 from __future__ import annotations
 
 import contextlib
+import dataclasses
 import errno
 import functools
 import hashlib
@@ -115,6 +116,7 @@ NEW_DIR_MODE: Final = 0o755
 TRASH_DIRNAME: Final = ".trash"
 TRASH_TIME_FORMAT: Final = "%Y%m%d-%H%M%S"
 PPT_IMPORTS_FOLDER: Final = "PPT_Imports"
+ATTACHMENTS_ROLE: Final = "attachments"
 ROLLBACK_DETAIL: Final = "system:rollback"
 ROLLBACK_ACTION_PREFIX: Final = "rollback "
 SEQUENCE_GROUP: Final = "seq"
@@ -145,7 +147,11 @@ Envelope = Literal["keep", "as_is"]
 
 @dataclass(frozen=True)
 class WriteResult:
-    """One write (02 6.1). ``filled_keys``: required keys filled with ``⟦?⟧``."""
+    """One write (02 6.1). ``filled_keys``: required keys filled with ``⟦?⟧``.
+
+    ``trashed_to`` is the NFC vault path ``trash()`` moved the file to
+    (``.trash/<name>``); ``None`` for every other operation.
+    """
 
     path: str
     op: WriteOp
@@ -153,6 +159,7 @@ class WriteResult:
     before_sha256: str | None
     after_sha256: str | None
     filled_keys: tuple[str, ...] = ()
+    trashed_to: str | None = None
 
 
 @dataclass(frozen=True)
@@ -497,6 +504,19 @@ class VaultWriter:
         """Swap in the policy rebuilt after ``ProfileRegistry.reload()`` (3.4)."""
         self._policy = policy
 
+    def set_notifier(self, notifier: Notifier | None) -> None:
+        """Send later notifications to ``notifier``; ``None`` drops them (03 8.1)."""
+        self._notifier = notifier
+
+    def refresh_attachment_dirs(self) -> None:
+        """Take the ``{attachments}`` role folders the registry has now (02 3.4).
+
+        Called after the installed or active profiles changed, so a folder added
+        by a new profile is writable without a restart.
+        """
+        folders = tuple(self.profiles.role_paths(ATTACHMENTS_ROLE))
+        self.paths = dataclasses.replace(self.paths, attachment_dirs=folders)
+
     @property
     def root(self) -> Path:
         return self.paths.root
@@ -826,9 +846,16 @@ class WriteBatch:
             self._check_if_match(decision, resolved.rel, if_match, current)
             if not current.exists:
                 raise WriteConflictError(resolved.rel, if_match, None, None)
-            self._move_to_trash(resolved)
+            destination = self._move_to_trash(resolved)
             self._after_write(resolved, decision, current, None)
-        return WriteResult(resolved.rel, WriteOp.TRASH, True, current.sha256, None)
+        return WriteResult(
+            resolved.rel,
+            WriteOp.TRASH,
+            True,
+            current.sha256,
+            None,
+            trashed_to=f"{TRASH_DIRNAME}/{_nfc(destination.name)}",
+        )
 
     def write_attachment(self, path: str, data: bytes) -> WriteResult:
         """A generated PNG: exclusive under ``PPT_Imports``, replaced elsewhere."""

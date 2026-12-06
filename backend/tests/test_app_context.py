@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import subprocess
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -337,5 +338,142 @@ def test_build_context_uses_the_given_tool_probe(tmp_path: Path) -> None:
     ctx = build_context(_settings(tmp_path), tool_probe=lambda runner: fixed)
     try:
         assert ctx.tools is fixed
+    finally:
+        ctx.close()
+
+
+# --- profile changes (docs 03 1.3, 05 3.12) -------------------------------------------
+
+
+CLONE_ID = "my-lab"
+CLONE_ATTACHMENTS = "_media"
+
+
+def _record_profiles_changed(
+    ctx: AppContext, monkeypatch: pytest.MonkeyPatch
+) -> list[str | None]:
+    published: list[str | None] = []
+    monkeypatch.setattr(ctx.hub, "publish_profiles_changed", published.append)
+    return published
+
+
+def _clone_with_attachments(ctx: AppContext, folder: str) -> None:
+    """A user clone of ``evidence-lab`` whose ``attachments`` role is ``folder``."""
+    ctx.registry.clone("evidence-lab", CLONE_ID)
+    profile_yaml = ctx.settings.user_profiles_path / CLONE_ID / "profile.yaml"
+    text = profile_yaml.read_text(encoding="utf-8")
+    profile_yaml.write_text(
+        text.replace("attachments: _attachments\n", f"attachments: {folder}\n"),
+        encoding="utf-8",
+    )
+    ctx.registry.reload()
+
+
+def test_apply_profile_change_calls_every_listener_in_order(
+    app_ctx: AppContext,
+) -> None:
+    calls: list[str] = []
+    app_ctx.add_profile_listener(lambda: calls.append("first"))
+    app_ctx.add_profile_listener(lambda: calls.append("second"))
+
+    app_ctx.apply_profile_change()
+
+    assert calls == ["first", "second"]
+    assert app_ctx.wait_index_ready(INDEX_READY_TIMEOUT_S)
+
+
+def test_apply_profile_change_failing_listener_is_logged_and_others_run(
+    app_ctx: AppContext, caplog: pytest.LogCaptureFixture
+) -> None:
+    calls: list[str] = []
+
+    def broken() -> None:
+        raise RuntimeError("listener broke")
+
+    app_ctx.add_profile_listener(broken)
+    app_ctx.add_profile_listener(lambda: calls.append("after"))
+
+    with caplog.at_level(logging.ERROR, logger="backend.app_context"):
+        app_ctx.apply_profile_change()
+
+    assert calls == ["after"]
+    assert any("listener broke" in (r.exc_text or "") for r in caplog.records)
+    assert app_ctx.wait_index_ready(INDEX_READY_TIMEOUT_S)
+
+
+def test_apply_profile_change_rebuilds_policy_and_hands_it_to_writer(
+    app_ctx: AppContext,
+) -> None:
+    previous = app_ctx.policy
+
+    app_ctx.apply_profile_change()
+
+    assert app_ctx.policy is not previous
+    assert app_ctx.writer is not None
+    assert app_ctx.writer.policy is app_ctx.policy
+    assert app_ctx.wait_index_ready(INDEX_READY_TIMEOUT_S)
+
+
+def test_apply_profile_change_refreshes_writer_attachment_folders(
+    app_ctx: AppContext,
+) -> None:
+    _clone_with_attachments(app_ctx, CLONE_ATTACHMENTS)
+    assert app_ctx.writer is not None
+    assert CLONE_ATTACHMENTS not in app_ctx.writer.paths.attachment_dirs
+
+    app_ctx.apply_profile_change()
+
+    assert CLONE_ATTACHMENTS in app_ctx.writer.paths.attachment_dirs
+    assert app_ctx.wait_index_ready(INDEX_READY_TIMEOUT_S)
+
+
+def test_apply_profile_change_rebuilds_index_and_publishes_profiles_changed(
+    app_ctx: AppContext, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    published = _record_profiles_changed(app_ctx, monkeypatch)
+    rebuilt: list[str | None] = []
+    assert app_ctx.indexer is not None
+    original = app_ctx.indexer.on_profiles_changed
+
+    def spy() -> bool:
+        rebuilt.append(app_ctx.registry.active_id())
+        return original()
+
+    monkeypatch.setattr(app_ctx.indexer, "on_profiles_changed", spy)
+
+    app_ctx.apply_profile_change()
+
+    assert app_ctx.wait_index_ready(INDEX_READY_TIMEOUT_S)
+    assert rebuilt == ["evidence-lab"]
+    assert published == ["evidence-lab"]
+
+
+def test_apply_profile_change_listeners_run_after_profiles_changed_event(
+    app_ctx: AppContext, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    published = _record_profiles_changed(app_ctx, monkeypatch)
+    seen_by_listener: list[int] = []
+    app_ctx.add_profile_listener(lambda: seen_by_listener.append(len(published)))
+
+    app_ctx.apply_profile_change()
+
+    assert seen_by_listener == [1]
+    assert app_ctx.wait_index_ready(INDEX_READY_TIMEOUT_S)
+
+
+def test_apply_profile_change_without_vault_services_updates_policy_and_listeners(
+    tmp_path: Path,
+) -> None:
+    ctx = build_context(_settings(tmp_path, vault_exists=False))
+    calls: list[str] = []
+    try:
+        previous = ctx.policy
+        ctx.add_profile_listener(lambda: calls.append("called"))
+
+        ctx.apply_profile_change()
+
+        assert ctx.policy is not previous
+        assert ctx.writer is None
+        assert calls == ["called"]
     finally:
         ctx.close()

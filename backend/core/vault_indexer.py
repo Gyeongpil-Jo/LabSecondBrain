@@ -131,6 +131,8 @@ TREE_KINDS: Final = frozenset({"md", "canvas", "attachment"})
 DEFAULT_TREE_KINDS: Final = ("md", "canvas")
 
 SQLITE_RECURSIVE: Final = getattr(sqlite3, "SQLITE_RECURSIVE", 33)
+RAW_PROPERTIES_CHUNK: Final = 500
+"""Paths per ``IN (...)`` query of ``raw_properties_of`` (SQLite variable limit)."""
 
 
 # --- errors -----------------------------------------------------------------------
@@ -492,6 +494,22 @@ class UnresolvedLink:
     field: str | None
     line: int | None
     ambiguous: bool
+
+
+@dataclass(frozen=True)
+class PropertyRaw:
+    """The source text and issue of one property row (02 9.2).
+
+    ``idx`` is ``None`` for a scalar and the item position for a list item.
+    ``raw`` is the text as written in the file (a scalar keeps its quotes; a list
+    item is the item's value). ``issue`` is ``uncertain`` for ``⟦?⟧`` (on every
+    item of a list that holds one) or a parse issue such as ``multiline``.
+    """
+
+    key: str
+    idx: int | None
+    raw: str
+    issue: str | None
 
 
 @dataclass(frozen=True)
@@ -1851,6 +1869,41 @@ class Indexer:
                 (_fold(link_name(basename)), MARKDOWN_EXT),
             ).fetchall()
         return [path for (path,) in rows]
+
+    def raw_properties(self, path: str) -> list[PropertyRaw]:
+        """Raw text and issue of one note's properties, in file order."""
+        rel = _nfc(_clean_rel(path))
+        return self.raw_properties_of([rel]).get(rel, [])
+
+    def raw_properties_of(self, paths: Iterable[str]) -> dict[str, list[PropertyRaw]]:
+        """``raw_properties`` for many notes; paths not in the index are absent."""
+        wanted = sorted({_nfc(_clean_rel(path)) for path in paths})
+        found: dict[str, list[PropertyRaw]] = {}
+        with self._reader() as connection:
+            for start in range(0, len(wanted), RAW_PROPERTIES_CHUNK):
+                chunk = wanted[start : start + RAW_PROPERTIES_CHUNK]
+                self._read_raw_properties(connection, chunk, found)
+        return found
+
+    @staticmethod
+    def _read_raw_properties(
+        connection: sqlite3.Connection,
+        paths: Sequence[str],
+        found: dict[str, list[PropertyRaw]],
+    ) -> None:
+        marks = ", ".join("?" for _ in paths)
+        for (path,) in connection.execute(
+            f"SELECT path FROM idx_files WHERE path IN ({marks})", paths
+        ):
+            found[path] = []
+        rows = connection.execute(
+            "SELECT f.path, p.key, p.idx, p.raw, p.issue FROM idx_props p"
+            f" JOIN idx_files f ON f.id = p.file_id WHERE f.path IN ({marks})"
+            " ORDER BY f.path, p.rowid",
+            paths,
+        )
+        for path, key, idx, raw, issue in rows:
+            found[path].append(PropertyRaw(key, idx, raw, issue))
 
     def unresolved_links(self) -> list[UnresolvedLink]:
         """Broken (``ambiguous`` false) and ambiguous links, for the audit worker."""

@@ -3,7 +3,9 @@
 ``TableService.query()`` answers ``POST /api/tables/query`` and MCP's
 ``query_table``: the notes of one type (or all notes), filtered with the shared
 evaluator of ``filter_expr.py`` (01 3.3), sorted with blank values last and cut to
-a page. Values are the 02 2.2 property values (links keep their brackets).
+a page. Values are the 02 2.2 property values (links keep their brackets); a
+property whose issue is ``uncertain`` shows ``⟦?⟧`` in the result rows, while
+filters and sorting treat it as blank (02 9.2).
 
 ``TableService.run()`` runs one preset of the four kinds:
 
@@ -14,7 +16,8 @@ a page. Values are the 02 2.2 property values (links keep their brackets).
 - ``lineage``: the root note's sub-graph from ``LineageService``.
 - ``backlinks``: the notes linking to a target note.
 
-Everything is read through the views ``notes``, ``props`` and ``links``.
+Everything is read through the views ``notes``, ``props`` and ``links``; the
+``uncertain`` marks of the query rows come from ``Indexer.raw_properties_of()``.
 """
 
 from __future__ import annotations
@@ -50,6 +53,7 @@ from backend.core.lineage_service import (
     nfc,
     read_views,
 )
+from backend.core.note_file import UNCERTAIN
 from backend.core.profile_loader import EntityDef, ProfileRegistry, QueryPreset
 from backend.core.profile_model import (
     Aggregate,
@@ -64,6 +68,7 @@ from backend.core.vault_indexer import (
     PRESET_TIME_LIMIT_S,
     Indexer,
     PresetQueryError,
+    PropertyRaw,
 )
 
 FilterOp = Literal["eq", "ne", "lt", "le", "gt", "ge", "contains", "exists"]
@@ -102,6 +107,9 @@ BACKLINK_NOTE_COLUMN: Final = "note"
 BACKLINK_TYPE_COLUMN: Final = "type"
 BACKLINK_LINK_COLUMN: Final = "link"
 LINK_KIND_SEPARATOR: Final = ":"
+
+UNCERTAIN_ISSUE: Final = "uncertain"
+"""``idx_props.issue`` of a ``⟦?⟧`` value (02 9.2)."""
 
 PARAM_INVALID: Final = "param_invalid"
 PRESET_NOT_FOUND: Final = "preset_not_found"
@@ -456,6 +464,48 @@ def _table_column(
     return TableColumn(key, kind, localized_text(key), None, False)
 
 
+UncertainPlaces = Mapping[str, frozenset[int | None]]
+"""Property key → the uncertain places: ``None`` for the scalar, else item indexes."""
+
+
+def _uncertain_places(rows: Iterable[PropertyRaw]) -> UncertainPlaces:
+    places: dict[str, set[int | None]] = {}
+    for row in rows:
+        if row.issue != UNCERTAIN_ISSUE:
+            continue
+        # A list holding ``⟦?⟧`` marks every item; only the ``⟦?⟧`` item counts.
+        if row.idx is None or nfc(row.raw) == UNCERTAIN:
+            places.setdefault(row.key, set()).add(row.idx)
+    return {key: frozenset(found) for key, found in places.items()}
+
+
+def _shown_value(value: JsonValue, places: frozenset[int | None]) -> JsonValue:
+    """``value`` with ``⟦?⟧`` at its uncertain places (05 3.8 rows)."""
+    if not places:
+        return value
+    if None in places:
+        return UNCERTAIN
+    if isinstance(value, list):
+        return [
+            UNCERTAIN if index in places else item for index, item in enumerate(value)
+        ]
+    return value
+
+
+def _row_values(
+    note: _Note, keys: Sequence[str], places: UncertainPlaces
+) -> dict[str, JsonValue]:
+    no_places: frozenset[int | None] = frozenset()
+    return {
+        key: (
+            note.name
+            if key == NAME_COLUMN
+            else _shown_value(note.values.get(key), places.get(key, no_places))
+        )
+        for key in keys
+    }
+
+
 def _sort_spec(
     sort: Sequence[TableSort],
 ) -> list[tuple[Callable[[_Note], object], bool]]:
@@ -620,6 +670,7 @@ class TableService:
         else:
             keys = _default_columns(entity, notes)
         page = ordered[query.offset : query.offset + query.limit]
+        places = self._uncertain_places_of(page) if keys else {}
         return TableResult(
             columns=tuple(_table_column(key, entity, field_types) for key in keys),
             rows=tuple(
@@ -627,13 +678,19 @@ class TableService:
                     note.path,
                     note.name,
                     note.type,
-                    {key: _note_value(note, key) for key in keys},
+                    _row_values(note, keys, places.get(note.path, {})),
                 )
                 for note in page
             ),
             total=len(matched),
             truncated=query.offset + len(page) < len(matched),
         )
+
+    def _uncertain_places_of(
+        self, notes: Sequence[_Note]
+    ) -> dict[str, UncertainPlaces]:
+        raws = self._indexer.raw_properties_of(note.path for note in notes)
+        return {path: _uncertain_places(rows) for path, rows in raws.items()}
 
     def _entity(self, note_type: str | None) -> EntityDef | None:
         if note_type is None:

@@ -348,3 +348,73 @@ def test_profile_switch_to_same_profile_does_not_rebuild(
     assert response.status_code == 200
     assert response.json()["status"]["index"] == "ready"
     assert calls == []
+
+
+# --- AppContext.apply_profile_change (03 1.3) ----------------------------------------
+
+
+def _listen(client: ApiTestClient) -> list[str | None]:
+    calls: list[str | None] = []
+    client.ctx.add_profile_listener(
+        lambda: calls.append(client.ctx.registry.active_id())
+    )
+    return calls
+
+
+def test_profile_switch_calls_profile_listeners(api_client: ApiTestClient) -> None:
+    calls = _listen(api_client)
+
+    response = api_client.put("/api/profiles/active", json={"profile_id": DEVICE_ELN})
+
+    assert response.status_code == 200, response.json()
+    assert calls == [DEVICE_ELN]
+    _wait_index_ready(api_client)
+
+
+def test_profile_switch_to_same_profile_does_not_call_profile_listeners(
+    api_client: ApiTestClient,
+) -> None:
+    calls = _listen(api_client)
+
+    response = api_client.put("/api/profiles/active", json={"profile_id": EVIDENCE_LAB})
+
+    assert response.status_code == 200
+    assert calls == []
+
+
+def test_profile_reload_and_clone_call_profile_listeners(
+    api_client: ApiTestClient,
+) -> None:
+    calls = _listen(api_client)
+
+    assert api_client.post("/api/profiles/reload").status_code == 200
+    _wait_index_ready(api_client)
+    assert _clone(api_client).status_code == 201
+
+    assert calls == [EVIDENCE_LAB, EVIDENCE_LAB]
+    _wait_index_ready(api_client)
+
+
+def test_profile_file_save_with_new_attachments_folder_reaches_writer(
+    api_client: ApiTestClient,
+) -> None:
+    assert _clone(api_client).status_code == 201
+    _wait_index_ready(api_client)
+    current = _read_yaml(api_client, CLONE_ID).json()
+    text = current["text"].replace(
+        "attachments: _attachments\n", "attachments: _media\n"
+    )
+    assert text != current["text"]
+
+    response = api_client.put(
+        _file_url(CLONE_ID),
+        params={"path": PROFILE_YAML},
+        json={"text": text},
+        headers={"If-Match": f'"{current["sha256"]}"'},
+    )
+
+    assert response.status_code == 200, response.json()
+    writer = api_client.ctx.writer
+    assert writer is not None
+    assert "_media" in writer.paths.attachment_dirs
+    _wait_index_ready(api_client)

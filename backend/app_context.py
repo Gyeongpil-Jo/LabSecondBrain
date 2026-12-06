@@ -10,6 +10,12 @@ or opens it), then policy, and, once the vault is ``initialized`` or
 
 Step 3 services (supervisor, notifications, workers, MCP) live in
 ``AppContext.services``, a typed registry, so they never add fields here.
+
+``apply_profile_change()`` is the one place that runs after the installed or
+active profiles changed (docs 02 3.4, 03 1.3, 05 3.12): it rebuilds the policy,
+hands it and the attachment folders to the writer, starts the index rebuild,
+publishes ``profiles.changed`` and calls the listeners added with
+``add_profile_listener()``.
 """
 
 from __future__ import annotations
@@ -87,6 +93,9 @@ REASON_FAILED: Final = "failed"
 REASON_TIMEOUT: Final = "timeout"
 
 T = TypeVar("T")
+
+ProfileListener = Callable[[], None]
+"""Called after a profile change; takes no arguments and returns nothing."""
 
 
 # --- typed service registry -----------------------------------------------------------
@@ -271,6 +280,46 @@ def probe_tools(knap: KnapRunner) -> ToolCapabilities:
     )
 
 
+# --- index rebuild after a profile change (docs 02 8.2) ------------------------------
+
+
+class IndexRebuilds:
+    """Background ``Indexer.on_profiles_changed()`` runs of one application.
+
+    ``AppContext.index_ready`` is cleared while a rebuild runs, so
+    ``ctx.wait_index_ready()`` waits for it. Rebuilds run one at a time; the end
+    of the last one is announced with ``status.changed``.
+    """
+
+    def __init__(self, ctx: AppContext) -> None:
+        self._ctx = ctx
+        self._run_lock = threading.Lock()
+        self._count_lock = threading.Lock()
+        self._running = 0
+
+    def start(self, indexer: Indexer) -> None:
+        with self._count_lock:
+            self._running += 1
+            self._ctx.index_ready.clear()
+        thread = threading.Thread(
+            target=self._run, args=(indexer,), name="index-rebuild", daemon=True
+        )
+        thread.start()
+
+    def _run(self, indexer: Indexer) -> None:
+        try:
+            with self._run_lock:
+                indexer.on_profiles_changed()
+        except Exception:
+            logger.exception("index rebuild after a profile change failed")
+        finally:
+            with self._count_lock:
+                self._running -= 1
+                if self._running == 0:
+                    self._ctx.index_ready.set()
+            self._ctx.publish_status()
+
+
 # --- the context ----------------------------------------------------------------------
 
 
@@ -312,6 +361,8 @@ class AppContext:
     _index_thread: threading.Thread | None = field(default=None, repr=False)
     _unsubscribe_index: Callable[[], None] | None = field(default=None, repr=False)
     _closed: bool = field(default=False, repr=False)
+    _profile_listeners: list[ProfileListener] = field(default_factory=list, repr=False)
+    _index_rebuilds: IndexRebuilds | None = field(default=None, repr=False)
 
     # --- state ------------------------------------------------------------------
 
@@ -349,6 +400,62 @@ class AppContext:
                 notifications.open_count() if notifications is not None else 0
             ),
         }
+
+    def publish_status(self, payload: Mapping[str, object] | None = None) -> None:
+        """Send ``status.changed`` when the status differs from the last one sent."""
+        try:
+            status = payload if payload is not None else self.status_payload()
+        except Exception:
+            logger.exception("status could not be read")
+            return
+        if self.hub.status_differs(status):
+            self.hub.publish_status(status)
+
+    # --- profile changes (docs 02 3.4, 03 1.3, 05 3.12) ---------------------------
+
+    def add_profile_listener(self, listener: ProfileListener) -> None:
+        """Call ``listener`` at the end of every ``apply_profile_change()``."""
+        with self._lock:
+            self._profile_listeners.append(listener)
+
+    def apply_profile_change(self) -> None:
+        """Follow a change of the installed or active profiles.
+
+        Rebuilds the policy from the profile union, hands it to the writer,
+        refreshes the writer's attachment folders, starts the index rebuild,
+        publishes ``profiles.changed`` and then calls every listener. A listener
+        that raises is logged and does not stop the others.
+        """
+        policy = EffectivePolicy.load(DEFAULT_RULES_PATH, self.registry)
+        self.policy = policy
+        writer = self.writer
+        if writer is not None:
+            writer.set_policy(policy)
+            writer.refresh_attachment_dirs()
+        self.start_index_rebuild()
+        self.hub.publish_profiles_changed(self.registry.active_id())
+        self._call_profile_listeners()
+
+    def _call_profile_listeners(self) -> None:
+        with self._lock:
+            listeners = list(self._profile_listeners)
+        for listener in listeners:
+            try:
+                listener()
+            except Exception:
+                logger.exception("profile change listener %r failed", listener)
+
+    def start_index_rebuild(self) -> bool:
+        """Rebuild the index in the background; ``False`` without an index."""
+        indexer = self.indexer
+        if indexer is None:
+            return False
+        with self._lock:
+            if self._index_rebuilds is None:
+                self._index_rebuilds = IndexRebuilds(self)
+            rebuilds = self._index_rebuilds
+        rebuilds.start(indexer)
+        return True
 
     # --- vault services ---------------------------------------------------------
 

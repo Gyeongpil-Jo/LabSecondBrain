@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING, Final
 import pytest
 
 from backend.core.vault_indexer import Indexer
+from backend.core.vault_writer import WriteBatch, WriteResult
 from backend.tests.conftest import ApiTestClient
 
 if TYPE_CHECKING:
@@ -945,6 +946,29 @@ def test_trash_same_name_twice_reports_the_second_name(client: ApiTestClient) ->
     assert trashed_to.startswith(".trash/dup ")
     assert trashed_to.endswith(".md")
     assert (_vault(client) / trashed_to).read_bytes() == b"2\n"
+
+
+def test_trash_reports_writer_destination_when_trash_gains_other_files(
+    client: ApiTestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    data = _disk(client, SAMPLE)
+    original = WriteBatch.trash
+
+    def trash_with_a_concurrent_arrival(
+        batch: WriteBatch, path: str, *, if_match: str
+    ) -> WriteResult:
+        result = original(batch, path, if_match=if_match)
+        (_vault(client) / ".trash" / "A concurrent copy.md").write_bytes(data)
+        return result
+
+    monkeypatch.setattr(WriteBatch, "trash", trash_with_a_concurrent_arrival)
+
+    response = client.post(
+        "/api/notes/trash", json={"path": SAMPLE}, headers=_etag(_sha(data))
+    )
+
+    assert response.status_code == 200, response.text
+    assert response.json()["trashed_to"] == ".trash/S-261006-01.md"
 
 
 def test_trash_canvas_is_allowed(client: ApiTestClient) -> None:

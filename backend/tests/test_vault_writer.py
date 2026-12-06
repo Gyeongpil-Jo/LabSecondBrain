@@ -7,6 +7,7 @@ import json
 import os
 import stat
 import threading
+import unicodedata
 from collections.abc import Iterator, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -48,6 +49,8 @@ SAMPLE_VAULT: Final = REPO_ROOT / "sample_vault"
 PROFILES_DIR: Final = REPO_ROOT / "profiles"
 ACTIVE_PROFILE: Final = "evidence-lab"
 ATTACHMENTS: Final = "_attachments"
+NEW_ATTACHMENTS: Final = "_media"
+CLONE_ID: Final = "my-lab"
 GENERATED_ATTACHMENT_FOLDERS: Final = (
     f"{ATTACHMENTS}/PPT_Imports/",
     f"{ATTACHMENTS}/Analysis_Plots/",
@@ -543,6 +546,44 @@ def test_trash_name_collision_gets_timestamp_suffix(stack: WriterStack) -> None:
     ).read_text() == INBOX_TEXT
 
 
+def test_trash_result_names_the_trash_destination(stack: WriterStack) -> None:
+    human_create(stack, INBOX_NOTE, INBOX_TEXT)
+    with stack.writer.batch(HE, "api:notes.trash", "trash") as batch:
+        result = batch.trash(INBOX_NOTE, if_match=sha(stack.read(INBOX_NOTE)))
+    assert result.trashed_to == ".trash/idea.md"
+
+
+def test_trash_collision_result_names_the_timestamped_destination(
+    stack: WriterStack,
+) -> None:
+    (stack.vault / ".trash").mkdir()
+    (stack.vault / ".trash" / "idea.md").write_text("older\n")
+    human_create(stack, INBOX_NOTE, INBOX_TEXT)
+    with stack.writer.batch(HE, "api:notes.trash", "trash") as batch:
+        result = batch.trash(INBOX_NOTE, if_match=sha(stack.read(INBOX_NOTE)))
+    assert result.trashed_to == ".trash/idea 20261006-090000.md"
+
+
+def test_trash_of_nfd_named_note_reports_nfc_destination(
+    stack: WriterStack,
+) -> None:
+    nfc_name = "00_Inbox/발표.md"
+    nfd_rel = unicodedata.normalize("NFD", nfc_name)
+    stack.write_raw(nfd_rel, INBOX_TEXT)
+    data = (stack.vault / nfd_rel).read_bytes()
+    with stack.writer.batch(HE, "api:notes.trash", "trash") as batch:
+        result = batch.trash(nfc_name, if_match=sha(data))
+    assert result.trashed_to == ".trash/발표.md"
+
+
+def test_write_result_of_a_non_trash_write_has_no_trash_destination(
+    stack: WriterStack,
+) -> None:
+    with stack.writer.batch(HE, "api:notes.create", "create note") as batch:
+        result = batch.create(INBOX_NOTE, INBOX_TEXT)
+    assert result.trashed_to is None
+
+
 # --- machine-owned files (02 chapter 4) --------------------------------------------
 
 
@@ -648,6 +689,84 @@ def test_write_attachment_replaces_plot_and_creates_slide_exclusively(
             batch.write_attachment(SLIDE, PNG_BYTES + b"other")
     assert stack.read(PLOT) == PNG_BYTES + b"v2"
     assert stack.read(SLIDE) == PNG_BYTES
+
+
+def _clone_with_attachments(stack: WriterStack, folder: str) -> None:
+    """A user clone of the active pack whose ``attachments`` role is ``folder``."""
+    stack.registry.clone(ACTIVE_PROFILE, CLONE_ID)
+    profile_yaml = stack.state.parent / "user_profiles" / CLONE_ID / "profile.yaml"
+    text = profile_yaml.read_text(encoding="utf-8")
+    assert f"attachments: {ATTACHMENTS}\n" in text
+    profile_yaml.write_text(
+        text.replace(f"attachments: {ATTACHMENTS}\n", f"attachments: {folder}\n"),
+        encoding="utf-8",
+    )
+    stack.registry.reload()
+    assert folder in stack.registry.role_paths("attachments")
+    stack.writer.set_policy(EffectivePolicy.load(DEFAULT_RULES_PATH, stack.registry))
+
+
+def test_refresh_attachment_dirs_follows_new_profile_role_paths(
+    stack: WriterStack,
+) -> None:
+    _clone_with_attachments(stack, NEW_ATTACHMENTS)
+    slide = f"{NEW_ATTACHMENTS}/PPT_Imports/LabMeeting/abc123/slide-01.png"
+    with stack.writer.batch(AG, "worker:ppt_watcher", "slides") as batch:
+        with pytest.raises(VaultPathError):
+            batch.write_attachment(slide, PNG_BYTES)
+
+    stack.writer.refresh_attachment_dirs()
+
+    assert NEW_ATTACHMENTS in stack.writer.paths.attachment_dirs
+    with stack.writer.batch(AG, "worker:ppt_watcher", "slides") as batch:
+        assert batch.write_attachment(slide, PNG_BYTES).changed
+        with pytest.raises(NoteExistsError):
+            batch.write_attachment(slide, PNG_BYTES + b"other")
+    assert stack.read(slide) == PNG_BYTES
+
+
+def test_refresh_attachment_dirs_keeps_root_and_extension_rules(
+    stack: WriterStack,
+) -> None:
+    before = stack.writer.paths
+    _clone_with_attachments(stack, NEW_ATTACHMENTS)
+
+    stack.writer.refresh_attachment_dirs()
+
+    after = stack.writer.paths
+    assert after.root == before.root
+    assert after.writable_anywhere == before.writable_anywhere
+    assert after.writable_in_attachments == before.writable_in_attachments
+    assert set(after.attachment_dirs) == {ATTACHMENTS, NEW_ATTACHMENTS}
+
+
+# --- notifier ------------------------------------------------------------------------
+
+
+def _suspend_agent_writes(stack: WriterStack) -> None:
+    (stack.vault / ".git" / "MERGE_HEAD").write_text("0" * 40 + "\n")
+    with pytest.raises(GuardrailViolationError):
+        agent_generate(stack, KNOWLEDGE, KNOWLEDGE_TEXT)
+
+
+def test_set_notifier_sends_later_notifications_to_the_new_notifier(
+    stack: WriterStack,
+) -> None:
+    replacement = RecordingNotifier()
+
+    stack.writer.set_notifier(replacement)
+    _suspend_agent_writes(stack)
+
+    assert replacement.kinds() == ["writes_suspended"]
+    assert stack.notifier.kinds() == []
+
+
+def test_set_notifier_none_silences_notifications(stack: WriterStack) -> None:
+    stack.writer.set_notifier(None)
+
+    _suspend_agent_writes(stack)
+
+    assert stack.notifier.kinds() == []
 
 
 def test_write_canvas_creates_then_overwrites_with_if_match(

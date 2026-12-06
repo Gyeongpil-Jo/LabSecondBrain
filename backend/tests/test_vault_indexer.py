@@ -22,6 +22,7 @@ from backend.core.vault_indexer import (
     Indexer,
     IndexNotReadyError,
     PresetQueryError,
+    PropertyRaw,
     QueryTimeoutError,
 )
 from backend.tests.conftest import FrozenClock
@@ -756,6 +757,93 @@ def test_read_helpers_raise_while_building(
     index.build()
     assert index.status == "ready"
     index.close()
+
+
+UNCERTAIN_DEVICE = "14_Devices/G-XX-011.md"
+UNCERTAIN_DEVICE_TEXT = (
+    '---\ntype: device\nL: "⟦?⟧"\nstatus: "dead"\nnotes:\n  - "ok"\n' '  - "⟦?⟧"\n---\n'
+)
+
+
+def test_raw_properties_returns_raw_text_and_issue_in_file_order(
+    indexer: Indexer, vault: Path
+) -> None:
+    write(vault, UNCERTAIN_DEVICE, UNCERTAIN_DEVICE_TEXT)
+    indexer.reconcile()
+
+    rows = indexer.raw_properties(UNCERTAIN_DEVICE)
+
+    assert [(row.key, row.idx) for row in rows] == [
+        ("type", None),
+        ("L", None),
+        ("status", None),
+        ("notes", 0),
+        ("notes", 1),
+    ]
+    by_place = {(row.key, row.idx): row for row in rows}
+    assert by_place[("L", None)] == PropertyRaw("L", None, '"⟦?⟧"', "uncertain")
+    assert by_place[("status", None)] == PropertyRaw("status", None, '"dead"', None)
+    assert by_place[("notes", 1)].raw == "⟦?⟧"
+    assert by_place[("notes", 1)].issue == "uncertain"
+
+
+def test_raw_properties_accepts_nfd_path_and_unknown_path_is_empty(
+    indexer: Indexer, vault: Path
+) -> None:
+    write(vault, "00_Inbox/메모.md", '---\ntitle: "⟦?⟧"\n---\n')
+    indexer.reconcile()
+
+    decomposed = unicodedata.normalize("NFD", "00_Inbox/메모.md")
+
+    assert [row.issue for row in indexer.raw_properties(decomposed)] == ["uncertain"]
+    assert indexer.raw_properties("00_Inbox/missing.md") == []
+
+
+def test_raw_properties_of_maps_each_indexed_path(
+    indexer: Indexer, vault: Path
+) -> None:
+    write(vault, UNCERTAIN_DEVICE, UNCERTAIN_DEVICE_TEXT)
+    write(vault, "00_Inbox/plain.md", "# no frontmatter\n")
+    indexer.reconcile()
+
+    found = indexer.raw_properties_of(
+        [UNCERTAIN_DEVICE, "00_Inbox/plain.md", "00_Inbox/missing.md"]
+    )
+
+    assert set(found) == {UNCERTAIN_DEVICE, "00_Inbox/plain.md"}
+    assert found["00_Inbox/plain.md"] == []
+    assert found[UNCERTAIN_DEVICE] == indexer.raw_properties(UNCERTAIN_DEVICE)
+
+
+def test_raw_properties_of_reads_more_paths_than_one_chunk(
+    indexer: Indexer, vault: Path
+) -> None:
+    paths = [
+        f"00_Inbox/bulk-{number:04d}.md"
+        for number in range(vault_indexer.RAW_PROPERTIES_CHUNK + 1)
+    ]
+    for path in paths:
+        write(vault, path, '---\ntitle: "⟦?⟧"\n---\n')
+    indexer.reconcile()
+
+    found = indexer.raw_properties_of(paths)
+
+    assert set(found) == set(paths)
+    assert all(rows[0].issue == "uncertain" for rows in found.values())
+
+
+def test_raw_properties_raise_while_building(
+    vault: Path, state_dir: Path, registry: ProfileRegistry
+) -> None:
+    index = Indexer(vault, state_dir, registry, vault_id=VAULT_ID)
+    index.open()
+    try:
+        with pytest.raises(IndexNotReadyError):
+            index.raw_properties(UNCERTAIN_DEVICE)
+        with pytest.raises(IndexNotReadyError):
+            index.raw_properties_of([UNCERTAIN_DEVICE])
+    finally:
+        index.close()
 
 
 # --- the preset connection (9.2, 01 6) --------------------------------------------
