@@ -35,9 +35,9 @@ from starlette.routing import Route
 from starlette.types import ASGIApp, Receive, Scope, Send
 
 from backend.api.errors import ApiError, ErrorCode, error_response, request_id_of
-from backend.app_context import ServiceKey
 from backend.mcp_server.readers import MCP_PATH, LocalVaultReader
 from backend.mcp_server.server import build_mcp_server
+from backend.services import ServiceKey
 
 if TYPE_CHECKING:
     from backend.app_context import AppContext

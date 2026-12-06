@@ -134,14 +134,48 @@ def split_source(source: str) -> tuple[str, str | None] | None:
     return rest[: match.start()], match.group(1)
 
 
+BLOCK_MAX_CHARS: Final = 500
+"""One block (one line) of an excerpt is at most this long (04 3.1)."""
+EXCERPT_TITLE_MAX_CHARS: Final = 200
+"""An excerpt title is at most this long, so one note title cannot fill a turn."""
+TRUNCATION_MARK: Final = "…"
+
+
+def cap_text(text: str, max_chars: int) -> str:
+    """``text`` unchanged when it fits, else cut to ``max_chars`` ending in ``…``."""
+    if len(text) <= max_chars:
+        return text
+    return text[: max_chars - len(TRUNCATION_MARK)].rstrip() + TRUNCATION_MARK
+
+
+def cap_block(line: str) -> str:
+    """One ``key: value`` or lineage line kept as one block of block size.
+
+    Such a line is not split like body text (04 3.1 sends one line per key), so
+    a very long value is cut instead of filling the turn budget.
+    """
+    return cap_text(line, BLOCK_MAX_CHARS)
+
+
+def _capped_title(head: str, markers: str) -> str:
+    """``head`` + ``markers`` within the title cap; the head is cut first."""
+    room = EXCERPT_TITLE_MAX_CHARS - len(markers)
+    if room > len(TRUNCATION_MARK):
+        return cap_text(head, room) + markers
+    return cap_text(head + markers, EXCERPT_TITLE_MAX_CHARS)
+
+
 def _generated_suffix(generated_by: str | None) -> str:
     return f" [generated: {generated_by}]" if generated_by else ""
 
 
 def note_title(title: str, note_type: str | None, generated_by: str | None) -> str:
-    """``<title> [<type>]``, plus `` [generated: <generated_by>]`` when set."""
-    typed = f"{title} [{note_type}]" if note_type else title
-    return typed + _generated_suffix(generated_by)
+    """``<title> [<type>]``, plus `` [generated: <generated_by>]`` when set.
+
+    A long title is cut before the markers, which stay when they fit.
+    """
+    typed = f" [{note_type}]" if note_type else ""
+    return _capped_title(title, typed + _generated_suffix(generated_by))
 
 
 def slide_label(slide_number: int) -> str:
@@ -151,12 +185,12 @@ def slide_label(slide_number: int) -> str:
 
 def slide_title(deck: str, slide_number: int, generated_by: str | None) -> str:
     """``<deck>, Slide <NN>``, plus the generated marker of the import note."""
-    return f"{deck}, {slide_label(slide_number)}" + _generated_suffix(generated_by)
+    markers = f", {slide_label(slide_number)}" + _generated_suffix(generated_by)
+    return _capped_title(deck, markers)
 
 
 # --- blocks and the per-turn budget (04 3.1) ---------------------------------
 
-BLOCK_MAX_CHARS: Final = 500
 EXCERPT_CHAR_BUDGET: Final = 40_000
 _SENTENCE_END = re.compile(r"(?<=[.!?。！？])\s+")
 

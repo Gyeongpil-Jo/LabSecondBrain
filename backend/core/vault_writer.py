@@ -638,10 +638,28 @@ class VaultWriter:
         """Has a rollback put a hold on ``path`` (02 7.4)?"""
         return self.git.is_held(_nfc(path))
 
-    def commit_human_edits(self) -> SnapshotInfo | None:
-        """The ``[human]`` commit, inside the batch mutex (7.3; idle timer, exit)."""
-        with self._batch_mutex:
+    def commit_human_edits(self, *, wait_s: float | None = None) -> SnapshotInfo | None:
+        """The ``[human]`` commit, inside the batch mutex (7.3; idle timer, exit).
+
+        ``wait_s`` bounds the wait for the mutex (the final commit at exit: a job
+        abandoned after the supervisor's grace period may still hold it, 03 1.3).
+        When the wait runs out, one warning is logged, nothing is committed and
+        the edits stay in the working tree for the next start; ``None`` waits
+        without limit.
+        """
+        mutex = self._batch_mutex
+        acquired = mutex.acquire() if wait_s is None else mutex.acquire(timeout=wait_s)
+        if not acquired:
+            logger.warning(
+                "[human] commit skipped: a batch still held the writer after "
+                "%.1f s; the edits stay in the working tree for a later commit",
+                wait_s,
+            )
+            return None
+        try:
             return self.git.commit_human_edits()
+        finally:
+            self._batch_mutex.release()
 
     def peek_sequence(self, scope: SequenceScope) -> int:
         """The number ``create_with_sequence`` would try first; writes nothing."""

@@ -9,7 +9,9 @@ or opens it), then policy, and, once the vault is ``initialized`` or
 ``[human]`` commit and releases the instance lock.
 
 Step 3 services (supervisor, notifications, workers, MCP) live in
-``AppContext.services``, a typed registry, so they never add fields here.
+``AppContext.services``, a typed registry, so they never add fields here. The
+registry and ``ServiceKey`` are defined in ``backend.services`` (no writer in its
+import graph) and re-exported here, so existing imports keep working.
 
 ``apply_profile_change()`` is the one place that runs after the installed or
 active profiles changed (docs 02 3.4, 03 1.3, 05 3.12): it rebuilds the policy,
@@ -28,15 +30,7 @@ import threading
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import (
-    Any,
-    Final,
-    Generic,
-    Protocol,
-    TypeVar,
-    cast,
-    runtime_checkable,
-)
+from typing import Final, Protocol, runtime_checkable
 
 from pydantic import BaseModel
 
@@ -66,6 +60,15 @@ from backend.core.vault_state import (
     read_vault_config,
 )
 from backend.core.vault_writer import Notifier, VaultWriter
+
+# Re-exported ("X as X") so that every existing import from here keeps working.
+from backend.services import ManagedService as ManagedService
+from backend.services import (
+    ServiceAlreadyRegisteredError as ServiceAlreadyRegisteredError,
+)
+from backend.services import ServiceKey as ServiceKey
+from backend.services import ServiceNotRegisteredError as ServiceNotRegisteredError
+from backend.services import ServiceRegistry as ServiceRegistry
 from backend.settings import REPO_ROOT, Settings
 
 logger = logging.getLogger(__name__)
@@ -82,6 +85,13 @@ READY_CONDITIONS: Final = frozenset({"initialized", "read_only"})
 """Vault conditions in which the vault services exist (docs 05 1.7)."""
 START_BUILD_ATTEMPTS: Final = 3
 """Start-up index builds tried in a row; after that the indexer's tick retries."""
+FINAL_HUMAN_COMMIT_WAIT_S: Final = 3.0
+"""How long ``close()`` waits for the writer's batch mutex before the final
+``[human]`` commit (02 7.3). A job abandoned after the supervisor's 20 s grace
+(03 1.3) may hold it forever; 20 s + 2 s process-group kill + this wait + the
+commit itself must stay inside compose's 30 s ``stop_grace_period`` (07 4.2).
+Edits left behind are committed after the next start (``arm_human_commit_timer``
+or the first ``[agent-snapshot]``)."""
 
 NODE_EXECUTABLE: Final = "node"
 PDFTOPPM_EXECUTABLE: Final = "pdftoppm"
@@ -94,94 +104,11 @@ REASON_VERSION_MISMATCH: Final = "version_mismatch"
 REASON_FAILED: Final = "failed"
 REASON_TIMEOUT: Final = "timeout"
 
-T = TypeVar("T")
-
 ProfileListener = Callable[[], None]
 """Called after a profile change; takes no arguments and returns nothing."""
 
 
-# --- typed service registry -----------------------------------------------------------
-
-
-@dataclass(frozen=True)
-class ServiceKey(Generic[T]):
-    """Names one service and the type it must have (a class or a Protocol)."""
-
-    name: str
-    type: type[T]
-
-
-class ServiceNotRegisteredError(LookupError):
-    def __init__(self, key: ServiceKey[Any]) -> None:
-        super().__init__(f"no service is registered under {key.name!r}")
-        self.key = key
-
-
-class ServiceAlreadyRegisteredError(ValueError):
-    def __init__(self, key: ServiceKey[Any]) -> None:
-        super().__init__(f"a service is already registered under {key.name!r}")
-        self.key = key
-
-
-@runtime_checkable
-class ManagedService(Protocol):
-    """A service the application lifespan starts and stops (docs 03 1.1)."""
-
-    async def start(self) -> None: ...
-
-    async def stop(self) -> None: ...
-
-
-class ServiceRegistry:
-    """Services added by later steps, looked up with their type.
-
-    ``register(key, service, lifecycle=True)`` also hands the service to the
-    lifespan, which starts services in registration order and stops them in
-    reverse order.
-    """
-
-    def __init__(self) -> None:
-        self._services: dict[str, object] = {}
-        self._lifecycles: list[ManagedService] = []
-        self._lock = threading.Lock()
-
-    def register(
-        self, key: ServiceKey[T], service: T, *, lifecycle: bool = False
-    ) -> None:
-        if not isinstance(service, key.type):
-            raise TypeError(
-                f"service for {key.name!r} must be a {key.type.__name__}, "
-                f"got {type(service).__name__}"
-            )
-        if lifecycle and not isinstance(service, ManagedService):
-            raise TypeError(f"service for {key.name!r} has no start() and stop()")
-        with self._lock:
-            if key.name in self._services:
-                raise ServiceAlreadyRegisteredError(key)
-            self._services[key.name] = service
-            if lifecycle:
-                self._lifecycles.append(cast(ManagedService, service))
-
-    def get(self, key: ServiceKey[T]) -> T:
-        service = self.find(key)
-        if service is None:
-            raise ServiceNotRegisteredError(key)
-        return service
-
-    def find(self, key: ServiceKey[T]) -> T | None:
-        with self._lock:
-            service = self._services.get(key.name)
-        return cast(T, service) if service is not None else None
-
-    def lifecycles(self) -> list[ManagedService]:
-        with self._lock:
-            return list(self._lifecycles)
-
-    def __contains__(self, key: object) -> bool:
-        if not isinstance(key, ServiceKey):
-            return False
-        with self._lock:
-            return key.name in self._services
+# --- service keys of this module (the registry lives in backend.services) ----------
 
 
 @runtime_checkable
@@ -609,10 +536,14 @@ class AppContext:
             )
         )
 
-    def commit_human_edits(self) -> None:
-        """The ``[human]`` commit, inside the writer's batch mutex when it exists."""
+    def commit_human_edits(self, *, wait_s: float | None = None) -> None:
+        """The ``[human]`` commit, inside the writer's batch mutex when it exists.
+
+        ``wait_s`` bounds the wait for that mutex (``VaultWriter``); ``None``
+        waits without limit (the idle timer).
+        """
         if self.writer is not None:
-            self.writer.commit_human_edits()
+            self.writer.commit_human_edits(wait_s=wait_s)
         else:
             self.git.commit_human_edits()
 
@@ -621,7 +552,7 @@ class AppContext:
         if not self.vault_state.writes_allowed():
             return
         try:
-            self.commit_human_edits()
+            self.commit_human_edits(wait_s=FINAL_HUMAN_COMMIT_WAIT_S)
         except GitError as error:
             logger.warning("final [human] commit failed: %s", error)
 
@@ -631,7 +562,8 @@ class AppContext:
         """Wait for index builds, stop the index, commit human edits, unlock.
 
         A running profile-change rebuild is waited for, so the index is never
-        closed under it.
+        closed under it. The final commit waits at most
+        ``FINAL_HUMAN_COMMIT_WAIT_S`` for a batch still running.
         """
         with self._lock:
             if self._closed:

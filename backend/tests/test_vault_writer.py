@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import os
 import stat
 import threading
+import time
 import unicodedata
 from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass, field
@@ -923,6 +925,45 @@ def test_commit_human_edits_takes_the_batch_mutex_and_commits(
     info = stack.writer.commit_human_edits()
     assert info is not None and info.kind == "human"
     assert stack.log("-1") == ["[human] edits (1 files)"]
+
+
+SHORT_WAIT_S: Final = 0.2
+JOIN_TIMEOUT_S: Final = 5.0
+
+
+def test_commit_human_edits_with_wait_limit_gives_up_while_batch_mutex_is_held(
+    stack: WriterStack, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A job abandoned at shutdown may hold the mutex (03 1.3, 02 7.3)."""
+    stack.write_raw(INBOX_NOTE, INBOX_TEXT)
+    holding, release = threading.Event(), threading.Event()
+
+    def abandoned_job() -> None:
+        with stack.writer.batch(AG, WORKER, "abandoned job"):
+            holding.set()
+            release.wait(JOIN_TIMEOUT_S)
+
+    job = threading.Thread(target=abandoned_job, daemon=True)
+    job.start()
+    assert holding.wait(JOIN_TIMEOUT_S)
+    try:
+        started = time.monotonic()
+        with caplog.at_level(logging.WARNING, logger="backend.core.vault_writer"):
+            info = stack.writer.commit_human_edits(wait_s=SHORT_WAIT_S)
+        waited = time.monotonic() - started
+    finally:
+        release.set()
+        job.join(JOIN_TIMEOUT_S)
+
+    assert info is None
+    assert SHORT_WAIT_S <= waited < JOIN_TIMEOUT_S
+    warnings = [r for r in caplog.records if r.levelno == logging.WARNING]
+    assert len(warnings) == 1
+    status = run_git(stack.vault, "status", "--porcelain", "--untracked-files=all")
+    assert INBOX_NOTE in status
+    assert not stack.log("-1")[0].startswith("[human]")
+    released = stack.writer.commit_human_edits(wait_s=SHORT_WAIT_S)
+    assert released is not None and released.kind == "human"
 
 
 # --- sequences (02 10.3) --------------------------------------------------------------
