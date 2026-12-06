@@ -392,6 +392,22 @@ def test_schema_violation_is_schema_error(
     assert codes == {"schema_error"}
 
 
+@pytest.mark.parametrize("plugin_id", ["Raman-Spectrum", "raman spectrum", "1raman"])
+def test_plugin_id_outside_origin_detail_grammar_is_schema_error(
+    make_registry: RegistryFactory, user_root: Path, plugin_id: str
+) -> None:
+    profile = mutated(lambda p: p["analysis_plugins"][0].update(id=plugin_id))
+    write_pack(user_root, profile)
+    registry = make_registry()
+
+    report = registry.validate(MINI_ID)
+
+    assert not report.valid
+    assert [(e.code, e.path) for e in report.errors] == [
+        ("schema_error", "analysis_plugins[0].id")
+    ]
+
+
 # --- bad_id ---------------------------------------------------------------------
 
 
