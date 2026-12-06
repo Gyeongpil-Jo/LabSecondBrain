@@ -1,0 +1,38 @@
+# Development without local Python or Node (docs 07 4.3):
+#   docker compose -f docker-compose.yml -f docker-compose.dev.yml up --build
+# then open http://localhost:5173 (Vite with HMR, proxying /api, /ws, /mcp to app).
+# After changing backend/node_tools/package-lock.json, rebuild the image and run
+#   docker volume rm lab-second-brain_lsb_node_tools
+services:
+  app:
+    build: {target: dev}
+    # A tag of its own, so the dev build never replaces the runtime image that
+    # a plain `docker compose up` reuses without rebuilding.
+    image: lab-second-brain-web:dev
+    command: ["uvicorn", "backend.main:app", "--host", "0.0.0.0", "--port", "8080",
+              "--reload", "--reload-dir", "/app/backend", "--reload-dir", "/app/profiles", "--reload-dir", "/app/config"]
+    environment:
+      LSB_DEV: "1"
+      WATCHFILES_FORCE_POLLING: ${WATCHFILES_FORCE_POLLING:-}
+    volumes:
+      - ./backend:/app/backend
+      - ./profiles:/app/profiles
+      - ./config:/app/config
+      - ./sample_vault:/app/sample_vault:ro
+      # The ./backend mount hides the image's node_modules; this volume is filled
+      # from the image the first time it is attached.
+      - lsb_node_tools:/app/backend/node_tools/node_modules
+  web:
+    image: node:24-trixie-slim
+    working_dir: /app/frontend
+    command: ["sh", "-c", "npm ci --ignore-scripts && npm run dev -- --host 0.0.0.0 --port 5173 --strictPort"]
+    environment:
+      VITE_API_PROXY_TARGET: http://app:8080
+    ports: ["127.0.0.1:5173:5173"]
+    volumes:
+      - ./frontend:/app/frontend
+      - lsb_web_node_modules:/app/frontend/node_modules
+    depends_on: [app]
+volumes:
+  lsb_web_node_modules:
+  lsb_node_tools:

@@ -1,0 +1,26 @@
+# Build context for the Dockerfile (docs 07 4.1). Secrets, caches, local
+# environments and data never enter the image.
+.git
+.env
+.env.*
+# Nested env files too: COPY frontend/ and COPY backend/ take whole folders, and
+# Vite would bake a frontend/.env* into the bundle.
+**/.env
+**/.env.*
+.venv
+.cache
+data
+**/node_modules
+frontend/dist
+**/__pycache__
+**/*.pyc
+.pytest_cache
+.ruff_cache
+.research
+.worktrees
+.claude
+docs
+e2e
+sample_raw_data
+sample_ppt_watch
+**/.DS_Store
