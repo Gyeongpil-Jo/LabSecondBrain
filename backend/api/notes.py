@@ -74,6 +74,7 @@ from backend.core.profile_model import (
 from backend.core.profile_registry import ProfileRegistry
 from backend.core.vault_state import PendingNotFoundError
 from backend.core.vault_writer import WriteConflictError, WriteResult
+from backend.workers.knowledge_views import related_slide_dicts
 
 router = APIRouter(prefix="/api", tags=["notes"])
 
@@ -91,6 +92,7 @@ DEFAULT_TREE_KINDS: Final = "md,canvas"
 SEARCH_QUERY_MAX_CHARS: Final = 200
 SEARCH_DEFAULT_LIMIT: Final = 20
 SEARCH_MAX_LIMIT: Final = 100
+SEARCH_MAX_OFFSET: Final = 1_000_000
 NAMES_DEFAULT_LIMIT: Final = 20
 NAMES_MAX_LIMIT: Final = 50
 STATUS_KEY: Final = "status"
@@ -761,7 +763,7 @@ def search_notes(
     types: str | None = None,
     folder: str | None = None,
     limit: Annotated[int, Query(ge=1, le=SEARCH_MAX_LIMIT)] = SEARCH_DEFAULT_LIMIT,
-    offset: Annotated[int, Query(ge=0)] = 0,
+    offset: Annotated[int, Query(ge=0, le=SEARCH_MAX_OFFSET)] = 0,
 ) -> dict[str, object]:
     """Full-text search (02 9.4) as a paged list (05 1.4)."""
     result = indexer.search(
@@ -833,10 +835,13 @@ def resolve_link(
 
 
 @router.get("/notes/related-slides")
-def related_slides(path: PathQuery, ctx: ReadyCtx) -> dict[str, object]:
-    """Empty until the PPT importer and linker of Step 3 write their notes."""
-    resolve_for_read(ctx, path)
-    return {"items": []}
+def related_slides(
+    path: PathQuery, ctx: ReadyCtx, indexer: IndexerDep
+) -> dict[str, object]:
+    """Slides of decks targeting the note and slides linked to it (03 5.6)."""
+    resolved = resolve_for_read(ctx, path)
+    items = related_slide_dicts(indexer, vault_path_config(ctx), resolved.rel)
+    return {"items": list(items)}
 
 
 @router.get("/notes/lineage-summary")
