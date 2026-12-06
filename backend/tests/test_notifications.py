@@ -646,6 +646,12 @@ def test_open_count_is_zero_without_app_database(tmp_path: Path) -> None:
     assert not (tmp_path / "absent").exists()
 
 
+def test_resolve_without_app_database_closes_nothing(tmp_path: Path) -> None:
+    missing = NotificationService(tmp_path / "absent" / "app.sqlite")
+    assert missing.resolve("ppt_watch_unavailable", None) == 0
+    assert not (tmp_path / "absent").exists()
+
+
 def test_closed_rows_older_than_retention_purged_at_start(
     service: NotificationService, frozen_clock: FrozenClock
 ) -> None:

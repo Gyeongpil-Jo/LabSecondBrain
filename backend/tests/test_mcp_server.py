@@ -50,6 +50,8 @@ CANDIDATE_FOLDER: Final = "00_Inbox/PPT_연결검토"
 DECK: Final = "LabMeeting-261006"
 SHA_A: Final = "a" * 64
 SHA_B: Final = "b" * 64
+# The seed vault's own pending candidate (docs 07 6.3), confidence 0.8.
+SEED_CANDIDATE_TARGET: Final = "Magic angle"
 DEVICE_PATH: Final = "14_Devices/G-JJ-003.md"
 SAMPLE_PATH: Final = "10_Samples/S-261006-01.md"
 CLIP_PATH: Final = "40_Literature/@seo2025moire.import.md"
@@ -635,6 +637,7 @@ async def test_list_pending_candidates_returns_valid_pending_by_confidence(
     assert isinstance(candidates, list)
     assert [item["target_note"] for item in candidates] == [
         "S-261006-02",
+        SEED_CANDIDATE_TARGET,
         "S-261006-01",
     ]
     first = candidates[0]
@@ -646,7 +649,7 @@ async def test_list_pending_candidates_returns_valid_pending_by_confidence(
     assert first["source_sha256"] == SHA_A
     assert first["content_hash"] == SHA_B
     assert first["path"].startswith(f"{CANDIDATE_FOLDER}/")
-    assert data["total"] == 2
+    assert data["total"] == 3
 
 
 @pytest.mark.anyio
@@ -660,7 +663,7 @@ async def test_list_pending_candidates_can_include_invalidated(client: Client) -
     candidates = data["candidates"]
     assert isinstance(candidates, list)
     assert len(candidates) == 1
-    assert data["total"] == 3
+    assert data["total"] == 4
 
 
 @pytest.mark.anyio

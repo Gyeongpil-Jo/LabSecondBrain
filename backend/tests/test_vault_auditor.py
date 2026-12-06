@@ -186,12 +186,16 @@ def import_note(*, source_missing: bool, slides_rendered: bool) -> str:
 
 # --- the seeded vault (03 6.3) ------------------------------------------------------
 
+# The seed vault's own pending candidate (docs 07 6.3).
+SEED_CANDIDATE_LINE: Final = (
+    "[[LabMeeting-261006 s05 Magic angle f6e9e1cb]] · `Magic angle`"
+)
 DEVICE_PENDING_LINE: Final = (
     "- [[2026-11-03 R01 G-SQ-001 gate sweep]] · IV-gate"
     " · `iv/2026-11-03_R01_G-SQ-001_gate_sweep.csv`"
 )
 SEEDED_BODIES: Final[dict[str, str]] = {
-    EVIDENCE: """# 주간 점검 2026-10-06
+    EVIDENCE: f"""# 주간 점검 2026-10-06
 
 ## 분석 대기 (2)
 
@@ -202,9 +206,9 @@ SEEDED_BODIES: Final[dict[str, str]] = {
 
 없음
 
-## 미검토 후보 (0)
+## 미검토 후보 (1)
 
-없음
+- {SEED_CANDIDATE_LINE}
 
 ## 계보 누락 (0)
 
@@ -240,9 +244,9 @@ SEEDED_BODIES: Final[dict[str, str]] = {
 
 없음
 
-## 미검토 후보 (0)
+## 미검토 후보 (1)
 
-없음
+- {SEED_CANDIDATE_LINE}
 
 ## 계보 누락 (0)
 
@@ -268,7 +272,7 @@ SEEDED_BODIES: Final[dict[str, str]] = {
 
 없음
 """,
-    SIMULATION: """# 주간 점검 2026-10-06
+    SIMULATION: f"""# 주간 점검 2026-10-06
 
 ## 분석 대기 (1)
 
@@ -278,9 +282,9 @@ SEEDED_BODIES: Final[dict[str, str]] = {
 
 없음
 
-## 미검토 후보 (0)
+## 미검토 후보 (1)
 
-없음
+- {SEED_CANDIDATE_LINE}
 
 ## 계보 누락 (0)
 
@@ -314,7 +318,7 @@ date: "{TODAY}"
 profile: "{profile}"
 pending_analysis: {SEEDED_PENDING[profile]}
 quality_check: 0
-pending_candidates: 0
+pending_candidates: 1
 lineage_warnings: 0
 broken_links: 0
 data_path_issues: 0
@@ -359,7 +363,7 @@ def test_summary_counts_without_writing(
     assert summary.to_dict() == {
         "pending_analysis": 2,
         "quality_check": 0,
-        "pending_candidates": 0,
+        "pending_candidates": 1,
         "lineage_warnings": 0,
         "broken_links": 0,
         "data_path_issues": 0,
@@ -482,9 +486,10 @@ def test_invalidated_candidates_excluded_from_pending_count(
     report = auditor.report()
     assert lines_of(report, "미검토 후보") == (
         "무효화된 후보 1건",
+        SEED_CANDIDATE_LINE,
         "[[pending]] · `Magic angle`",
     )
-    assert report.summary.pending_candidates == 1
+    assert report.summary.pending_candidates == 2
 
 
 def test_stale_links_and_broken_candidates_counted_separately(
@@ -518,8 +523,9 @@ def test_stale_links_and_broken_candidates_counted_separately(
     assert lines_of(report, "미검토 후보") == (
         "`stale` 연결 1건",
         "`candidate_invalid` 1건",
+        SEED_CANDIDATE_LINE,
     )
-    assert report.summary.pending_candidates == 0
+    assert report.summary.pending_candidates == 1
 
 
 # --- lineage (01 chapter 5) ---------------------------------------------------------
