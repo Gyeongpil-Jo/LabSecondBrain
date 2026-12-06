@@ -446,6 +446,32 @@ def test_every_unsafe_api_route_enforces_origin_and_header(
     assert checked >= 1  # POST /api/vault/adoption; Step 3 routes join here
 
 
+@pytest.mark.parametrize(
+    ("method", "path", "allow"),
+    [
+        ("DELETE", "/api/notes/file", "GET, PUT"),
+        ("POST", "/api/notes/tree", "GET"),
+        ("PUT", "/api/git/rollback", "POST"),
+        ("DELETE", "/api/profiles/research_core/file", "GET, PUT"),
+    ],
+)
+def test_included_router_path_with_wrong_method_returns_405(
+    api_client: ApiTestClient, method: str, path: str, allow: str
+) -> None:
+    response = api_client.request(method, path)
+
+    assert response.status_code == 405
+    assert _code(response) == "method_not_allowed"
+    assert response.headers["allow"] == allow
+
+
+def test_unknown_path_in_assembled_app_returns_404(api_client: ApiTestClient) -> None:
+    response = api_client.post("/api/notes/does-not-exist")
+
+    assert response.status_code == 404
+    assert _code(response) == "not_found"
+
+
 # --- WebSocket handshake -------------------------------------------------------
 
 

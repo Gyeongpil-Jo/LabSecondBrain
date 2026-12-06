@@ -20,10 +20,11 @@ from pathlib import Path
 from typing import Final
 
 from fastapi import FastAPI, Request
+from fastapi.routing import iter_route_contexts
 from starlette.datastructures import MutableHeaders
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.responses import FileResponse, Response
-from starlette.routing import Match
+from starlette.routing import BaseRoute, compile_path
 from starlette.staticfiles import StaticFiles
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
@@ -355,15 +356,29 @@ async def _not_found(request: Request) -> Response:
     raise ApiError(ErrorCode.NOT_FOUND)
 
 
+def _methods_of_partial_matches(
+    routes: Iterable[BaseRoute], path: str, method: str
+) -> set[str]:
+    """Methods of the routes that match ``path`` but not ``method`` (Starlette PARTIAL).
+
+    FastAPI keeps an included router as one ``app.routes`` entry without
+    ``methods``; ``iter_route_contexts`` opens it up to its concrete routes.
+    """
+    allowed: set[str] = set()
+    for context in iter_route_contexts(routes):
+        methods = context.methods
+        if not methods or method in methods or not context.path:
+            continue
+        if compile_path(context.path)[0].match(path):
+            allowed |= set(methods)
+    return allowed
+
+
 async def _api_not_found(request: Request) -> Response:
     """Unknown ``/api`` paths are JSON 404s; known paths with another method, 405."""
-    allowed: set[str] = set()
-    for route in request.app.router.routes:
-        if getattr(route, "endpoint", None) is _api_not_found:
-            continue
-        match, _ = route.matches(request.scope)
-        if match is Match.PARTIAL:
-            allowed |= set(getattr(route, "methods", None) or ())
+    allowed = _methods_of_partial_matches(
+        request.app.router.routes, request.url.path, request.method
+    )
     if allowed:
         raise ApiError(
             ErrorCode.METHOD_NOT_ALLOWED, headers={"Allow": ", ".join(sorted(allowed))}
