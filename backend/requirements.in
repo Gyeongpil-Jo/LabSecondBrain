@@ -1,0 +1,16 @@
+fastapi
+uvicorn[standard]
+pydantic
+pydantic-settings
+watchdog
+pyyaml
+python-pptx
+numpy
+scipy
+matplotlib
+anthropic>=2.17,<3
+mcp>=2.3,<3
+httpx2
+python-multipart
+jsonschema
+tzdata

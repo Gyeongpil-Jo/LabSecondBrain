@@ -1,0 +1,5 @@
+pytest
+ruff
+black
+playwright
+pytest-playwright
