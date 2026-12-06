@@ -18,6 +18,7 @@ export function statusFixture(overrides: Partial<Status> = {}): Status {
     audit: 'ok',
     policy: 'ok',
     watch_mode: 'auto',
+    reason: null,
     active_profile: 'evidence-lab',
     claude: { enabled: true, model: 'claude-sonnet-5-5', reason: 'ok', last_error: null },
     workers: [],

@@ -55,7 +55,10 @@ Type names are the `ts` block names of 05 (e.g. `Status`, `Capabilities`, `Job`,
 Names given here to inline responses: `VaultAdoption`, `NoteTree`, `NoteLinks`, `LinkResolution`, `TemplatesInfo`,
 `LinkOptions`, `ApprovalList`, `ApprovalSyncResult`, `MeasurementRunResult`, `PresetList`, `LineageTrace`,
 `ProfileList`, `ProfileDetail`, `SetActiveProfileResult`, `GuardrailRules`, `AuditLogPage`,
-`NotificationConfirmResult`, `JobResponse`, `ListPage<T>`, `ItemList<T>`. Request parameter types: `PageParams`,
+`NotificationConfirmResult`, `JobResponse`, `ListPage<T>`, `ItemList<T>`. Error details: `WriteConflictDetails`
+(409 `write_conflict`, 05 1.3). `AdoptionPreview` has the backend's concrete preview fields (`md_count`,
+`dirty_paths`, `adoptable`, ...); `TreeFile.ext` and `NameHit.ext` are lower case without the dot (`md`, `canvas`).
+Request parameter types: `PageParams`,
 `JobListParams`, `NotificationListParams`, `NoteTreeKind`, `SearchParams`, `NameParams`, `ApprovalListParams`,
 `LineageTraceParams`, `SnapshotListParams`, `AuditLogParams`.
 

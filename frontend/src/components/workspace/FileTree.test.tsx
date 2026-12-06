@@ -10,7 +10,7 @@ function file(path: string, overrides: Partial<TreeFile> = {}): TreeFile {
   return {
     path,
     name: base.slice(0, dot),
-    ext: base.slice(dot),
+    ext: base.slice(dot + 1),
     type: null,
     title: base.slice(0, dot),
     mtime: '2026-12-06T09:00:00+09:00',

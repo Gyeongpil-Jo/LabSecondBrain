@@ -230,7 +230,7 @@ describe('NoteCombobox', () => {
     path: '10_Samples/S-001.md',
     title: 'S-001',
     type: 'sample',
-    ext: '.md',
+    ext: 'md',
     unique: true,
   }
 

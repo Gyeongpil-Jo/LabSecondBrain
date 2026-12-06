@@ -99,7 +99,7 @@ function Rules({ data }: { data: GuardrailRules }) {
 function AuditLogView() {
   const t = useT()
   const [result, setResult] = useState<AuditResult | ''>('')
-  const [origin, setOrigin] = useState('')
+  const [origin, setOrigin] = useState<WriteOrigin | ''>('')
   const filters: AuditLogParams = {}
   if (result !== '') filters.result = result
   if (origin !== '') filters.origin = origin
@@ -134,7 +134,11 @@ function AuditLogView() {
         </label>
         <label className="flex items-center gap-2">
           {t('settings.filterOrigin')}
-          <select className={`${inputClass} w-48`} value={origin} onChange={(event) => setOrigin(event.target.value)}>
+          <select
+            className={`${inputClass} w-48`}
+            value={origin}
+            onChange={(event) => setOrigin(event.target.value as WriteOrigin | '')}
+          >
             <option value="">{t('settings.filterAll')}</option>
             {AUDIT_ORIGINS.map((value) => (
               <option key={value} value={value}>

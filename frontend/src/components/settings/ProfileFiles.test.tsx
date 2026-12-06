@@ -146,7 +146,13 @@ describe('ProfileFiles', () => {
         puts += 1
         return puts === 1
           ? envelope(409, 'write_conflict', {
-              details: { current: { sha256: SHA_C, text: 'id: my-lab\nfrom: disk\n' } },
+              details: {
+                path: 'profile.yaml',
+                expected_sha256: SHA_A,
+                actual_sha256: SHA_C,
+                actual_mtime: null,
+                current: { sha256: SHA_C, text: 'id: my-lab\nfrom: disk\n' },
+              },
             })
           : json({ path: 'profile.yaml', sha256: SHA_B, report: VALID })
       },
@@ -185,6 +191,22 @@ describe('ProfileFiles', () => {
     const sent = api.last('PUT /api/profiles/:id/file')
     expect(sent?.query.get('path')).toBe('templates/run_note.knap.md')
     expect(sent?.headers.get('If-Match')).toBeNull()
+  })
+
+  it('test_new_template_with_taken_name_shows_file_exists', async () => {
+    mockApi({
+      'GET /api/profiles/:id/files': json(FILES),
+      'POST /api/templates/validate': json({ valid: true, diagnostics: [] }),
+      'PUT /api/profiles/:id/file': envelope(409, 'file_exists'),
+    })
+    renderFiles()
+    await userEvent.click(await screen.findByRole('button', { name: 'New template' }))
+    await userEvent.type(screen.getByLabelText('Template name'), 'sample')
+    await userEvent.click(screen.getByRole('button', { name: 'Open' }))
+    await screen.findByLabelText('Code')
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }))
+    expect(await screen.findByText('A file already exists at this path.')).toBeInTheDocument()
+    expect(screen.queryByRole('region', { name: 'The file changed on disk' })).toBeNull()
   })
 
   it('test_plugin_file_shows_path_size_sha_and_confirmation_only', async () => {

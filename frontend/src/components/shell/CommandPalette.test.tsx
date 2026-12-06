@@ -41,7 +41,7 @@ function setup(status = statusFixture()) {
     'GET /api/jobs': json({ items: [], total: 0, limit: 50, offset: 0 }),
     'GET /api/templates': json(templates),
     'GET /api/notes/names': json({
-      items: [{ name: 'S-001', path: '10_Samples/S-001.md', title: 'S-001', type: 'sample', ext: '.md', unique: true }],
+      items: [{ name: 'S-001', path: '10_Samples/S-001.md', title: 'S-001', type: 'sample', ext: 'md', unique: true }],
     }),
   })
   const client = createTestQueryClient()

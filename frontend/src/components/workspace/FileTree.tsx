@@ -87,7 +87,7 @@ function FolderChildren({ folder, expanded, onToggle, selected }: ChildrenProps)
 
 function FileItem({ file, selected }: { file: TreeFile; selected: boolean }) {
   const t = useT()
-  const canvas = file.ext.toLowerCase() === '.canvas'
+  const canvas = file.ext === 'canvas'
   const Icon = canvas ? Network : FileText
   return (
     <li role="treeitem" aria-selected={selected}>

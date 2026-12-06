@@ -14,6 +14,17 @@ vi.mock('@/components/markdown/MarkdownPreview', () => ({
 
 const PATH = 'Devices/G-JJ-003.md'
 
+/** `details` of PUT /api/notes/file's 409 write_conflict (05 1.3). */
+function conflictDetails(text: string) {
+  return {
+    path: PATH,
+    expected_sha256: SHA_A,
+    actual_sha256: SHA_B,
+    actual_mtime: '2026-12-06T09:05:00+09:00',
+    current: { sha256: SHA_B, text },
+  }
+}
+
 async function setup(routes: Routes = {}, doc: NoteDoc = noteDocFixture()) {
   const client = createTestQueryClient()
   seedShell(client)
@@ -97,7 +108,7 @@ describe('MarkdownEditor', () => {
 
   it('test_save_overwrite_resends_with_current_sha256', async () => {
     const conflict = envelope(409, 'write_conflict', {
-      details: { path: PATH, current: { sha256: SHA_B, text: 'disk\n' } },
+      details: conflictDetails('disk\n'),
     })
     const { api, view } = await setup({ 'PUT /api/notes/file': conflict })
     type(view, 'mine\n')
@@ -117,7 +128,7 @@ describe('MarkdownEditor', () => {
 
   it('test_conflict_load_disk_replaces_buffer_and_merge_keeps_mine_with_disk_beside', async () => {
     const conflict = envelope(409, 'write_conflict', {
-      details: { path: PATH, current: { sha256: SHA_B, text: 'disk text\n' } },
+      details: conflictDetails('disk text\n'),
     })
     const { api, view } = await setup({ 'PUT /api/notes/file': conflict })
     api.set({ 'GET /api/notes/file': json(noteDocFixture({ sha256: SHA_B, text: 'disk text\n' })) })

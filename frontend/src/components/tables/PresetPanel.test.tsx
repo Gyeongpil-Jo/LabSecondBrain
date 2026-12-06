@@ -37,9 +37,9 @@ function preset(overrides: Partial<PresetInfo> = {}): PresetInfo {
 const backlinks: PresetResult = {
   kind: 'backlinks',
   columns: [
-    { key: 'source', label: 'Linked from', type: 'text', note: true },
-    { key: 'type', label: 'Type', type: 'text', note: false },
-    { key: 'kind', label: 'Link', type: 'text', note: false },
+    { key: 'note', label: 'note', type: 'link', note: true },
+    { key: 'type', label: 'type', type: 'text', note: false },
+    { key: 'link', label: 'link', type: 'text', note: false },
   ],
   rows: [
     [{ name: 'AN-261012-01', path: '50_Analysis/AN-261012-01.md' }, 'analysis', 'body'],
@@ -65,11 +65,7 @@ describe('PresetPanel', () => {
     expect(ghost.closest('a')).toBeNull()
     expect(ghost).toHaveAttribute('data-unresolved', 'true')
     // Columns keep the server's order.
-    expect(screen.getAllByRole('columnheader').map((header) => header.textContent)).toEqual([
-      'Linked from',
-      'Type',
-      'Link',
-    ])
+    expect(screen.getAllByRole('columnheader').map((header) => header.textContent)).toEqual(['note', 'type', 'link'])
   })
 
   it('test_preset_runs_at_once_when_required_params_have_defaults', async () => {

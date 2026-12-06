@@ -4,7 +4,7 @@ import { useState } from 'react'
 import { isApiError } from '@/api/client'
 import { keys } from '@/api/keys'
 import { getVaultAdoption, postVaultAdoption } from '@/api/system'
-import type { AdoptionPreview, Json, ProfileInfo } from '@/api/types'
+import type { AdoptionPreview, ProfileInfo } from '@/api/types'
 import { ErrorPanel } from '@/components/common/ErrorPanel'
 import { buttonClass } from '@/components/common/styles'
 import { localize, useLanguage, useT } from '@/i18n'
@@ -19,11 +19,11 @@ function stringList(value: unknown): string[] | null {
 /** The paths that block adoption: the GET preview's dirty_paths or a 409's details.paths. */
 export function dirtyPathsOf(preview: AdoptionPreview | undefined, error: unknown): string[] {
   if (isApiError(error) && error.code === 'adoption_dirty_worktree') return stringList(error.details?.paths) ?? []
-  return stringList(preview?.dirty_paths) ?? []
+  return preview?.dirty_paths ?? []
 }
 
-function previewValue(value: Json | undefined): string {
-  if (value === null || value === undefined) return '—'
+function previewValue(value: unknown): string {
+  if (value === null || value === undefined || (Array.isArray(value) && value.length === 0)) return '—'
   if (Array.isArray(value)) {
     return value
       .map((item) => (typeof item === 'object' && item !== null ? JSON.stringify(item) : String(item)))
@@ -78,7 +78,7 @@ export function AdoptionGate() {
   const profileId = chosen ?? defaultProfile(profiles)
   const dirtyPaths = dirtyPathsOf(preview, adopt.error)
   const entries = Object.entries(preview).filter(([key]) => key !== 'dirty_paths')
-  const blocked = dirtyPaths.length > 0
+  const blocked = dirtyPaths.length > 0 || !preview.adoptable
   const otherError = adopt.isError && !(isApiError(adopt.error) && adopt.error.code === 'adoption_dirty_worktree')
 
   return (

@@ -19,8 +19,22 @@ export type ApiErrorEnvelope = {
   error: { code: string; message: string; details: Record<string, unknown> | null; request_id: string }
 }
 
-/** 05 1.4: a paged list. */
+/** 05 1.4: a paged list; the request takes `limit` and `offset` query parameters. */
 export type ListPage<T> = { items: T[]; total: number; limit: number; offset: number }
+
+/**
+ * 05 1.3: `details` of 409 write_conflict. `actual_sha256` and `current` are null once the file
+ * is gone; `actual_mtime` is also null for profile files. Notes, canvases and profile files add
+ * `current` (a canvas carries the parsed `document` instead of `text`; `text` or `document` is
+ * null when the bytes on disk cannot be read as UTF-8 or JSON).
+ */
+export type WriteConflictDetails = {
+  path: string
+  expected_sha256: string
+  actual_sha256: string | null
+  actual_mtime: string | null
+  current?: { sha256: string; text: string | null } | { sha256: string; document: JsonObject | null } | null
+}
 
 /** 02 3.1 / 05 1.5. */
 export type WriteOrigin = 'human_edit' | 'human_triggered' | 'agent'
@@ -52,7 +66,9 @@ export type VaultStatus = {
   index: 'building' | 'ready'
   audit: 'ok' | 'degraded'
   policy: 'ok' | 'error'
-  watch_mode: string
+  watch_mode: 'auto' | 'poll'
+  /** Why the vault is `unavailable` or `read_only`; null otherwise. */
+  reason: string | null
 }
 
 /** 04 1.1. */
@@ -80,17 +96,37 @@ export type Capabilities = {
   dev: boolean
   tools: { knap: boolean; clip_bridge: boolean; ppt_render: boolean; reasons: Record<string, string> }
   roots: Record<'raw' | 'ppt_watch', RootInfo>
+  /** The two policy limits are null while the guardrail policy failed to load. */
   limits: {
-    max_note_bytes: number
-    max_attachment_bytes: number
+    max_note_bytes: number | null
+    max_attachment_bytes: number | null
     batch_max_rows: number
     batch_max_bytes: number
     question_max_chars: number
   }
 }
 
-/** 02 8.3 adoption preview. 05 types it as `object`; 06 2.4 reads dirty_paths. */
-export type AdoptionPreview = { dirty_paths?: string[] | null; [key: string]: Json | undefined }
+/**
+ * 02 8.3 adoption preview (05 types it as `object`). The dirty fields and `git_branch` are set
+ * only for an existing `.git` directory, the `initial_commit_*` fields only without `.git`.
+ */
+export type AdoptionPreview = {
+  md_count: number
+  canvas_count: number
+  git_layout: 'absent' | 'directory' | 'file'
+  git_branch: string | null
+  dirty_count: number | null
+  /** The first 200 uncommitted paths. */
+  dirty_paths: string[]
+  adoptable: boolean
+  has_obsidian: boolean
+  initial_commit_files: number | null
+  initial_commit_bytes: number | null
+  largest_files: { path: string; bytes: number }[]
+  nfd_names: number
+  symlinks: number
+  frontmatter_errors: number
+}
 
 /** GET /api/vault/adoption. */
 export type VaultAdoption = { preview: AdoptionPreview; profiles: ProfileInfo[] }
@@ -161,8 +197,10 @@ export type FmState = 'ok' | 'none' | 'error'
 export type TreeFile = {
   path: string
   name: string
+  /** Lower case without the dot: `md`, `canvas`, `png` (the values of the tree's `kinds`). */
   ext: string
   type: string | null
+  /** The note's title, or its name when it has none. */
   title: string
   mtime: string
   size: number
@@ -180,13 +218,15 @@ export type NoteDoc = {
   mtime: string
   size: number
   text: string | null
+  /** Where the body starts in `text`, in UTF-16 code units: `text.slice(body_offset)` is the body. */
   body_offset: number | null
   fm_state: FmState
   fm_error: string | null
   type: string | null
   properties: Property[]
   entity: { profile_id: string; type: string; label: LocalizedText; fields: FieldDef[] } | null
-  path_class: PathClass
+  /** Null while the guardrail policy failed to load. */
+  path_class: PathClass | null
   generated: { generated_by: string; edited: boolean; pending_id: string | null } | null
   read_only: null | 'encoding' | 'too_large'
 }
@@ -226,6 +266,7 @@ export type SearchHit = {
   generated_by: string | null
 }
 
+/** `ext` is lower case without the dot (`md`, `png`), as in TreeFile. */
 export type NameHit = { name: string; path: string; title: string; type: string | null; ext: string; unique: boolean }
 
 export type LinkKind = 'property' | 'body' | 'embed'
@@ -296,7 +337,8 @@ export type PendingDetail = {
   origin_detail: string
   action: string
   dismissed: boolean
-  current: { sha256: string; text: string } | null
+  /** Null when the file is gone; `text` is null when it is not UTF-8. */
+  current: { sha256: string; text: string | null } | null
   proposed: { sha256: string; text: string }
 }
 
@@ -354,7 +396,14 @@ export type LinkOptionsRequest = {
   q?: string
   limit?: number
 }
-export type LinkOption = { name: string; path: string; title: string; type: string; status: string | null }
+/** `title` and `type` are null when the note has none. */
+export type LinkOption = {
+  name: string
+  path: string
+  title: string | null
+  type: string | null
+  status: string | null
+}
 export type LinkOptions = { options: LinkOption[]; preferred: string[]; default: string | null }
 
 export type RenderRequest = { form: FormRef; name?: string; values: Record<string, Json>; target?: string }
@@ -570,6 +619,7 @@ export type TableQuery = {
 }
 
 export type TableColumn = { key: string; type: string; label: LocalizedText; unit: string | null; declared: boolean }
+/** A value is the 02 2.2 property value; a property marked uncertain is the string `⟦?⟧`. */
 export type TableRow = { path: string; name: string; type: string | null; values: Record<string, Json> }
 export type TableResult = { columns: TableColumn[]; rows: TableRow[]; total: number; truncated: boolean }
 
@@ -661,6 +711,7 @@ export type LineageTrace = LineageGraph & { root: string; ancestors: string[]; d
 // ---------------------------------------------------------------------------
 // 3.10 Canvas (canvas.py)
 
+/** `name` is the file's basename with `.canvas`. */
 export type CanvasListItem = { path: string; name: string; mtime: string; size: number; sha256: string }
 
 export type CanvasViolation = {
@@ -691,7 +742,8 @@ export type CanvasDoc = {
 export type CanvasSaveResult = {
   path: string
   sha256: string
-  mtime: string
+  /** Null only when the file could not be read back after the write. */
+  mtime: string | null
   changed: boolean
   warnings: CanvasViolation[]
 }
@@ -1026,4 +1078,4 @@ export type ApprovalListParams = PageParams & {
 }
 export type LineageTraceParams = { path: string; direction?: LineageDirection; depth?: number }
 export type SnapshotListParams = { limit?: number; kind?: SnapshotKind }
-export type AuditLogParams = { limit?: number; before_seq?: number; result?: AuditResult; origin?: string }
+export type AuditLogParams = { limit?: number; before_seq?: number; result?: AuditResult; origin?: WriteOrigin }

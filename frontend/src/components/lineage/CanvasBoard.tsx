@@ -214,7 +214,7 @@ function CanvasEditor({ path, disk }: { path: string; disk: CanvasDoc }) {
         : {
             ...previous,
             sha256: result.sha256,
-            mtime: result.mtime,
+            mtime: result.mtime ?? previous.mtime,
             document: document as JsonObject,
             warnings: result.warnings,
           },

@@ -130,7 +130,8 @@ function linkOptions(request: LinkOptionsRequest): LinkOptions {
     return {
       options: [
         { name: 'G-JJ-003', path: '14_Devices/G-JJ-003.md', title: 'G-JJ-003', type: 'device', status: 'bonded' },
-        { name: 'G-JJ-004', path: '14_Devices/G-JJ-004.md', title: 'G-JJ-004', type: 'device', status: 'bonded' },
+        // A note without a title: the server sends title null (note_creation.LinkOption).
+        { name: 'G-JJ-004', path: '14_Devices/G-JJ-004.md', title: null, type: 'device', status: 'bonded' },
       ],
       preferred: [],
       default: null,
@@ -202,6 +203,7 @@ describe('QuickCaptureModal', () => {
     const device = await screen.findByLabelText(/^device/)
     const cooldown = screen.getByLabelText(/^cooldown/)
     await waitFor(() => expect(within(device).getByRole('option', { name: /G-JJ-003/ })).toBeInTheDocument(), WAIT)
+    expect(within(device).getByRole('option', { name: 'G-JJ-004 · bonded' })).toBeInTheDocument()
 
     // Untouched: the server default for the chosen device goes in.
     await userEvent.selectOptions(device, 'G-JJ-003')

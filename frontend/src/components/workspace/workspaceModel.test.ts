@@ -6,7 +6,7 @@ function file(path: string): TreeFile {
   return {
     path,
     name: name.replace(/\.[^.]+$/, ''),
-    ext: name.slice(name.lastIndexOf('.')),
+    ext: name.slice(name.lastIndexOf('.') + 1),
     type: null,
     title: name,
     mtime: '2026-12-06T09:00:00+09:00',

@@ -242,7 +242,7 @@ function PathInput({
 function optionLabel(item: OrderedOption, suggested: string): string {
   const { option } = item
   const parts = [option.name]
-  if (option.title !== '' && option.title !== option.name) parts.push(option.title)
+  if (option.title !== null && option.title !== '' && option.title !== option.name) parts.push(option.title)
   if (option.status !== null && option.status !== '') parts.push(option.status)
   const text = parts.join(' · ')
   return item.preferred ? `★ ${text} (${suggested})` : text

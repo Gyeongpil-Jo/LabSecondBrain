@@ -14,7 +14,18 @@ const PATH = 'Dashboards/board.canvas'
 const SAVE_ROUTE = 'PUT /api/canvas/file'
 
 function savedResult(sha256 = CANVAS_SHA_2) {
-  return { path: PATH, sha256, mtime: '2026-12-06T11:00:00Z', changed: true, warnings: [] }
+  return { path: PATH, sha256, mtime: '2026-12-06T11:00:00+09:00', changed: true, warnings: [] }
+}
+
+/** `details` of the canvas route's 409 write_conflict (05 1.3): the disk file as parsed JSON. */
+function conflictDetails(document: Record<string, unknown>) {
+  return {
+    path: PATH,
+    expected_sha256: CANVAS_SHA,
+    actual_sha256: CANVAS_SHA_2,
+    actual_mtime: '2026-12-06T11:00:00+09:00',
+    current: { sha256: CANVAS_SHA_2, document },
+  }
 }
 
 function renderBoard(
@@ -104,7 +115,7 @@ describe('CanvasBoard', () => {
       [SAVE_ROUTE]: () => {
         calls += 1
         return calls === 1
-          ? envelope(409, 'write_conflict', { details: { current: { sha256: CANVAS_SHA_2, document: disk } } })
+          ? envelope(409, 'write_conflict', { details: conflictDetails(disk) })
           : json(savedResult('c'.repeat(64)))
       },
     })
@@ -122,7 +133,7 @@ describe('CanvasBoard', () => {
   it('test_canvas_board_conflict_load_disk_version_replaces_board', async () => {
     const disk = { nodes: [{ id: 'only', type: 'text', text: 'disk text', x: 0, y: 0, width: 100, height: 60 }] }
     const { api } = renderBoard(canvasDocFixture(), {
-      [SAVE_ROUTE]: envelope(409, 'write_conflict', { details: { current: { sha256: CANVAS_SHA_2, document: disk } } }),
+      [SAVE_ROUTE]: envelope(409, 'write_conflict', { details: conflictDetails(disk) }),
     })
     await screen.findByText('bold', MARKDOWN_BOLD)
     await userEvent.click(screen.getByRole('button', { name: 'Save' }))

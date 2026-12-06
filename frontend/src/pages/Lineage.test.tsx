@@ -12,7 +12,15 @@ const MARKDOWN_BOLD = { selector: 'strong' }
 const GRAPH = 'GET /api/lineage/graph'
 const EXPORT = 'POST /api/canvas/export-lineage'
 const CANVAS_LIST = {
-  items: [{ path: 'Dashboards/board.canvas', name: 'board', mtime: '2026-12-06T10:00:00Z', size: 10, sha256: 'a' }],
+  items: [
+    {
+      path: 'Dashboards/board.canvas',
+      name: 'board.canvas',
+      mtime: '2026-12-06T10:00:00+09:00',
+      size: 10,
+      sha256: 'a'.repeat(64),
+    },
+  ],
 }
 
 function renderPage({

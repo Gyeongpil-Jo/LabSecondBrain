@@ -79,8 +79,8 @@ describe('ModalHost', () => {
     mockApi({
       'GET /api/notes/names': json({
         items: [
-          { name: 'Plan', path: 'a/Plan.md', title: 'Plan', type: null, ext: '.md', unique: false },
-          { name: 'Plan', path: 'b/Plan.md', title: 'Plan', type: null, ext: '.md', unique: false },
+          { name: 'Plan', path: 'a/Plan.md', title: 'Plan', type: null, ext: 'md', unique: false },
+          { name: 'Plan', path: 'b/Plan.md', title: 'Plan', type: null, ext: 'md', unique: false },
         ],
       }),
     })

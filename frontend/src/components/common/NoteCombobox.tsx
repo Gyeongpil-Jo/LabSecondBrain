@@ -17,7 +17,7 @@ const SUGGEST_LIMIT = 20
  */
 export function suggestionValue(hit: NameHit): string {
   if (hit.unique) return hit.name
-  return hit.ext === '.md' || hit.ext === 'md' ? hit.path.replace(/\.md$/i, '') : hit.path
+  return hit.ext === 'md' ? hit.path.replace(/\.md$/i, '') : hit.path
 }
 
 export type NoteComboboxProps = {

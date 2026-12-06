@@ -191,7 +191,8 @@ describe('ResultDrawer', () => {
       mtime: '2026-12-06T10:00:00+09:00',
       size: 60,
       text: '---\ntype: sample\nmaterial: graphene\n---\n\n## Notes\nGrown on Cu.\n',
-      body_offset: 41,
+      // The server counts UTF-16 code units up to the end of the closing fence line.
+      body_offset: 40,
       fm_state: 'ok',
       fm_error: null,
       type: 'sample',

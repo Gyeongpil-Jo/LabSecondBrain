@@ -25,7 +25,22 @@ function profile(id: string, overrides: Partial<ProfileInfo> = {}): ProfileInfo 
 
 function adoption(dirty: string[] = []): VaultAdoption {
   return {
-    preview: { md_files: 42, canvas_files: 1, git: 'directory', branch: 'main', dirty_paths: dirty },
+    preview: {
+      md_count: 42,
+      canvas_count: 1,
+      git_layout: 'directory',
+      git_branch: 'main',
+      dirty_count: dirty.length,
+      dirty_paths: dirty,
+      adoptable: dirty.length === 0,
+      has_obsidian: true,
+      initial_commit_files: null,
+      initial_commit_bytes: null,
+      largest_files: [],
+      nfd_names: 0,
+      symlinks: 0,
+      frontmatter_errors: 0,
+    },
     profiles: [profile('evidence-lab'), profile('broken', { valid: false, source: 'user' })],
   }
 }

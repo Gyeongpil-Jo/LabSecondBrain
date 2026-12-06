@@ -26,7 +26,7 @@ function treeFile(path: string): TreeFile {
   return {
     path,
     name: base,
-    ext: '.md',
+    ext: 'md',
     type: null,
     title: base,
     mtime: '2026-12-06T09:00:00+09:00',

@@ -30,16 +30,31 @@ function record(seq: number, overrides: Partial<AuditRecord> = {}): AuditRecord 
   }
 }
 
+/** EffectivePolicy.describe() as GET /api/guardrails/rules sends it (02 3.4). */
 const RULES = {
-  policy: 'error',
-  load_error: 'rules.yaml: line 3: unknown key',
+  policy: 'ok',
+  load_error: null,
   rules: {
     version: 1,
-    read_only_roots: [{ path: '/data/raw', reason: 'mount' }],
-    classes: [{ path_class: 'candidate', patterns: ['00_Inbox/PPT_연결검토/*.md'], ops: ['create'] }],
+    read_only_roots: [{ id: 'raw', container_path: '/data/raw' }],
+    writable_extensions: { anywhere: ['.md', '.canvas'], attachments: ['.png'] },
+    classes: [
+      {
+        id: 'candidate',
+        patterns: ['00_Inbox/PPT_연결검토/*.md'],
+        protected: false,
+        generated: true,
+        allowed: { human_edit: [], human_triggered: [], agent: [{ op: 'create', rule: 'create.machine', when: [] }] },
+      },
+    ],
     protected_classes: ['template', 'lit_human'],
+    origin_detail_limits: [],
+    limits: { max_note_bytes: 5_242_880, max_attachment_bytes: 20_971_520 },
   },
 }
+
+/** While rules.yaml fails to load the server sends no rules. */
+const RULES_ERROR = { policy: 'error', load_error: 'rules.yaml: line 3: unknown key', rules: {} }
 
 function renderTab() {
   const client = createTestQueryClient()
@@ -54,18 +69,21 @@ beforeEach(() => {
 
 describe('GuardrailsTab', () => {
   it('test_guardrails_show_policy_error_and_rule_tables', async () => {
-    mockApi({
+    const api = mockApi({
       'GET /api/guardrails/rules': json(RULES),
       'GET /api/guardrails/audit-log': json({ items: [], next_before_seq: null }),
     })
-    renderTab()
-    expect(await screen.findByText(/Failed to load/)).toBeInTheDocument()
-    expect(screen.getByText('rules.yaml: line 3: unknown key')).toBeInTheDocument()
-    expect(screen.getByText('/data/raw')).toBeInTheDocument()
+    const { unmount } = renderTab()
+    expect(await screen.findByText('/data/raw')).toBeInTheDocument()
     expect(screen.getByText('00_Inbox/PPT_연결검토/*.md')).toBeInTheDocument()
     expect(screen.getByText('template, lit_human')).toBeInTheDocument()
     expect(screen.getByText('No audit records.')).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /save|edit|delete/i })).toBeNull()
+    unmount()
+    api.set({ 'GET /api/guardrails/rules': json(RULES_ERROR) })
+    renderTab()
+    expect(await screen.findByText(/Failed to load/)).toBeInTheDocument()
+    expect(screen.getByText('rules.yaml: line 3: unknown key')).toBeInTheDocument()
   })
 
   it('test_guardrails_audit_log_filters_pages_and_expands_details', async () => {
