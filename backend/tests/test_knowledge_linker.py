@@ -1,0 +1,954 @@
+"""The knowledge linker: Track A, Track B, sync and unlink (docs 03 5, 04 2).
+
+The worker runs against the seeded sample vault with the real index, writer, Git
+and knap CLI. Claude is the offline transport of ``claude_fakes`` (04 4).
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import threading
+from collections.abc import Callable, Sequence
+from pathlib import Path
+from typing import Any, Final
+
+import httpx2
+import pytest
+
+from backend.app_context import AppContext
+from backend.core import notifications
+from backend.core.clock import now_local
+from backend.core.guardrails import WriteOrigin
+from backend.core.link_verification import normalize_evidence
+from backend.core.note_file import parse_note
+from backend.core.notifications import NotificationService
+from backend.core.ppt_format import (
+    CandidateRecord,
+    ImportFrontmatter,
+    ImportNote,
+    KnowledgeNote,
+    SlideSection,
+    build_import_note,
+    candidate_name,
+    parse_knowledge_note,
+    read_candidate,
+    serialise_candidate,
+)
+from backend.tests.claude_fakes import (
+    FakeClaudeTransport,
+    json_response,
+    link_reply,
+    make_service,
+    message_body,
+    message_response,
+    refusal_details,
+)
+from backend.tests.test_git_manager import commit_count
+from backend.workers import supervisor
+from backend.workers.jobs import Job, JobHandle
+from backend.workers.knowledge_linker import (
+    KNOWLEDGE_LINKER,
+    AutoLinkNotFoundError,
+    DeckNotFoundError,
+    KnowledgeLinker,
+    install,
+)
+from backend.workers.supervisor import JobContext, Tick
+
+SOURCE: Final = "TBG/2026-10/group meeting.pptx"
+DECK: Final = "group meeting"
+IMPORT_PATH: Final = f"30_Analysis/PPT_Imports/TBG/_Unassigned/{DECK}.import.md"
+KNOWLEDGE_PATH: Final = f"30_Analysis/PPT_Knowledge/{DECK}.knowledge.md"
+REVIEW_FOLDER: Final = f"00_Inbox/PPT_연결검토/{DECK}"
+SOURCE_SHA_A: Final = "1" * 64
+SOURCE_SHA_B: Final = "2" * 64
+CONTENT_A: Final = "a" * 64
+CONTENT_B: Final = "b" * 64
+PPT_WATCHER: Final = "worker:ppt_watcher"
+TRACK_B_DETAIL: Final = "llm:track_b"
+
+MAGIC_SLIDE: Final = (
+    "Flat bands appear in twisted bilayer graphene near the magic angle."
+)
+RAMAN_SLIDE: Final = "Raman 2D band linewidth broadens for our samples at small twist."
+
+
+# --- helpers ------------------------------------------------------------------------
+
+
+def slide_hash(text: str, notes: str = "") -> str:
+    """03 4.5: SHA-256 of ``normalize_evidence(text + "\\n" + notes)``, 16 chars."""
+    normalised = normalize_evidence(f"{text}\n{notes}")
+    return hashlib.sha256(normalised.encode("utf-8")).hexdigest()[:16]
+
+
+def import_note(
+    texts: Sequence[str], *, content_hash: str, source_sha: str
+) -> ImportNote:
+    slides = tuple(
+        SlideSection(number=number, text=text)
+        for number, text in enumerate(texts, start=1)
+    )
+    frontmatter = ImportFrontmatter(
+        title=DECK,
+        project="TBG",
+        target="",
+        source_path=SOURCE,
+        source_sha256=source_sha,
+        content_hash=content_hash,
+        slide_hashes=tuple(slide_hash(text) for text in texts),
+        slides_rendered=False,
+    )
+    return ImportNote(frontmatter=frontmatter, deck_name=DECK, slides=slides)
+
+
+def write_deck(
+    ctx: AppContext,
+    texts: Sequence[str],
+    *,
+    content_hash: str = CONTENT_A,
+    source_sha: str = SOURCE_SHA_A,
+) -> str:
+    """Write (or re-import) the import note as the PPT watcher would."""
+    text = build_import_note(
+        import_note(texts, content_hash=content_hash, source_sha=source_sha)
+    )
+    assert ctx.writer is not None
+    with ctx.writer.batch(WriteOrigin.AGENT, PPT_WATCHER, "import ppt") as batch:
+        batch.write_generated(IMPORT_PATH, text)
+    return IMPORT_PATH
+
+
+def vault(ctx: AppContext) -> Path:
+    return ctx.settings.vault_path
+
+
+def put_file(ctx: AppContext, rel: str, text: str) -> None:
+    """Write a file behind the app's back (as Obsidian would) and index it."""
+    target = vault(ctx) / rel
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(text, encoding="utf-8")
+    assert ctx.indexer is not None
+    ctx.indexer.refresh_paths([rel])
+
+
+def disk(ctx: AppContext, rel: str) -> str:
+    return (vault(ctx) / rel).read_text(encoding="utf-8")
+
+
+def sha_of(ctx: AppContext, rel: str) -> str:
+    return hashlib.sha256((vault(ctx) / rel).read_bytes()).hexdigest()
+
+
+def knowledge(ctx: AppContext) -> KnowledgeNote:
+    return parse_knowledge_note(disk(ctx, KNOWLEDGE_PATH))
+
+
+def candidate(
+    slide_number: int,
+    evidence: str,
+    target: str,
+    *,
+    text: str = MAGIC_SLIDE,
+) -> CandidateRecord:
+    """A pending ``llm_inferred`` record for the slide whose text is ``text``."""
+    return CandidateRecord(
+        decision="pending",
+        link_method="llm_inferred",
+        slide_number=slide_number,
+        evidence_sentence=evidence,
+        target_note=target,
+        reason="The slide states the paper's result.",
+        confidence=0.8,
+        invalidated=False,
+        slide_hash=slide_hash(text),
+        source_path=SOURCE,
+        source_sha256=SOURCE_SHA_A,
+        content_hash=CONTENT_A,
+    )
+
+
+def add_candidate(
+    ctx: AppContext, record: CandidateRecord, *, decision: str = "pending"
+) -> str:
+    """A pending candidate as Track B writes it, then the person's decision."""
+    name = candidate_name(record, deck_name=DECK)
+    path = f"{REVIEW_FOLDER}/{name}.md"
+    assert ctx.writer is not None
+    with ctx.writer.batch(WriteOrigin.AGENT, TRACK_B_DETAIL, "suggest") as batch:
+        batch.create(path, serialise_candidate(record, deck_name=DECK))
+    if decision != "pending":
+        set_decision(ctx, path, decision)
+    return path
+
+
+def set_decision(ctx: AppContext, path: str, decision: str) -> None:
+    """What a person does in the editor or on the approvals screen."""
+    assert ctx.writer is not None
+    with ctx.writer.batch(
+        WriteOrigin.HUMAN_EDIT, "api:approvals.decide", "decide"
+    ) as batch:
+        batch.patch_frontmatter(
+            path, {"decision": decision}, if_match=sha_of(ctx, path)
+        )
+
+
+def candidate_files(ctx: AppContext) -> list[str]:
+    folder = vault(ctx) / REVIEW_FOLDER
+    if not folder.is_dir():
+        return []
+    return sorted(f"{REVIEW_FOLDER}/{path.name}" for path in folder.glob("*.md"))
+
+
+def entries(ctx: AppContext) -> list[tuple[int, str, str, str | None, bool]]:
+    return [
+        (e.slide_number, e.target_note, e.link_method, e.candidate_note, e.stale)
+        for e in knowledge(ctx).entries
+    ]
+
+
+def enable_claude(ctx: AppContext, transport: FakeClaudeTransport) -> None:
+    ctx.claude = make_service(transport)
+
+
+def payload_of(body: dict[str, Any]) -> dict[str, Any]:
+    """The slides and candidate notes a Track B request sends (04 2.2)."""
+    block = body["messages"][0]["content"][0]
+    data = block["source"]["data"] if block["type"] == "document" else block["text"]
+    return dict(json.loads(data))
+
+
+def sent_payload(request: httpx2.Request) -> dict[str, Any]:
+    return payload_of(json.loads(request.content))
+
+
+def note_alias(request: httpx2.Request, title: str) -> str:
+    """The batch alias the service gave the candidate note titled ``title``."""
+    notes = sent_payload(request)["candidate_notes"]
+    for note in notes:
+        if note["title"] == title:
+            return str(note["id"])
+    raise AssertionError(f"{title!r} was not sent: {notes}")
+
+
+def proposal(
+    slide: int, evidence: str, alias: str, confidence: float
+) -> dict[str, Any]:
+    return {
+        "slide_number": slide,
+        "evidence_sentence": evidence,
+        "target_note": alias,
+        "reason": "The slide mentions it.",
+        "confidence": confidence,
+    }
+
+
+def answer(
+    *items: tuple[int, str, str, float],
+) -> Callable[[httpx2.Request], httpx2.Response]:
+    """A reply proposing ``(slide, evidence, note title, confidence)`` items."""
+
+    def reply(request: httpx2.Request) -> httpx2.Response:
+        proposals = [
+            proposal(slide, evidence, note_alias(request, title), confidence)
+            for slide, evidence, title, confidence in items
+        ]
+        return raw_answer(proposals)
+
+    return reply
+
+
+def raw_answer(proposals: list[dict[str, Any]]) -> httpx2.Response:
+    return json_response(message_body(link_reply(proposals)))
+
+
+@pytest.fixture
+def linker(app_ctx: AppContext) -> KnowledgeLinker:
+    return KnowledgeLinker(app_ctx)
+
+
+@pytest.fixture
+def notices(app_ctx: AppContext) -> NotificationService:
+    return notifications.register(app_ctx)
+
+
+# --- Track A ------------------------------------------------------------------------
+
+
+def test_track_a_explicit_link_unique_target_linked(
+    app_ctx: AppContext, linker: KnowledgeLinker
+) -> None:
+    write_deck(app_ctx, ["Compare our sweep with [[Magic angle|매직각]] estimates."])
+
+    result = linker.sync().result
+
+    assert result["written"] == [KNOWLEDGE_PATH]
+    assert entries(app_ctx) == [(1, "Magic angle", "explicit_link", None, False)]
+    note = knowledge(app_ctx)
+    assert note.links == ("Magic angle",)
+    assert note.entries[0].evidence_sentence == (
+        "Compare our sweep with [[Magic angle|매직각]] estimates."
+    )
+    links = linker.links_for(SOURCE)
+    assert [(link.slide_number, link.target_note) for link in links] == [
+        (1, "Magic angle")
+    ]
+    assert links[0].candidate_path is None
+    assert links[0].source_sha256 == SOURCE_SHA_A
+
+
+def test_track_a_ambiguous_or_missing_target_not_linked(
+    app_ctx: AppContext, linker: KnowledgeLinker
+) -> None:
+    put_file(app_ctx, "80_Ideas/Twin.md", "# Twin\n")
+    put_file(app_ctx, "13_Stacks/Twin.md", "# Twin\n")
+    write_deck(app_ctx, ["See [[Twin]] and [[No such note]] for details."])
+
+    linker.sync()
+
+    assert knowledge(app_ctx).entries == ()
+    assert linker.links_for(SOURCE) == []
+    assert candidate_files(app_ctx) == []
+
+
+def test_track_a_doi_match_is_case_insensitive(
+    app_ctx: AppContext, linker: KnowledgeLinker
+) -> None:
+    write_deck(app_ctx, ["Data from doi 10.5555/LILDP.2025.0142, figure 2."])
+
+    linker.sync()
+
+    assert entries(app_ctx) == [(1, "@seo2025moire", "direct_quote", None, False)]
+
+
+def test_track_a_long_title_matched_and_names_import_without_human_note(
+    app_ctx: AppContext, linker: KnowledgeLinker
+) -> None:
+    write_deck(
+        app_ctx,
+        [
+            "Following\ndisorder mapping of twist angle in twisted bilayer GRAPHENE "
+            "by Raman 2D linewidth we map our chip."
+        ],
+    )
+
+    linker.sync()
+
+    note = knowledge(app_ctx)
+    assert [(e.target_note, e.link_method) for e in note.entries] == [
+        ("@park2024disorder.import", "direct_quote")
+    ]
+    assert note.entries[0].evidence_sentence.startswith("disorder mapping of twist")
+
+
+def test_track_a_short_title_not_matched(
+    app_ctx: AppContext, linker: KnowledgeLinker
+) -> None:
+    put_file(
+        app_ctx,
+        "40_Literature/@kim2023flat.import.md",
+        '---\ntype: literature_import\ncitekey: "kim2023flat"\n'
+        'title: "Flat bands"\nstatus: "imported"\n---\n# Flat bands\n',
+    )
+    write_deck(app_ctx, ["Flat bands everywhere in this sample."])
+
+    linker.sync()
+
+    assert knowledge(app_ctx).entries == ()
+
+
+# --- unlink -------------------------------------------------------------------------
+
+
+def test_unlink_record_removes_auto_link_without_deleting_files(
+    app_ctx: AppContext, linker: KnowledgeLinker
+) -> None:
+    write_deck(app_ctx, ["Compare with [[Magic angle]] results."])
+    linker.sync()
+
+    created = linker.unlink(
+        IMPORT_PATH, 1, "Magic angle", origin_detail="api:approvals.unlink"
+    )
+    linker.sync(SOURCE)
+
+    assert created.record.decision == "rejected"
+    assert created.record.link_method == "explicit_link"
+    assert created.record.reason == ""
+    assert created.record.confidence is None
+    assert created.stamped is False
+    assert "generated_by" not in disk(app_ctx, created.path)
+    assert knowledge(app_ctx).entries == ()
+    assert linker.links_for(SOURCE) == []
+    assert (vault(app_ctx) / IMPORT_PATH).is_file()
+    assert (vault(app_ctx) / KNOWLEDGE_PATH).is_file()
+    assert candidate_files(app_ctx) == [created.path]
+
+
+def test_unlink_of_missing_auto_link_or_deck_raises(
+    app_ctx: AppContext, linker: KnowledgeLinker
+) -> None:
+    write_deck(app_ctx, ["Compare with [[Magic angle]] results."])
+    linker.unlink(IMPORT_PATH, 1, "Magic angle", origin_detail="api:approvals.unlink")
+
+    with pytest.raises(AutoLinkNotFoundError):
+        linker.unlink(
+            IMPORT_PATH, 1, "Magic angle", origin_detail="api:approvals.unlink"
+        )
+    with pytest.raises(DeckNotFoundError):
+        linker.unlink(
+            "30_Analysis/PPT_Imports/none.import.md",
+            1,
+            "Magic angle",
+            origin_detail="api:approvals.unlink",
+        )
+
+
+def test_unlink_then_reapprove_yields_single_link(
+    app_ctx: AppContext, linker: KnowledgeLinker
+) -> None:
+    write_deck(app_ctx, ["Compare with [[Magic angle]] results."])
+    created = linker.unlink(
+        IMPORT_PATH,
+        1,
+        "50_Concepts/Magic angle.md",
+        origin_detail="api:approvals.unlink",
+    )
+
+    set_decision(app_ctx, created.path, "approved")
+    linker.sync(SOURCE)
+
+    assert entries(app_ctx) == [
+        (1, "Magic angle", "explicit_link", created.name, False)
+    ]
+    assert [link.candidate_path for link in linker.links_for(SOURCE)] == [created.path]
+
+
+# --- Track B ------------------------------------------------------------------------
+
+
+def test_track_b_without_key_marks_disabled_and_calls_nothing(
+    app_ctx: AppContext, linker: KnowledgeLinker, notices: NotificationService
+) -> None:
+    write_deck(app_ctx, [MAGIC_SLIDE])
+
+    report = linker.run_track_b(SOURCE, origin=WriteOrigin.HUMAN_TRIGGERED)
+
+    assert report.result == {"track_b": "disabled", "created": 0}
+    assert knowledge(app_ctx).track_b_status == "disabled"
+    assert candidate_files(app_ctx) == []
+    assert notices.open_count() == 0
+
+
+def test_track_b_candidate_created_pending_by_llm_origin(
+    app_ctx: AppContext, linker: KnowledgeLinker
+) -> None:
+    transport = FakeClaudeTransport([answer((1, MAGIC_SLIDE, "Magic angle", 0.8))])
+    enable_claude(app_ctx, transport)
+    write_deck(app_ctx, [MAGIC_SLIDE])
+
+    report = linker.run_track_b(SOURCE, origin=WriteOrigin.AGENT)
+
+    assert report.result == {"track_b": "done", "created": 1}
+    assert transport.request_count == 1
+    [path] = candidate_files(app_ctx)
+    record = read_candidate(disk(app_ctx, path))
+    assert record.decision == "pending"
+    assert record.link_method == "llm_inferred"
+    assert record.target_note == "Magic angle"
+    assert record.slide_hash == slide_hash(MAGIC_SLIDE)
+    assert parse_note(disk(app_ctx, path)).values()["generated_by"] == TRACK_B_DETAIL
+    assert app_ctx.audit is not None
+    [created] = [r for r in app_ctx.audit.tail(result="allowed") if r.path == path]
+    assert (created.origin, created.origin_detail, created.op) == (
+        "agent",
+        TRACK_B_DETAIL,
+        "create",
+    )
+    note = knowledge(app_ctx)
+    assert (note.track_b_status, note.track_b_content_hash) == ("done", CONTENT_A)
+    assert note.entries == ()
+
+
+def test_track_b_request_carries_retrieved_notes_not_names(
+    app_ctx: AppContext, linker: KnowledgeLinker
+) -> None:
+    transport = FakeClaudeTransport([raw_answer([])])
+    enable_claude(app_ctx, transport)
+    write_deck(app_ctx, ["매직각에서는 평평한 띠가 나타난다.", "short"])
+
+    linker.run_track_b(SOURCE, origin=WriteOrigin.AGENT)
+
+    payload = payload_of(transport.sent_json())
+    assert [slide["slide_number"] for slide in payload["slides"]] == [1]
+    assert "Magic angle" in {note["title"] for note in payload["candidate_notes"]}
+    assert all(
+        set(note) == {"id", "type", "title", "summary"}
+        for note in payload["candidate_notes"]
+    )
+
+
+def test_track_b_rejected_candidate_not_recreated(
+    app_ctx: AppContext, linker: KnowledgeLinker
+) -> None:
+    write_deck(app_ctx, [MAGIC_SLIDE])
+    rejected = add_candidate(
+        app_ctx,
+        candidate(1, "Flat bands appear in twisted bilayer graphene", "Magic angle"),
+        decision="rejected",
+    )
+    transport = FakeClaudeTransport(
+        [answer((1, "near the magic angle.", "Magic angle", 0.9))]
+    )
+    enable_claude(app_ctx, transport)
+
+    report = linker.run_track_b(SOURCE, origin=WriteOrigin.HUMAN_TRIGGERED)
+
+    assert report.result == {"track_b": "done", "created": 0}
+    assert candidate_files(app_ctx) == [rejected]
+    assert read_candidate(disk(app_ctx, rejected)).decision == "rejected"
+
+
+def test_track_b_refused_batch_raises_notification_and_marks_incomplete(
+    app_ctx: AppContext, linker: KnowledgeLinker, notices: NotificationService
+) -> None:
+    transport = FakeClaudeTransport(
+        [message_response(None, "refusal", stop_details=refusal_details())]
+    )
+    enable_claude(app_ctx, transport)
+    write_deck(app_ctx, [MAGIC_SLIDE])
+
+    report = linker.run_track_b(SOURCE, origin=WriteOrigin.AGENT)
+
+    assert report.result == {"track_b": "incomplete", "created": 0}
+    assert knowledge(app_ctx).track_b_status == "incomplete"
+    [notice] = notices.list()
+    assert (notice.type, notice.path) == ("track_b_incomplete", IMPORT_PATH)
+    assert candidate_files(app_ctx) == []
+
+
+def test_track_b_success_after_incomplete_resolves_notification(
+    app_ctx: AppContext, linker: KnowledgeLinker, notices: NotificationService
+) -> None:
+    transport = FakeClaudeTransport(
+        [
+            message_response(None, "refusal", stop_details=refusal_details()),
+            raw_answer([]),
+        ]
+    )
+    enable_claude(app_ctx, transport)
+    write_deck(app_ctx, [MAGIC_SLIDE])
+    linker.run_track_b(SOURCE, origin=WriteOrigin.AGENT)
+
+    report = linker.run_track_b(SOURCE, origin=WriteOrigin.HUMAN_TRIGGERED)
+
+    assert report.result["track_b"] == "done"
+    assert notices.open_count() == 0
+
+
+def test_candidate_file_contains_no_wikilink(
+    app_ctx: AppContext, linker: KnowledgeLinker
+) -> None:
+    transport = FakeClaudeTransport([answer((1, MAGIC_SLIDE, "Magic angle", 0.7))])
+    enable_claude(app_ctx, transport)
+    write_deck(app_ctx, [MAGIC_SLIDE])
+
+    linker.run_track_b(SOURCE, origin=WriteOrigin.AGENT)
+
+    [path] = candidate_files(app_ctx)
+    body = parse_note(disk(app_ctx, path)).body
+    assert "[[" not in body
+    assert "- 대상: `Magic angle`" in body
+    assert app_ctx.indexer is not None
+    assert app_ctx.indexer.links_of(path).outlinks == []
+    backlinks = app_ctx.indexer.links_of("50_Concepts/Magic angle.md").backlinks
+    assert path not in {link.path for link in backlinks}
+
+
+VERIFICATION_BREAKERS: Final = {
+    "unknown_slide": {"slide_number": 9, "evidence_sentence": MAGIC_SLIDE},
+    "target_not_in_set": {"target_note": "N12"},
+    "evidence_empty": {"evidence_sentence": "  "},
+    "evidence_too_short": {"evidence_sentence": "Flat"},
+    "evidence_not_found": {"evidence_sentence": "Superconductivity at 1.7 K."},
+    "confidence_out_of_range": {"confidence": 1.5},
+}
+
+
+@pytest.mark.parametrize("rule", sorted(VERIFICATION_BREAKERS))
+def test_track_b_answer_breaking_a_verification_rule_writes_nothing(
+    app_ctx: AppContext, linker: KnowledgeLinker, rule: str
+) -> None:
+    write_deck(app_ctx, [MAGIC_SLIDE])
+
+    def reply(request: httpx2.Request) -> httpx2.Response:
+        proposal: dict[str, Any] = {
+            "slide_number": 1,
+            "evidence_sentence": MAGIC_SLIDE,
+            "target_note": note_alias(request, "Magic angle"),
+            "reason": "x",
+            "confidence": 0.9,
+        }
+        proposal.update(VERIFICATION_BREAKERS[rule])
+        return raw_answer([proposal])
+
+    enable_claude(app_ctx, FakeClaudeTransport([reply]))
+    head = commit_count(vault(app_ctx))
+
+    report = linker.run_track_b(SOURCE, origin=WriteOrigin.AGENT)
+
+    assert report.result == {"track_b": "done", "created": 0}
+    assert candidate_files(app_ctx) == []
+    assert app_ctx.audit is not None
+    assert not [r for r in app_ctx.audit.tail() if r.origin_detail == TRACK_B_DETAIL]
+    assert commit_count(vault(app_ctx)) <= head + 2  # knowledge note only
+
+
+def test_track_b_duplicate_and_over_limit_answers_keep_only_the_best(
+    app_ctx: AppContext, linker: KnowledgeLinker
+) -> None:
+    slide = (
+        "Magic angle and the Raman 2D band and the Fraunhofer pattern of "
+        "twisted bilayer graphene moire samples."
+    )
+    write_deck(app_ctx, [slide])
+
+    def reply(request: httpx2.Request) -> httpx2.Response:
+        notes = sent_payload(request)["candidate_notes"]
+        assert len(notes) >= 4
+        proposals = [
+            {
+                "slide_number": 1,
+                "evidence_sentence": slide,
+                "target_note": note["id"],
+                "reason": "x",
+                "confidence": 0.9 - index / 10,
+            }
+            for index, note in enumerate(notes[:4])
+        ]
+        duplicate = dict(proposals[0], confidence=0.1)
+        return raw_answer([*proposals, duplicate])
+
+    enable_claude(app_ctx, FakeClaudeTransport([reply]))
+
+    report = linker.run_track_b(SOURCE, origin=WriteOrigin.AGENT)
+
+    assert report.result == {"track_b": "done", "created": 3}
+    confidences = sorted(
+        read_candidate(disk(app_ctx, path)).confidence or 0.0
+        for path in candidate_files(app_ctx)
+    )
+    assert confidences == pytest.approx([0.7, 0.8, 0.9])
+
+
+def test_track_b_cannot_change_a_decision_or_another_note(
+    app_ctx: AppContext, linker: KnowledgeLinker
+) -> None:
+    write_deck(app_ctx, [MAGIC_SLIDE])
+    approved = add_candidate(
+        app_ctx, candidate(1, MAGIC_SLIDE, "Magic angle"), decision="approved"
+    )
+    before = disk(app_ctx, approved)
+    concept_before = disk(app_ctx, "50_Concepts/Magic angle.md")
+
+    def reply(request: httpx2.Request) -> httpx2.Response:
+        notes = sent_payload(request)["candidate_notes"]
+        other = next(note["id"] for note in notes if note["title"] != "Magic angle")
+        proposals = [
+            proposal(1, MAGIC_SLIDE, note_alias(request, "Magic angle"), 0.95),
+            proposal(1, "twisted bilayer graphene near the", other, 0.5),
+        ]
+        return raw_answer(proposals)
+
+    enable_claude(app_ctx, FakeClaudeTransport([reply]))
+
+    report = linker.run_track_b(SOURCE, origin=WriteOrigin.AGENT)
+
+    assert report.result["created"] == 1
+    assert disk(app_ctx, approved) == before
+    assert disk(app_ctx, "50_Concepts/Magic angle.md") == concept_before
+    assert app_ctx.audit is not None
+    model_writes = [
+        r for r in app_ctx.audit.tail() if r.origin_detail == TRACK_B_DETAIL
+    ]
+    assert model_writes
+    assert all(r.op in ("create", None) for r in model_writes)
+    assert all(r.path is None or r.path.startswith(REVIEW_FOLDER) for r in model_writes)
+    assert read_candidate(disk(app_ctx, approved)).decision == "approved"
+
+
+def test_track_b_revives_invalidated_pending_candidate_with_same_name(
+    app_ctx: AppContext, linker: KnowledgeLinker
+) -> None:
+    write_deck(app_ctx, [MAGIC_SLIDE, "Second slide text that stays."])
+    path = add_candidate(app_ctx, candidate(1, MAGIC_SLIDE, "Magic angle"))
+    changed = "Different words on slide one, still about stacks."
+    write_deck(
+        app_ctx,
+        [changed, "Second slide text that stays."],
+        content_hash=CONTENT_B,
+        source_sha=SOURCE_SHA_B,
+    )
+    linker.sync()
+    assert read_candidate(disk(app_ctx, path)).invalidated is True
+    write_deck(app_ctx, [MAGIC_SLIDE, "Second slide text that stays."])
+    enable_claude(
+        app_ctx,
+        FakeClaudeTransport([answer((1, MAGIC_SLIDE, "Magic angle", 0.8))]),
+    )
+
+    report = linker.run_track_b(SOURCE, origin=WriteOrigin.AGENT)
+
+    record = read_candidate(disk(app_ctx, path))
+    assert report.result["created"] == 0
+    assert record.invalidated is False
+    assert record.slide_hash == slide_hash(MAGIC_SLIDE)
+    assert candidate_files(app_ctx) == [path]
+
+
+# --- sync ---------------------------------------------------------------------------
+
+
+def test_sync_approved_candidate_appears_in_knowledge_note(
+    app_ctx: AppContext, linker: KnowledgeLinker
+) -> None:
+    write_deck(app_ctx, [MAGIC_SLIDE])
+    path = add_candidate(
+        app_ctx, candidate(1, MAGIC_SLIDE, "Magic angle"), decision="approved"
+    )
+
+    linker.sync()
+
+    name = path.rsplit("/", 1)[-1].removesuffix(".md")
+    assert entries(app_ctx) == [(1, "Magic angle", "llm_inferred", name, False)]
+    assert knowledge(app_ctx).links == ("Magic angle",)
+    assert "- 연결 방식: llm_inferred `" in disk(app_ctx, KNOWLEDGE_PATH)
+
+
+def test_sync_pending_and_rejected_candidates_are_not_applied(
+    app_ctx: AppContext, linker: KnowledgeLinker
+) -> None:
+    write_deck(app_ctx, [MAGIC_SLIDE])
+    add_candidate(app_ctx, candidate(1, MAGIC_SLIDE, "Magic angle"))
+    add_candidate(
+        app_ctx,
+        candidate(1, "twisted bilayer graphene", "Raman 2D band"),
+        decision="rejected",
+    )
+
+    linker.sync()
+
+    assert knowledge(app_ctx).entries == ()
+
+
+def test_sync_approved_then_rejected_removes_link_next_cycle(
+    app_ctx: AppContext, linker: KnowledgeLinker
+) -> None:
+    write_deck(app_ctx, [MAGIC_SLIDE])
+    path = add_candidate(
+        app_ctx, candidate(1, MAGIC_SLIDE, "Magic angle"), decision="approved"
+    )
+    linker.sync()
+    assert len(knowledge(app_ctx).entries) == 1
+
+    set_decision(app_ctx, path, "rejected")
+    linker.sync()
+
+    assert knowledge(app_ctx).entries == ()
+    assert (vault(app_ctx) / path).is_file()
+
+
+def test_sync_changed_slide_invalidates_only_its_pending_candidates(
+    app_ctx: AppContext, linker: KnowledgeLinker
+) -> None:
+    write_deck(app_ctx, [MAGIC_SLIDE, RAMAN_SLIDE])
+    first = add_candidate(app_ctx, candidate(1, MAGIC_SLIDE, "Magic angle"))
+    second = add_candidate(
+        app_ctx, candidate(2, RAMAN_SLIDE, "Raman 2D band", text=RAMAN_SLIDE)
+    )
+    approved = add_candidate(
+        app_ctx,
+        candidate(1, "twisted bilayer graphene", "Fraunhofer pattern"),
+        decision="approved",
+    )
+    linker.sync()
+
+    write_deck(
+        app_ctx,
+        ["A rewritten first slide about stacking.", RAMAN_SLIDE],
+        content_hash=CONTENT_B,
+        source_sha=SOURCE_SHA_B,
+    )
+    result = linker.sync().result
+
+    assert result["invalidated"] == 1
+    assert read_candidate(disk(app_ctx, first)).invalidated is True
+    assert read_candidate(disk(app_ctx, second)).invalidated is False
+    approved_record = read_candidate(disk(app_ctx, approved))
+    assert (approved_record.decision, approved_record.invalidated) == (
+        "approved",
+        False,
+    )
+    assert entries(app_ctx) == [
+        (
+            1,
+            "Fraunhofer pattern",
+            "llm_inferred",
+            approved.rsplit("/", 1)[-1].removesuffix(".md"),
+            True,
+        )
+    ]
+    assert "- 상태: 근거 슬라이드가 바뀜" in disk(app_ctx, KNOWLEDGE_PATH)
+    assert knowledge(app_ctx).content_hash == CONTENT_B
+
+
+def test_sync_restored_slide_clears_invalidated(
+    app_ctx: AppContext, linker: KnowledgeLinker
+) -> None:
+    write_deck(app_ctx, [MAGIC_SLIDE])
+    path = add_candidate(app_ctx, candidate(1, MAGIC_SLIDE, "Magic angle"))
+    write_deck(app_ctx, ["Other words."], content_hash=CONTENT_B)
+    linker.sync()
+    write_deck(app_ctx, [MAGIC_SLIDE])
+
+    linker.sync()
+
+    assert read_candidate(disk(app_ctx, path)).invalidated is False
+
+
+def test_sync_unchanged_inputs_writes_nothing_and_commits_nothing(
+    app_ctx: AppContext, linker: KnowledgeLinker
+) -> None:
+    write_deck(app_ctx, ["Compare with [[Magic angle]] results."])
+    linker.sync()
+    linker.sync()
+    head = commit_count(vault(app_ctx))
+    before = disk(app_ctx, KNOWLEDGE_PATH)
+
+    report = linker.sync()
+
+    assert report.result["written"] == []
+    assert report.batch_ids == ()
+    assert disk(app_ctx, KNOWLEDGE_PATH) == before
+    assert commit_count(vault(app_ctx)) == head
+
+
+def test_sync_edited_knowledge_note_not_overwritten(
+    app_ctx: AppContext, linker: KnowledgeLinker
+) -> None:
+    write_deck(app_ctx, [MAGIC_SLIDE])
+    linker.sync()
+    edited = disk(app_ctx, KNOWLEDGE_PATH) + "\nMy own remark.\n"
+    assert app_ctx.writer is not None
+    with app_ctx.writer.batch(WriteOrigin.HUMAN_EDIT, "api:notes.save", "s") as batch:
+        batch.overwrite(
+            KNOWLEDGE_PATH, edited, if_match=sha_of(app_ctx, KNOWLEDGE_PATH)
+        )
+    add_candidate(
+        app_ctx, candidate(1, MAGIC_SLIDE, "Magic angle"), decision="approved"
+    )
+
+    report = linker.sync()
+
+    assert disk(app_ctx, KNOWLEDGE_PATH) == edited
+    assert report.result["written"] == []
+    assert app_ctx.vault_state.pending.get_for_path(KNOWLEDGE_PATH) is not None
+
+
+def test_forged_duplicate_decision_key_is_not_applied(
+    app_ctx: AppContext, linker: KnowledgeLinker
+) -> None:
+    write_deck(app_ctx, [MAGIC_SLIDE])
+    record = candidate(1, MAGIC_SLIDE, "Magic angle")
+    text = serialise_candidate(record, deck_name=DECK).replace(
+        "decision: pending\n", "decision: pending\ndecision: approved\n", 1
+    )
+    put_file(app_ctx, f"{REVIEW_FOLDER}/forged.md", text)
+
+    linker.sync()
+
+    assert knowledge(app_ctx).entries == ()
+
+
+def test_sync_knowledge_note_exists_for_deck_without_links(
+    app_ctx: AppContext, linker: KnowledgeLinker
+) -> None:
+    write_deck(app_ctx, ["Nothing to link here."])
+
+    linker.sync()
+
+    note = knowledge(app_ctx)
+    assert (note.title, note.source_path, note.track_b_status) == (
+        DECK,
+        SOURCE,
+        "not_run",
+    )
+    assert note.import_note == f"{DECK}.import"
+    generated_by = parse_note(disk(app_ctx, KNOWLEDGE_PATH)).values()["generated_by"]
+    assert generated_by == "worker:knowledge_linker"
+
+
+def test_sync_keeps_track_b_status_of_existing_knowledge_note(
+    app_ctx: AppContext, linker: KnowledgeLinker
+) -> None:
+    write_deck(app_ctx, [MAGIC_SLIDE])
+    linker.run_track_b(SOURCE, origin=WriteOrigin.AGENT)
+    add_candidate(
+        app_ctx, candidate(1, MAGIC_SLIDE, "Magic angle"), decision="approved"
+    )
+
+    linker.sync()
+
+    note = knowledge(app_ctx)
+    assert note.track_b_status == "disabled"
+    assert len(note.entries) == 1
+
+
+# --- worker contract ----------------------------------------------------------------
+
+
+def test_worker_runs_sync_and_track_b_jobs(
+    app_ctx: AppContext, linker: KnowledgeLinker
+) -> None:
+    write_deck(app_ctx, [MAGIC_SLIDE])
+
+    sync = linker.run(
+        Job("knowledge_sync", SOURCE, WriteOrigin.HUMAN_TRIGGERED), _context()
+    )
+    track_b = linker.run(
+        Job("track_b", SOURCE, WriteOrigin.HUMAN_TRIGGERED), _context()
+    )
+
+    assert sync.state == "succeeded"
+    assert sync.result is not None and sync.result["written"] == [KNOWLEDGE_PATH]
+    assert track_b.result == {"track_b": "disabled", "created": 0}
+    assert linker.on_tick(_tick())[0].kind == "knowledge_sync"
+
+
+def test_track_b_job_for_unknown_deck_fails_with_deck_not_found(
+    linker: KnowledgeLinker,
+) -> None:
+    outcome = linker.run(Job("track_b", "none.pptx", WriteOrigin.AGENT), _context())
+
+    assert outcome.state == "failed"
+    assert outcome.error is not None and outcome.error.code == "deck_not_found"
+
+
+def test_install_registers_the_linker_with_the_supervisor(app_ctx: AppContext) -> None:
+    supervisor.install(app_ctx)
+    install(app_ctx)
+
+    sup = app_ctx.services.get(supervisor.SUPERVISOR)
+    assert app_ctx.services.get(KNOWLEDGE_LINKER).name == "knowledge_linker"
+    assert {status.name for status in sup.status()} == {"knowledge_linker"}
+
+
+def _context() -> JobContext:
+    def refuse(job: Job) -> JobHandle:
+        raise AssertionError(f"unexpected follow-up job {job}")
+
+    return JobContext("job", refuse, threading.Event())
+
+
+def _tick() -> Tick:
+    return Tick(0, now_local())

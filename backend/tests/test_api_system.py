@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import contextlib
+import copy
 import logging
+import logging.config
 import os
 import subprocess
 from collections.abc import Iterator
@@ -11,6 +14,7 @@ from pathlib import Path
 from typing import Annotated
 
 import pytest
+import uvicorn.config
 from fastapi import APIRouter, Depends, FastAPI
 
 from backend.api.deps import (
@@ -455,6 +459,56 @@ def test_lifespan_takes_key_out_of_environ_and_masks_logs(
             assert any(isinstance(f, ApiKeyMaskingFilter) for f in handler.filters)
     finally:
         logging.getLogger().removeHandler(handler)
+
+
+LOGGING_STATE_NAMES = ("", "backend", "uvicorn", "uvicorn.error", "uvicorn.access")
+LEAKED_KEY = "sk-ant-api03-LEAKED"
+
+
+@contextlib.contextmanager
+def _uvicorn_logging() -> Iterator[None]:
+    """Apply uvicorn's own ``LOGGING_CONFIG`` with a handler-less root logger.
+
+    That is the logging ``uvicorn backend.main:app`` starts the app with. The
+    previous logger state (pytest's capture handlers on root included) comes
+    back afterwards.
+    """
+    loggers = [logging.getLogger(name) for name in LOGGING_STATE_NAMES]
+    saved = [
+        (lg, lg.handlers[:], lg.filters[:], lg.level, lg.propagate) for lg in loggers
+    ]
+    try:
+        logging.getLogger().handlers.clear()
+        logging.config.dictConfig(copy.deepcopy(uvicorn.config.LOGGING_CONFIG))
+        yield
+    finally:
+        for lg, handlers, filters, level, propagate in saved:
+            lg.handlers[:] = handlers
+            lg.filters[:] = filters
+            lg.setLevel(level)
+            lg.propagate = propagate
+
+
+def test_backend_error_log_under_uvicorn_config_masks_key(
+    tmp_path: Path, capfd: pytest.CaptureFixture[str]
+) -> None:
+    with _uvicorn_logging():
+        with open_api_client(create_app(_settings(tmp_path))):
+            try:
+                raise RuntimeError(f"upstream echoed x-api-key: {LEAKED_KEY}")
+            except RuntimeError:
+                logging.getLogger("backend.api.errors").error(
+                    "request failed with %s", LEAKED_KEY, exc_info=True
+                )
+            logging.getLogger("backend.core.claude_client").info(
+                "info line %s", LEAKED_KEY
+            )
+    err = capfd.readouterr().err
+
+    assert LEAKED_KEY not in err
+    assert "request failed with sk-ant-***" in err
+    assert "upstream echoed x-api-key: sk-ant-***" in err
+    assert "info line sk-ant-***" in err
 
 
 def test_api_responses_never_contain_api_key(

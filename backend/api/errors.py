@@ -113,6 +113,7 @@ class ErrorCode(StrEnum):
     CLAUDE_DISABLED = "claude_disabled"
     VAULT_NOT_ADOPTABLE = "vault_not_adoptable"
     ADOPTION_DIRTY_WORKTREE = "adoption_dirty_worktree"
+    ADOPTION_UNSAFE_GIT_CONFIG = "adoption_unsafe_git_config"
     AUTO_LINK_NOT_FOUND = "auto_link_not_found"
     NOTIFICATION_CLOSED = "notification_closed"
     # 413
@@ -169,6 +170,7 @@ class ErrorCode(StrEnum):
     SNAPSHOT_FAILED = "snapshot_failed"
     KNAP_UNAVAILABLE = "knap_unavailable"
     BRIDGE_UNAVAILABLE = "bridge_unavailable"
+    WORKERS_UNAVAILABLE = "workers_unavailable"
     FRONTEND_NOT_BUILT = "frontend_not_built"
     # 504
     TIMEOUT = "timeout"
@@ -243,6 +245,7 @@ _STATUS_ROWS: Final[tuple[tuple[HTTPStatus, tuple[ErrorCode, ...]], ...]] = (
             ErrorCode.CLAUDE_DISABLED,
             ErrorCode.VAULT_NOT_ADOPTABLE,
             ErrorCode.ADOPTION_DIRTY_WORKTREE,
+            ErrorCode.ADOPTION_UNSAFE_GIT_CONFIG,
             ErrorCode.AUTO_LINK_NOT_FOUND,
             ErrorCode.NOTIFICATION_CLOSED,
         ),
@@ -303,6 +306,7 @@ _STATUS_ROWS: Final[tuple[tuple[HTTPStatus, tuple[ErrorCode, ...]], ...]] = (
             ErrorCode.SNAPSHOT_FAILED,
             ErrorCode.KNAP_UNAVAILABLE,
             ErrorCode.BRIDGE_UNAVAILABLE,
+            ErrorCode.WORKERS_UNAVAILABLE,
             ErrorCode.FRONTEND_NOT_BUILT,
         ),
     ),

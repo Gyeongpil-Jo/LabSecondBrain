@@ -7,6 +7,7 @@ mode="json")`` produces the keys of the ``profile.yaml`` tables in 01 chapter 2.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from pathlib import PurePath
 from typing import Annotated, Any, Literal, TypeAlias
 
 from pydantic import (
@@ -19,6 +20,7 @@ from pydantic import (
     StrictInt,
     StrictStr,
     Tag,
+    field_serializer,
 )
 
 SCHEMA_VERSION = 1
@@ -343,11 +345,21 @@ class ProfileError(FrozenModel):
 
 
 class ProfileLoadReport(FrozenModel):
+    """``dir`` is the pack folder on the server, for the app's own use.
+
+    JSON output (API payloads) carries only its name, which is the pack's path
+    relative to its profiles root: no host path leaves the server (05 1.2).
+    """
+
     id: StrictStr
     source: ProfileSource
     dir: StrictStr
     valid: StrictBool
     errors: tuple[ProfileError, ...] = ()
+
+    @field_serializer("dir", when_used="json")
+    def _dir_relative_to_profiles_root(self, value: str) -> str:
+        return PurePath(value).name
 
 
 class ProfileFile(FrozenModel):

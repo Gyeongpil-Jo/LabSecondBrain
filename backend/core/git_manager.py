@@ -24,7 +24,7 @@ import tempfile
 import threading
 import time
 import unicodedata
-from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Literal
@@ -35,7 +35,12 @@ from backend.core.proc import ToolError, ToolResult, ToolTimeoutError, run_tool
 logger = logging.getLogger(__name__)
 
 GitState = Literal[
-    "ok", "locked", "detached_head", "operation_in_progress", "unsupported_layout"
+    "ok",
+    "locked",
+    "detached_head",
+    "operation_in_progress",
+    "unsupported_layout",
+    "unsafe_config",
 ]
 RepositoryLayout = Literal["absent", "directory", "file"]
 SnapshotKind = Literal["agent-snapshot", "agent", "human", "rollback", "other"]
@@ -47,7 +52,9 @@ RollbackReason = Literal[
     "missing",
     "unsupported_change",
 ]
-AdoptionErrorCode = Literal["adoption_dirty_worktree", "unsupported_layout"]
+AdoptionErrorCode = Literal[
+    "adoption_dirty_worktree", "adoption_unsafe_git_config", "unsupported_layout"
+]
 AuditHook = Callable[[str, Mapping[str, object]], None]
 
 GIT_EXECUTABLE = "git"
@@ -64,6 +71,7 @@ DEFAULT_SNAPSHOT_LIMIT = 50
 LOG_PAGE_SIZE = 200
 MAX_ACTION_CHARS = 72
 NEW_FILE_MODE = 0o644
+TRASH_DIR_MODE = 0o755
 TEMP_TOKEN_BYTES = 8
 BATCH_TOKEN_BYTES = 3
 BATCH_ID_TIME_FORMAT = "%Y%m%dT%H%M%S"
@@ -137,9 +145,25 @@ RAW_OLD_BLOB_FIELD = 2
 RAW_NEW_BLOB_FIELD = 3
 
 _SHA_PATTERN = re.compile(r"^[0-9a-f]{7,40}$")
+_BLOB_CHECK_LINE = re.compile(r"([0-9a-f]{40}|[0-9a-f]{64}) blob [0-9]+")
+DEFAULT_OBJECT_FORMAT = "sha1"
 _BATCH_SUFFIX = re.compile(r" \(batch [^()]*\)$")
 _CONTROL_CHARS = re.compile(r"[\x00-\x1f\x7f]")
 _GITIGNORE_SPECIAL = re.compile(r"([\\*?\[\]])")
+_UNSAFE_CONFIG_KEY = re.compile(
+    r"filter\..+"
+    r"|diff\..+\.(?:textconv|command)"
+    r"|diff\.external"
+    r"|include\..+"
+    r"|includeif\..+"
+    r"|core\.(?:attributesfile|sshcommand|pager|editor|askpass)"
+)
+"""Repository-local keys that make git run a command or read a file the repository
+names (filter drivers, textconv and external diff, includes). Hooks and fsmonitor
+are not listed: the fixed prefix overrides them on every call."""
+REPOSITORY_CONFIG_SCOPES = frozenset({"local", "worktree"})
+CONFIG_FILES = ("config", "config.worktree")
+IGNORED_ENTRY_PREFIX = b"!! "
 
 
 # --- results ----------------------------------------------------------------------
@@ -307,11 +331,23 @@ class SnapshotNotFoundError(GitError):
 
 
 class GitAdoptionError(GitError):
-    """An existing repository cannot be adopted; nothing was written."""
+    """An existing repository cannot be adopted; nothing was written.
 
-    def __init__(self, code: AdoptionErrorCode, paths: Sequence[str] = ()) -> None:
-        super().__init__(code, f"{len(paths)} paths")
+    ``paths`` are the uncommitted changes of ``adoption_dirty_worktree``;
+    ``keys`` the local configuration keys of ``adoption_unsafe_git_config``.
+    """
+
+    def __init__(
+        self,
+        code: AdoptionErrorCode,
+        paths: Sequence[str] = (),
+        *,
+        keys: Sequence[str] = (),
+    ) -> None:
+        detail = ", ".join(keys) if keys else f"{len(paths)} paths"
+        super().__init__(code, detail)
         self.paths = list(paths)
+        self.keys = list(keys)
 
 
 # --- small helpers ----------------------------------------------------------------
@@ -490,6 +526,67 @@ def _parse_porcelain(raw: bytes) -> list[str]:
     return paths
 
 
+def _parse_ignored(raw: bytes) -> list[str]:
+    """``!!`` entries of ``status --ignored=matching``; folders end with ``/``."""
+    return [
+        _nfc(_decode_path(token[len(IGNORED_ENTRY_PREFIX) :]))
+        for token in _nul_tokens(raw)
+        if token.startswith(IGNORED_ENTRY_PREFIX)
+    ]
+
+
+def _is_ignored(path: str, ignored: Sequence[str]) -> bool:
+    key = _nfc(path)
+    return any(
+        key.startswith(entry) if entry.endswith("/") else key == entry
+        for entry in ignored
+    )
+
+
+def _parse_config_keys(raw: bytes) -> list[str]:
+    """Keys of ``config --list -z --show-scope`` set by the repository itself."""
+    tokens = _nul_tokens(raw)
+    keys: list[str] = []
+    for scope, entry in zip(tokens[0::2], tokens[1::2], strict=False):
+        if scope.decode(UTF8, errors="replace") not in REPOSITORY_CONFIG_SCOPES:
+            continue
+        keys.append(entry.split(b"\n", 1)[0].decode(UTF8, errors="replace"))
+    return keys
+
+
+def unsafe_config_keys_of(keys: Iterable[str]) -> list[str]:
+    """The keys that let the repository run commands (deduplicated, in order)."""
+    return [
+        key for key in dict.fromkeys(keys) if _UNSAFE_CONFIG_KEY.fullmatch(key.lower())
+    ]
+
+
+_TRASH_LOCK = threading.Lock()
+"""Serialises the name choice and the move into ``.trash/`` across the writer and
+the rollback, so two files with one basename never take the same name."""
+
+
+def move_to_trash(vault: Path, source: Path) -> Path:
+    """Move ``source`` to ``.trash/<name>`` or ``<stem> <YYYYMMDD-HHMMSS><ext>``.
+
+    A name already in ``.trash/`` is never replaced: the choice and the rename
+    happen under one lock, and the stamped name gets a counter when taken.
+    """
+    trash = vault / TRASH_DIRNAME
+    with _TRASH_LOCK:
+        os.makedirs(trash, mode=TRASH_DIR_MODE, exist_ok=True)
+        destination = trash / source.name
+        if os.path.lexists(destination):
+            base = f"{source.stem} {now_local().strftime(TRASH_TIME_FORMAT)}"
+            destination = trash / f"{base}{source.suffix}"
+            counter = 2
+            while os.path.lexists(destination):
+                destination = trash / f"{base} {counter}{source.suffix}"
+                counter += 1
+        os.rename(source, destination)
+    return destination
+
+
 def _parse_raw_diff(raw: bytes) -> list[_TreeChange]:
     changes: list[_TreeChange] = []
     tokens = _nul_tokens(raw)
@@ -541,25 +638,32 @@ class RollbackHoldStore:
             return self._load()
 
     def is_held(self, path: str) -> bool:
-        key = _nfc(path)
+        """Compared after NFC and casefold, like the path locks (02 6.3)."""
+        key = _fold(path)
         with self._lock:
-            return any(hold.path == key for hold in self._load())
+            return any(_fold(hold.path) == key for hold in self._load())
 
     def add(self, paths: Iterable[str], batch_id: str) -> None:
-        keys = [_nfc(path) for path in paths]
-        if not keys:
+        """Hold ``paths``; the NFC spelling is stored, one hold per folded path."""
+        added_by_key = {_fold(path): _nfc(path) for path in paths}
+        if not added_by_key:
             return
         created_at = now_local().isoformat(timespec="seconds")
         with self._lock:
-            kept = [hold for hold in self._load() if hold.path not in keys]
-            added = [RollbackHold(key, batch_id, created_at) for key in keys]
+            kept = [
+                hold for hold in self._load() if _fold(hold.path) not in added_by_key
+            ]
+            added = [
+                RollbackHold(path, batch_id, created_at)
+                for path in added_by_key.values()
+            ]
             self._save(kept + added)
 
     def release(self, path: str) -> bool:
-        key = _nfc(path)
+        key = _fold(path)
         with self._lock:
             holds = self._load()
-            kept = [hold for hold in holds if hold.path != key]
+            kept = [hold for hold in holds if _fold(hold.path) != key]
             if len(kept) == len(holds):
                 return False
             self._save(kept)
@@ -633,6 +737,8 @@ class GitSnapshotManager:
         self._timer_lock = threading.Lock()
         self._timer: threading.Timer | None = None
         self._human_pending = False
+        self._config_cache: tuple[tuple[object, ...], list[str]] | None = None
+        self._object_format_name: str | None = None
         self.holds = RollbackHoldStore(self._vault)
 
     # --- git invocation -------------------------------------------------------------
@@ -757,6 +863,7 @@ class GitSnapshotManager:
         """
         with self._queue:
             self._require_adoptable_layout()
+            self._require_safe_config()
             paths = self._dirty_paths_with_app_excludes()
             return AdoptionCheck(clean=not paths, dirty_paths=paths)
 
@@ -821,6 +928,60 @@ class GitSnapshotManager:
         if not self._vault_is_toplevel():
             raise GitAdoptionError("unsupported_layout")
 
+    def _require_safe_config(self) -> None:
+        """Refuse a repository whose own configuration can run commands.
+
+        Runs before the first ``status``: a clean filter already runs there.
+        """
+        try:
+            keys = self.unsafe_config_keys()
+        except GitError as error:
+            raise GitAdoptionError("unsupported_layout") from error
+        if keys:
+            raise GitAdoptionError("adoption_unsafe_git_config", keys=keys)
+
+    # --- repository configuration (api-security-3) -----------------------------------
+
+    def unsafe_config_keys(self) -> list[str]:
+        """Local and worktree configuration keys that make git run commands.
+
+        Read with ``config --list --no-includes``, which runs nothing the
+        repository names. The answer is cached until a config file changes.
+        """
+        with self._queue:
+            signature = self._config_signature()
+            cached = self._config_cache
+            if cached is not None and cached[0] == signature:
+                return list(cached[1])
+            raw = self._git_ok(
+                "config", "--list", "-z", "--show-scope", "--no-includes"
+            ).stdout
+            keys = unsafe_config_keys_of(_parse_config_keys(raw))
+            self._config_cache = (signature, keys)
+            return list(keys)
+
+    def _config_signature(self) -> tuple[object, ...]:
+        signature: list[object] = []
+        for name in CONFIG_FILES:
+            try:
+                info = os.lstat(self._git_dir / name)
+            except OSError:
+                signature.append(None)
+                continue
+            signature.append((info.st_ino, info.st_size, info.st_mtime_ns))
+        return tuple(signature)
+
+    def _has_unsafe_config(self) -> bool | None:
+        """``None`` when the configuration cannot be read."""
+        try:
+            keys = self.unsafe_config_keys()
+        except GitError as error:
+            logger.warning("git config could not be read: %s", error)
+            return None
+        if keys:
+            logger.warning("repository configuration can run commands: %s", keys)
+        return bool(keys)
+
     def _dirty_paths_with_app_excludes(self) -> list[str]:
         tmp_dir = self._state / STATE_TMP_DIRNAME
         tmp_dir.mkdir(parents=True, exist_ok=True)
@@ -845,7 +1006,7 @@ class GitSnapshotManager:
         """Read-only status; never waits for ``index.lock`` and never fetches."""
         with self._queue:
             state = self._current_state(wait_for_lock=False)
-            if state == "unsupported_layout":
+            if state in ("unsupported_layout", "unsafe_config"):
                 return GitStatusInfo(state, None, None, 0, [], None, None)
             dirty = self._git_ok("status", "--porcelain=v1", "-z").stdout
             remotes = self._git_ok("remote").stdout.decode(UTF8, errors="replace")
@@ -871,6 +1032,11 @@ class GitSnapshotManager:
             return "unsupported_layout"
         if not self._vault_is_toplevel():
             return "unsupported_layout"
+        unsafe = self._has_unsafe_config()
+        if unsafe is None:
+            return "unsupported_layout"
+        if unsafe:
+            return "unsafe_config"
         if any((self._git_dir / marker).exists() for marker in OPERATION_MARKERS):
             return "operation_in_progress"
         if self._git("symbolic-ref", "-q", "HEAD").returncode != 0:
@@ -981,10 +1147,58 @@ class GitSnapshotManager:
         ]
         with self._queue:
             try:
-                sha, committed = self._commit_paths(kept, subject, trailers)
+                sha, committed, ignored = self._commit_paths(kept, subject, trailers)
             except GitError as error:
                 raise BatchCommitFailedError(error.code) from error
-        return BatchCommitResult(commit=sha, paths=committed, git_excluded=git_excluded)
+        return BatchCommitResult(
+            commit=sha, paths=committed, git_excluded=[*git_excluded, *ignored]
+        )
+
+    def snapshot_paths(self, paths: Sequence[str], action: str) -> SnapshotInfo | None:
+        """``[agent-snapshot] <action>`` of only those ``paths`` that differ from HEAD.
+
+        Called by an open non-human batch before it writes a path a person
+        changed since the batch's snapshot, so the person's bytes become the
+        parent of the ``[agent]`` commit (02 7.3). Call it inside the batch mutex.
+        """
+        kept, _ = self.split_git_excluded(paths)
+        if not kept:
+            return None
+        subject = PREFIX_AGENT_SNAPSHOT + clean_action(action)
+        with self._queue:
+            try:
+                changed = self._differ_from_head(kept)
+                if not changed:
+                    return None
+                sha, _, _ = self._commit_paths(changed, subject, ())
+                return None if sha is None else self._snapshot_info(sha)
+            except GitError as error:
+                raise SnapshotFailedError(error.code) from error
+
+    def _differ_from_head(self, paths: Sequence[str]) -> list[str]:
+        """Paths whose file (or its absence) is not what HEAD holds."""
+        object_format = self._object_format()
+        query = "".join(f"HEAD:{path}\n" for path in paths).encode(
+            UTF8, "surrogateescape"
+        )
+        raw = self._git_ok("cat-file", "--batch-check", stdin=query).stdout
+        lines = raw.decode(UTF8, errors="replace").splitlines()
+        changed: list[str] = []
+        for path, line in zip(paths, lines, strict=False):
+            found = _BLOB_CHECK_LINE.fullmatch(line)
+            in_head = found.group(1) if found is not None else None
+            if self._worktree_blob(path, object_format) != in_head:
+                changed.append(path)
+        return changed
+
+    def _object_format(self) -> str:
+        """``sha1`` or ``sha256``; fixed when the repository was created."""
+        if self._object_format_name is None:
+            name = self._text("rev-parse", "--show-object-format")
+            if name is None:
+                return DEFAULT_OBJECT_FORMAT
+            self._object_format_name = name
+        return self._object_format_name
 
     def commit_human_edits(self) -> SnapshotInfo | None:
         """``[human] edits (<n> files)`` of the whole tree; ``None`` when clean."""
@@ -1018,31 +1232,56 @@ class GitSnapshotManager:
 
     def _commit_paths(
         self, paths: Sequence[str], subject: str, trailers: Sequence[tuple[str, str]]
-    ) -> tuple[str | None, list[str]]:
+    ) -> tuple[str | None, list[str], list[str]]:
+        """Commit ``paths`` only; returns (sha, committed, ignored by the user).
+
+        Paths the user's own ignore rules match are left out before ``add``:
+        one ignored path would fail the whole ``add`` (writer-rollback-2).
+        """
         self._require_ok_state()
+        ignored_entries = self._ignored_entries()
+        ignored = [path for path in paths if _is_ignored(path, ignored_entries)]
+        candidates = [path for path in paths if path not in ignored]
+        if not candidates:
+            return None, [], ignored
         pathspec_args = ("--pathspec-from-file=-", "--pathspec-file-nul")
         self._git_ok(
-            "add", "-A", *pathspec_args, stdin=_pathspec_stdin(paths), write=True
+            "add", "-A", *pathspec_args, stdin=_pathspec_stdin(candidates), write=True
         )
         staged = {_nfc(path) for path in self._staged_paths()}
-        changed = [path for path in paths if _nfc(path) in staged]
+        changed = [path for path in candidates if _nfc(path) in staged]
         if not changed:
-            return None, []
+            return None, [], ignored
+        message = ["-m", subject]
+        if trailers:
+            message += ["-m", _trailer_block(trailers)]
         self._git_ok(
             "commit",
             "-q",
             "--no-verify",
             "--only",
             *pathspec_args,
-            "-m",
-            subject,
-            "-m",
-            _trailer_block(trailers),
+            *message,
             stdin=_pathspec_stdin(changed),
             write=True,
             commit_time=True,
         )
-        return self._require_head(), changed
+        return self._require_head(), changed, ignored
+
+    def _ignored_entries(self) -> list[str]:
+        """What the repository's ignore rules match now, from one whole-tree status.
+
+        ``check-ignore`` does not work under ``GIT_LITERAL_PATHSPECS`` and
+        ``status`` takes no ``--pathspec-from-file``, hence the whole tree.
+        """
+        raw = self._git_ok(
+            "status",
+            "--porcelain=v1",
+            "-z",
+            "--ignored=matching",
+            "--untracked-files=all",
+        ).stdout
+        return _parse_ignored(raw)
 
     # --- human idle timer ------------------------------------------------------------
 
@@ -1239,19 +1478,27 @@ class GitSnapshotManager:
         )
 
     def rollback(
-        self, batch_id: str, *, rollback_batch_id: str | None = None
+        self,
+        batch_id: str,
+        *,
+        rollback_batch_id: str | None = None,
+        restorable: Collection[str] | None = None,
     ) -> RollbackResult:
         """Undo one ``[agent]`` batch with a new ``[rollback]`` commit (docs 02 7.4).
 
         Files changed after the batch are left alone and reported as conflicts;
         files the batch created go to ``.trash/``. The restored paths get a
-        rollback hold. Call it inside the writer's batch mutex.
+        rollback hold. Call it inside the writer's batch mutex. ``restorable``
+        is the set of NFC paths the caller authorized; a re-planned revert of
+        any other path is left alone as ``modified_after_batch``.
         """
         with self._queue:
             record = self._find_rollback_target(batch_id)
             own_batch_id = rollback_batch_id or new_batch_id()
             self.snapshot(f"rollback {batch_id}")
             plan = self._plan_rollback(record.sha)
+            if restorable is not None:
+                plan = _limit_plan(plan, restorable)
             for change in plan.revert:
                 self._revert_change(change)
             reverted = [change.path for change in plan.revert]
@@ -1295,7 +1542,7 @@ class GitSnapshotManager:
             "-z",
             sha,
         ).stdout
-        object_format = self._text("rev-parse", "--show-object-format") or "sha1"
+        object_format = self._object_format()
         plan = _RollbackPlan(revert=[], skipped=[], conflicts=[])
         for change in _parse_raw_diff(raw):
             current = self._worktree_blob(change.path, object_format)
@@ -1366,20 +1613,7 @@ class GitSnapshotManager:
         atomic_replace(self._vault / change.path, data)
 
     def _move_to_trash(self, path: str) -> Path:
-        source = self._vault / path
-        trash = self._vault / TRASH_DIRNAME
-        trash.mkdir(parents=True, exist_ok=True)
-        destination = trash / source.name
-        if os.path.lexists(destination):
-            stamp = now_local().strftime(TRASH_TIME_FORMAT)
-            base = f"{source.stem} {stamp}"
-            destination = trash / f"{base}{source.suffix}"
-            counter = 2
-            while os.path.lexists(destination):
-                destination = trash / f"{base} {counter}{source.suffix}"
-                counter += 1
-        os.rename(source, destination)
-        return destination
+        return move_to_trash(self._vault, self._vault / path)
 
     def _commit_rollback(
         self,
@@ -1401,7 +1635,21 @@ class GitSnapshotManager:
             (TRAILER_CONFLICTS, str(conflict_count)),
         ]
         try:
-            sha, _ = self._commit_paths(paths, subject, trailers)
+            sha, _, _ = self._commit_paths(paths, subject, trailers)
         except GitError as error:
             raise BatchCommitFailedError(error.code) from error
         return sha
+
+
+def _limit_plan(plan: _RollbackPlan, restorable: Collection[str]) -> _RollbackPlan:
+    """Keep only the reverts the caller authorized; the rest become conflicts."""
+    allowed = {_nfc(path) for path in restorable}
+    kept = [change for change in plan.revert if _nfc(change.path) in allowed]
+    refused = [
+        RollbackIssue(change.path, "modified_after_batch")
+        for change in plan.revert
+        if _nfc(change.path) not in allowed
+    ]
+    return _RollbackPlan(
+        revert=kept, skipped=plan.skipped, conflicts=[*plan.conflicts, *refused]
+    )

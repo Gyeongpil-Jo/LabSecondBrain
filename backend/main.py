@@ -30,6 +30,7 @@ from typing import Final
 
 from fastapi import APIRouter, Depends, FastAPI
 from starlette.concurrency import run_in_threadpool
+from uvicorn.logging import DefaultFormatter
 
 from backend.api import (
     approvals,
@@ -77,6 +78,8 @@ logger = logging.getLogger(__name__)
 APP_TITLE: Final = "Lab Second Brain"
 FRONTEND_DIST: Final = REPO_ROOT / "frontend" / "dist"
 MASKED_LOGGERS: Final = ("", "uvicorn", "uvicorn.error", "uvicorn.access")
+APP_LOGGER: Final = "backend"
+APP_LOG_FORMAT: Final = "%(levelprefix)s %(name)s: %(message)s"
 STATUS_CHECK_INTERVAL_S: Final = ws.STATUS_CHECK_INTERVAL_S
 INDEX_WAIT_SLICE_S: Final = 1.0
 
@@ -115,11 +118,30 @@ VAULT_ROUTERS: Final[tuple[APIRouter, ...]] = (
 
 
 def install_key_masking() -> None:
-    """Attach ``ApiKeyMaskingFilter`` to the handlers of the app loggers, once."""
-    for name in MASKED_LOGGERS:
+    """Make every app log line pass ``ApiKeyMaskingFilter`` (04 ch. 6), once.
+
+    uvicorn's logging config gives the root logger no handler, so records of the
+    ``backend`` loggers would end in ``logging.lastResort``, which has no filter
+    and drops INFO. When neither root nor ``backend`` has a handler, ``backend``
+    gets a stderr handler at INFO in uvicorn's format. Then every handler of the
+    listed loggers gets the filter.
+    """
+    app_logger = logging.getLogger(APP_LOGGER)
+    if not logging.getLogger().handlers and not app_logger.handlers:
+        app_logger.addHandler(_app_log_handler())
+        if app_logger.level == logging.NOTSET:
+            app_logger.setLevel(logging.INFO)
+    for name in (*MASKED_LOGGERS, APP_LOGGER):
         for handler in logging.getLogger(name).handlers:
             if not any(isinstance(f, ApiKeyMaskingFilter) for f in handler.filters):
                 handler.addFilter(ApiKeyMaskingFilter())
+
+
+def _app_log_handler() -> logging.Handler:
+    handler = logging.StreamHandler()
+    handler.setLevel(logging.INFO)
+    handler.setFormatter(DefaultFormatter(APP_LOG_FORMAT))
+    return handler
 
 
 # --- lifecycle services ---------------------------------------------------------------

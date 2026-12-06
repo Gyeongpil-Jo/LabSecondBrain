@@ -20,7 +20,6 @@ from collections.abc import Collection, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import asdict, dataclass
 from datetime import datetime
-from pathlib import Path
 from typing import Annotated, Final, Literal
 
 from fastapi import APIRouter, Depends, Query, Response
@@ -75,6 +74,7 @@ from backend.core.profile_model import (
 from backend.core.profile_registry import ProfileRegistry
 from backend.core.vault_state import PendingNotFoundError
 from backend.core.vault_writer import WriteConflictError, WriteResult
+from backend.workers.knowledge_views import related_slide_dicts
 
 router = APIRouter(prefix="/api", tags=["notes"])
 
@@ -82,7 +82,6 @@ NOTE_EXT: Final = ".md"
 CANVAS_EXT: Final = ".canvas"
 NOTE_EXTS: Final = frozenset({NOTE_EXT})
 TRASHABLE_EXTS: Final = frozenset({NOTE_EXT, CANVAS_EXT})
-TRASH_DIRNAME: Final = ".trash"
 SEPARATOR: Final = "/"
 LIST_SEPARATOR: Final = ","
 UTF16: Final = "utf-16-le"
@@ -93,6 +92,7 @@ DEFAULT_TREE_KINDS: Final = "md,canvas"
 SEARCH_QUERY_MAX_CHARS: Final = 200
 SEARCH_DEFAULT_LIMIT: Final = 20
 SEARCH_MAX_LIMIT: Final = 100
+SEARCH_MAX_OFFSET: Final = 1_000_000
 NAMES_DEFAULT_LIMIT: Final = 20
 NAMES_MAX_LIMIT: Final = 50
 STATUS_KEY: Final = "status"
@@ -734,26 +734,6 @@ def create_note(
     return saved.payload | {"filled_keys": list(result.filled_keys)}
 
 
-def _listing(folder: Path) -> frozenset[str]:
-    try:
-        return frozenset(os.listdir(folder))
-    except (FileNotFoundError, NotADirectoryError):
-        return frozenset()
-
-
-def _trashed_name(folder: Path, before: frozenset[str], sha256: str | None) -> str:
-    """The name ``trash`` gave the file: the new entry of ``.trash/`` with its bytes."""
-    added = sorted(_listing(folder) - before)
-    for name in added:
-        try:
-            data = (folder / name).read_bytes()
-        except OSError:
-            continue
-        if hashlib.sha256(data).hexdigest() == sha256:
-            return to_nfc(name)
-    return to_nfc(added[0]) if added else ""
-
-
 @router.post("/notes/trash")
 def trash_note(
     body: TrashBody,
@@ -764,16 +744,12 @@ def trash_note(
 ) -> dict[str, object]:
     """Move a ``.md`` or ``.canvas`` to ``.trash/`` (D-30); there is no restore."""
     require_ext(body.path, TRASHABLE_EXTS, BODY_LOC, _writable_exts(ctx))
-    trash_folder = writer.root / TRASH_DIRNAME
-    before = _listing(trash_folder)
     with current_on_conflict(ctx):
         with writer.batch(
             source.origin, source.origin_detail, f"trash {body.path}"
         ) as batch:
             result = batch.trash(body.path, if_match=expected)
-    name = _trashed_name(trash_folder, before, result.before_sha256)
-    trashed = name or result.path.rsplit(SEPARATOR, 1)[-1]
-    return {"path": result.path, "trashed_to": f"{TRASH_DIRNAME}{SEPARATOR}{trashed}"}
+    return {"path": result.path, "trashed_to": result.trashed_to}
 
 
 # --- search, names, links, resolve ----------------------------------------------------
@@ -787,7 +763,7 @@ def search_notes(
     types: str | None = None,
     folder: str | None = None,
     limit: Annotated[int, Query(ge=1, le=SEARCH_MAX_LIMIT)] = SEARCH_DEFAULT_LIMIT,
-    offset: Annotated[int, Query(ge=0)] = 0,
+    offset: Annotated[int, Query(ge=0, le=SEARCH_MAX_OFFSET)] = 0,
 ) -> dict[str, object]:
     """Full-text search (02 9.4) as a paged list (05 1.4)."""
     result = indexer.search(
@@ -859,10 +835,13 @@ def resolve_link(
 
 
 @router.get("/notes/related-slides")
-def related_slides(path: PathQuery, ctx: ReadyCtx) -> dict[str, object]:
-    """Empty until the PPT importer and linker of Step 3 write their notes."""
-    resolve_for_read(ctx, path)
-    return {"items": []}
+def related_slides(
+    path: PathQuery, ctx: ReadyCtx, indexer: IndexerDep
+) -> dict[str, object]:
+    """Slides of decks targeting the note and slides linked to it (03 5.6)."""
+    resolved = resolve_for_read(ctx, path)
+    items = related_slide_dicts(indexer, vault_path_config(ctx), resolved.rel)
+    return {"items": list(items)}
 
 
 @router.get("/notes/lineage-summary")

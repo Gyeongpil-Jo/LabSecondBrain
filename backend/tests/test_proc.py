@@ -3,6 +3,7 @@
 import json
 import os
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -13,7 +14,9 @@ from backend.core.proc import (
     ToolResult,
     ToolTimeoutError,
     ToolUnavailableError,
+    end_tool_process_groups,
     run_tool,
+    running_tool_groups,
 )
 
 PROCESS_GONE_WAIT_S = 5.0
@@ -232,3 +235,100 @@ def test_run_tool_non_executable_file_raises_tool_unavailable(tmp_path: Path) ->
 def test_run_tool_empty_argv_raises_value_error() -> None:
     with pytest.raises(ValueError):
         run_tool([], timeout_s=5)
+
+
+# --- ending running tool groups (03 1.3, 1.4) -------------------------------------
+
+GROUP_WAIT_S = 5.0
+
+
+def _start_sleeping_tool(
+    pid_file: Path, *, ignore_sigterm: bool = False
+) -> tuple[threading.Thread, list[ToolResult]]:
+    """Run a tool with a grandchild in a thread; both pids go to ``pid_file``."""
+    guard = (
+        "import signal; signal.signal(signal.SIGTERM, signal.SIG_IGN); "
+        if ignore_sigterm
+        else ""
+    )
+    grandchild = f"{guard}import time; time.sleep(60)"
+    code = (
+        f"{guard}import os, pathlib, subprocess, sys, time\n"
+        f"child = subprocess.Popen([sys.executable, '-c', {grandchild!r}])\n"
+        "time.sleep(0.3)\n"
+        "pathlib.Path(sys.argv[1]).write_text(f'{os.getpid()} {child.pid}')\n"
+        "time.sleep(60)\n"
+    )
+    results: list[ToolResult] = []
+
+    def run() -> None:
+        results.append(run_tool(_python(code, str(pid_file)), timeout_s=60))
+
+    thread = threading.Thread(target=run, daemon=True)
+    thread.start()
+    return thread, results
+
+
+def _read_pids(pid_file: Path) -> list[int]:
+    deadline = time.monotonic() + PID_FILE_WAIT_S
+    while time.monotonic() < deadline:
+        text = pid_file.read_text() if pid_file.exists() else ""
+        if len(text.split()) == 2:
+            return [int(value) for value in text.split()]
+        time.sleep(POLL_INTERVAL_S)
+    raise AssertionError("tool pids were never written")
+
+
+def test_end_tool_process_groups_terminates_running_tools_and_children(
+    tmp_path: Path,
+) -> None:
+    pid_file = tmp_path / "pids"
+    thread, results = _start_sleeping_tool(pid_file)
+    pids = _read_pids(pid_file)
+
+    ended = end_tool_process_groups()
+
+    assert ended == 1
+    assert all(_wait_until_gone(pid) for pid in pids)
+    thread.join(GROUP_WAIT_S)
+    assert not thread.is_alive()
+    assert results[0].returncode != 0
+    assert running_tool_groups() == frozenset()
+
+
+def test_end_tool_process_groups_kills_group_that_ignores_sigterm(
+    tmp_path: Path,
+) -> None:
+    pid_file = tmp_path / "pids"
+    thread, _results = _start_sleeping_tool(pid_file, ignore_sigterm=True)
+    pids = _read_pids(pid_file)
+
+    end_tool_process_groups(grace_s=0.3)
+
+    assert all(_wait_until_gone(pid) for pid in pids)
+    thread.join(GROUP_WAIT_S)
+    assert not thread.is_alive()
+
+
+def test_end_tool_process_groups_of_one_thread_leaves_other_tools_running(
+    tmp_path: Path,
+) -> None:
+    pid_file = tmp_path / "pids"
+    thread, _results = _start_sleeping_tool(pid_file)
+    pids = _read_pids(pid_file)
+
+    ended = end_tool_process_groups(thread_id=threading.get_ident())
+
+    assert ended == 0
+    assert all(_process_exists(pid) for pid in pids)
+    assert len(running_tool_groups()) == 1
+    assert end_tool_process_groups(thread_id=thread.ident) == 1
+    assert all(_wait_until_gone(pid) for pid in pids)
+    thread.join(GROUP_WAIT_S)
+
+
+def test_finished_tool_leaves_no_running_group() -> None:
+    run_tool(_python("pass"), timeout_s=10)
+
+    assert running_tool_groups() == frozenset()
+    assert end_tool_process_groups() == 0

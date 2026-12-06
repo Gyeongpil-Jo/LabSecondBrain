@@ -16,6 +16,7 @@ from pathlib import Path
 import pytest
 
 from backend.app_context import AppContext
+from backend.core import note_creation
 from backend.core.note_creation import (
     UNCERTAIN,
     FormNotFoundError,
@@ -39,6 +40,7 @@ TODAY = "2026-10-06"
 LIVE_DEVICE = "G-SQ-001"
 DEAD_DEVICE = "G-JJ-003"
 ACTIVE_COOLDOWN = "CD-261101-01"
+MEASUREMENT_FORM = FormRef("entity", "measurement")
 
 # One Quick-Capture submission per entity: (name for name-input forms, values).
 # Only name tokens and names are given; every other field stays empty.
@@ -351,6 +353,56 @@ def test_link_to_note_of_other_type_is_unknown_link_target(
         _creator(app_ctx).preview(
             _entity("measurement", {"technique": "PL", "sample": "STK-A"})
         )
+
+
+# --- lookups past the row limit (review queries-index-9) ------------------------------
+
+SMALL_ROW_LIMIT = 10
+EXTRA_SAMPLES = 20
+
+
+def _many_samples(ctx: AppContext) -> list[str]:
+    """Index ``EXTRA_SAMPLES`` sample notes with several properties each."""
+    vault = ctx.vault_state.vault_path
+    names = [f"S-261007-{number:02d}" for number in range(1, EXTRA_SAMPLES + 1)]
+    for name in names:
+        (vault / "10_Samples" / f"{name}.md").write_text(
+            '---\ntype: sample\ndate: "2026-10-07"\nsubstrate: "SiO2"\n'
+            'projects:\n  - "[[P1]]"\n  - "[[P2]]"\n  - "[[P3]]"\n---\n',
+            encoding="utf-8",
+        )
+    assert ctx.indexer is not None
+    ctx.indexer.reconcile()
+    return names
+
+
+def test_link_name_target_past_row_limit_is_accepted(
+    app_ctx: AppContext, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    last = _many_samples(app_ctx)[-1]
+    monkeypatch.setattr(note_creation, "NOTE_QUERY_MAX_ROWS", SMALL_ROW_LIMIT)
+
+    preview = _creator(app_ctx).preview(
+        _entity("measurement", {"technique": "PL", "sample": last})
+    )
+
+    assert f"[[{last}]]" in preview.text
+
+
+def test_link_candidates_truncated_result_is_not_silent(
+    app_ctx: AppContext, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    names = _many_samples(app_ctx)
+    creator = _creator(app_ctx)
+    expected = {
+        o.name for o in creator.link_options(MEASUREMENT_FORM, "sample", {}).options
+    }
+    monkeypatch.setattr(note_creation, "NOTE_QUERY_MAX_ROWS", SMALL_ROW_LIMIT)
+
+    options = creator.link_options(MEASUREMENT_FORM, "sample", {}).options
+
+    assert {option.name for option in options} == expected
+    assert set(names) <= expected
 
 
 def test_name_against_id_pattern_is_name_pattern_mismatch(

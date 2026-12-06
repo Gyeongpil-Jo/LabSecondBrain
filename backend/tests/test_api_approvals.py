@@ -1,0 +1,489 @@
+"""The approval queue routes (docs 05 3.6) with the real linker and supervisor."""
+
+from __future__ import annotations
+
+import dataclasses
+import unicodedata
+from collections.abc import Iterator
+from typing import TYPE_CHECKING, Any, Final
+
+import pytest
+
+from backend.app_context import AppContext
+from backend.core import notifications
+from backend.core.guardrails import WriteOrigin
+from backend.core.note_file import parse_note
+from backend.core.ppt_format import read_candidate
+from backend.main import create_app
+from backend.settings import Settings
+from backend.tests.claude_fakes import FakeClaudeTransport
+from backend.tests.conftest import (
+    INDEX_READY_TIMEOUT_S,
+    ApiTestClient,
+    open_api_client,
+)
+from backend.tests.test_knowledge_linker import (
+    CONTENT_B,
+    IMPORT_PATH,
+    KNOWLEDGE_PATH,
+    MAGIC_SLIDE,
+    RAMAN_SLIDE,
+    SOURCE,
+    SOURCE_SHA_B,
+    add_candidate,
+    answer,
+    candidate,
+    candidate_files,
+    disk,
+    enable_claude,
+    entries,
+    sha_of,
+    write_deck,
+)
+from backend.tests.worker_fakes import wait_for_job
+from backend.workers import knowledge_linker
+from backend.workers import supervisor as supervisor_module
+from backend.workers.jobs import JOBS, Job
+from backend.workers.supervisor import SUPERVISOR
+
+if TYPE_CHECKING:
+    import httpx2 as httpx
+
+LIST: Final = "/api/approvals"
+DETAIL: Final = "/api/approvals/detail"
+DECIDE: Final = "/api/approvals/decide"
+SUGGEST: Final = "/api/approvals/suggest"
+UNLINK: Final = "/api/approvals/unlink"
+STALE_SHA: Final = "0" * 64
+CANDIDATE_KEYS: Final = {
+    "path",
+    "sha256",
+    "decision",
+    "link_method",
+    "slide_number",
+    "evidence_sentence",
+    "target_note",
+    "reason",
+    "confidence",
+    "invalidated",
+    "slide_hash",
+    "source_path",
+    "source_sha256",
+    "content_hash",
+    "target",
+    "slide_image_path",
+    "import_path",
+}
+DETAIL_KEYS: Final = CANDIDATE_KEYS | {
+    "slide_text",
+    "evidence_span",
+    "target_excerpt",
+    "target_sha256",
+}
+MAGIC_CONCEPT: Final = "50_Concepts/Magic angle.md"
+
+
+# --- fixtures and helpers -----------------------------------------------------------
+
+
+@pytest.fixture
+def client(app_settings: Settings) -> Iterator[ApiTestClient]:
+    """The app with notifications, the supervisor and the knowledge linker."""
+    installers = [
+        notifications.install,
+        supervisor_module.install,
+        knowledge_linker.install,
+    ]
+    app = create_app(app_settings, service_installers=installers)
+    with open_api_client(app) as api:
+        assert api.ctx.wait_index_ready(INDEX_READY_TIMEOUT_S)
+        idle(api)
+        yield api
+
+
+def ctx_of(client: ApiTestClient) -> AppContext:
+    return client.ctx
+
+
+def idle(client: ApiTestClient) -> None:
+    supervisor = client.ctx.services.get(SUPERVISOR)
+    assert supervisor.wait_idle(INDEX_READY_TIMEOUT_S)
+
+
+def finish(client: ApiTestClient, job: dict[str, Any] | None) -> dict[str, Any]:
+    """Wait for a job a route queued; return its final handle as a dict."""
+    assert job is not None
+    jobs = client.ctx.services.get(JOBS)
+    return wait_for_job(jobs, str(job["id"]), INDEX_READY_TIMEOUT_S).to_dict()
+
+
+def sync_all(client: ApiTestClient) -> None:
+    supervisor = client.ctx.services.get(SUPERVISOR)
+    supervisor.submit(Job("knowledge_sync", "", WriteOrigin.AGENT))
+    idle(client)
+
+
+def code(response: httpx.Response) -> str:
+    return str(response.json()["error"]["code"])
+
+
+def etag(sha: str) -> dict[str, str]:
+    return {"If-Match": f'"{sha}"'}
+
+
+def decide(client: ApiTestClient, path: str, decision: str) -> httpx.Response:
+    sha = sha_of(client.ctx, path)
+    body = {"path": path, "decision": decision}
+    return client.post(DECIDE, json=body, headers=etag(sha))
+
+
+# --- list ---------------------------------------------------------------------------
+
+
+def test_list_defaults_to_pending_and_counts_invalidated_apart(
+    client: ApiTestClient,
+) -> None:
+    ctx = ctx_of(client)
+    write_deck(ctx, [MAGIC_SLIDE, RAMAN_SLIDE])
+    pending = add_candidate(
+        ctx, candidate(2, RAMAN_SLIDE, "Raman 2D band", text=RAMAN_SLIDE)
+    )
+    stale = add_candidate(ctx, candidate(1, MAGIC_SLIDE, "Magic angle", text="old"))
+    approved = add_candidate(
+        ctx,
+        candidate(1, "twisted bilayer graphene", "Raman 2D band"),
+        decision="approved",
+    )
+    sync_all(client)
+
+    response = client.get(LIST)
+
+    assert response.status_code == 200
+    body = response.json()
+    assert set(body) == {"items", "total", "limit", "offset", "counts"}
+    assert [item["path"] for item in body["items"]] == [pending]
+    assert set(body["items"][0]) == CANDIDATE_KEYS
+    assert body["counts"] == {
+        "pending": 1,
+        "invalidated": 1,
+        "approved": 1,
+        "rejected": 0,
+    }
+    with_stale = client.get(LIST, params={"invalidated": "true"}).json()["items"]
+    assert {item["path"] for item in with_stale} == {pending, stale}
+    every = client.get(LIST, params={"decision": "all", "invalidated": "true"}).json()
+    assert {item["path"] for item in every["items"]} == {pending, stale, approved}
+
+
+def test_list_filters_by_q_and_method_and_sorts_by_confidence(
+    client: ApiTestClient,
+) -> None:
+    ctx = ctx_of(client)
+    write_deck(ctx, [MAGIC_SLIDE, RAMAN_SLIDE])
+    low = add_candidate(
+        ctx, candidate(2, RAMAN_SLIDE, "Raman 2D band", text=RAMAN_SLIDE)
+    )
+    high_record = candidate(1, MAGIC_SLIDE, "Magic angle")
+    high = add_candidate(ctx, dataclasses.replace(high_record, confidence=0.95))
+
+    ordered = client.get(LIST).json()["items"]
+    found = client.get(LIST, params={"q": "magic ANGLE"}).json()["items"]
+    none = client.get(LIST, params={"link_method": "explicit_link"}).json()["items"]
+    other_deck = client.get(LIST, params={"source_path": "x.pptx"}).json()
+
+    assert [item["path"] for item in ordered] == [high, low]
+    assert [item["path"] for item in found] == [high]
+    assert none == []
+    assert other_deck["total"] == 0
+    assert ordered[0]["target"] == {
+        "name": "Magic angle",
+        "path": MAGIC_CONCEPT,
+        "title": "Magic angle",
+        "type": "concept",
+    }
+    assert ordered[0]["import_path"] == IMPORT_PATH
+
+
+def test_list_with_bad_query_returns_422(client: ApiTestClient) -> None:
+    response = client.get(LIST, params={"decision": "maybe"})
+
+    assert response.status_code == 422
+    assert code(response) == "validation_error"
+
+
+# --- detail -------------------------------------------------------------------------
+
+
+def test_detail_returns_nfc_slide_text_and_code_point_span(
+    client: ApiTestClient,
+) -> None:
+    ctx = ctx_of(client)
+    slide = unicodedata.normalize("NFD", "🙂 그래핀 시료에서 평평한 띠가 보인다.")
+    write_deck(ctx, [slide])
+    evidence = "평평한 띠가 보인다."
+    path = add_candidate(ctx, candidate(1, evidence, "Magic angle", text=slide))
+
+    response = client.get(DETAIL, params={"path": path})
+
+    assert response.status_code == 200
+    detail = response.json()
+    assert set(detail) == DETAIL_KEYS
+    text = unicodedata.normalize("NFC", slide)
+    assert detail["slide_text"] == text
+    start = text.index(evidence)
+    assert detail["evidence_span"] == [start, start + len(evidence)]
+    concept_body = parse_note(disk(ctx, MAGIC_CONCEPT)).body
+    assert detail["target_excerpt"] == concept_body[:1200]
+    assert detail["target_sha256"] == sha_of(ctx, MAGIC_CONCEPT)
+
+
+def test_detail_of_note_that_is_not_a_candidate_returns_422(
+    client: ApiTestClient,
+) -> None:
+    response = client.get(DETAIL, params={"path": MAGIC_CONCEPT})
+
+    assert response.status_code == 422
+    assert code(response) == "validation_error"
+
+
+# --- decide -------------------------------------------------------------------------
+
+
+def test_decide_approve_reject_approve_regenerates_knowledge_note(
+    client: ApiTestClient,
+) -> None:
+    ctx = ctx_of(client)
+    write_deck(ctx, [MAGIC_SLIDE])
+    path = add_candidate(ctx, candidate(1, MAGIC_SLIDE, "Magic angle"))
+    name = path.rsplit("/", 1)[-1].removesuffix(".md")
+    linked = [(1, "Magic angle", "llm_inferred", name, False)]
+
+    approved = decide(client, path, "approved")
+    assert approved.status_code == 200
+    assert approved.json()["candidate"]["decision"] == "approved"
+    assert finish(client, approved.json()["sync"])["state"] == "succeeded"
+    assert entries(ctx) == linked
+
+    rejected = decide(client, path, "rejected")
+    assert rejected.status_code == 200
+    finish(client, rejected.json()["sync"])
+    assert entries(ctx) == []
+
+    again = decide(client, path, "approved")
+    finish(client, again.json()["sync"])
+    assert entries(ctx) == linked
+    assert read_candidate(disk(ctx, path)).decision == "approved"
+
+
+def test_decide_patches_only_the_decision_line(client: ApiTestClient) -> None:
+    ctx = ctx_of(client)
+    write_deck(ctx, [MAGIC_SLIDE])
+    path = add_candidate(ctx, candidate(1, MAGIC_SLIDE, "Magic angle"))
+    before = disk(ctx, path).splitlines()
+
+    response = decide(client, path, "rejected")
+
+    after = disk(ctx, path).splitlines()
+    assert response.status_code == 200
+    changed = [(old, new) for old, new in zip(before, after, strict=True) if old != new]
+    assert len(changed) == 1
+    assert changed[0][0].startswith("decision:")
+    assert changed[0][1].startswith("decision:")
+
+
+def test_decide_without_if_match_returns_428(client: ApiTestClient) -> None:
+    ctx = ctx_of(client)
+    write_deck(ctx, [MAGIC_SLIDE])
+    path = add_candidate(ctx, candidate(1, MAGIC_SLIDE, "Magic angle"))
+
+    response = client.post(DECIDE, json={"path": path, "decision": "approved"})
+
+    assert response.status_code == 428
+
+
+def test_decide_with_stale_if_match_returns_409_write_conflict(
+    client: ApiTestClient,
+) -> None:
+    ctx = ctx_of(client)
+    write_deck(ctx, [MAGIC_SLIDE])
+    path = add_candidate(ctx, candidate(1, MAGIC_SLIDE, "Magic angle"))
+
+    response = client.post(
+        DECIDE, json={"path": path, "decision": "approved"}, headers=etag(STALE_SHA)
+    )
+
+    assert response.status_code == 409
+    assert code(response) == "write_conflict"
+    assert read_candidate(disk(ctx, path)).decision == "pending"
+
+
+def test_decide_approve_without_evidence_returns_409_but_reject_is_accepted(
+    client: ApiTestClient,
+) -> None:
+    ctx = ctx_of(client)
+    write_deck(ctx, [MAGIC_SLIDE])
+    path = add_candidate(ctx, candidate(1, MAGIC_SLIDE, "Magic angle"))
+    write_deck(
+        ctx,
+        ["Entirely new words for this slide."],
+        content_hash=CONTENT_B,
+        source_sha=SOURCE_SHA_B,
+    )
+
+    refused = decide(client, path, "approved")
+    rejected = decide(client, path, "rejected")
+
+    assert refused.status_code == 409
+    assert code(refused) == "evidence_not_found"
+    assert rejected.status_code == 200
+    assert read_candidate(disk(ctx, path)).decision == "rejected"
+
+
+# --- re-import ----------------------------------------------------------------------
+
+
+def test_reimport_changing_slide_invalidates_its_pending_candidates(
+    client: ApiTestClient,
+) -> None:
+    ctx = ctx_of(client)
+    write_deck(ctx, [MAGIC_SLIDE, RAMAN_SLIDE])
+    first = add_candidate(ctx, candidate(1, MAGIC_SLIDE, "Magic angle"))
+    second = add_candidate(
+        ctx, candidate(2, RAMAN_SLIDE, "Raman 2D band", text=RAMAN_SLIDE)
+    )
+    sync_all(client)
+
+    write_deck(
+        ctx,
+        ["A new first slide.", RAMAN_SLIDE],
+        content_hash=CONTENT_B,
+        source_sha=SOURCE_SHA_B,
+    )
+    sync_all(client)
+
+    body = client.get(LIST).json()
+    assert [item["path"] for item in body["items"]] == [second]
+    assert body["counts"]["invalidated"] == 1
+    assert read_candidate(disk(ctx, first)).invalidated is True
+
+
+# --- suggest ------------------------------------------------------------------------
+
+
+def test_suggest_without_claude_returns_409_and_queues_nothing(
+    client: ApiTestClient,
+) -> None:
+    write_deck(ctx_of(client), [MAGIC_SLIDE])
+
+    response = client.post(SUGGEST, json={"source_path": SOURCE})
+
+    assert response.status_code == 409
+    assert code(response) == "claude_disabled"
+
+
+def test_suggest_unknown_deck_returns_404(client: ApiTestClient) -> None:
+    response = client.post(SUGGEST, json={"source_path": "none.pptx"})
+
+    assert response.status_code == 404
+    assert code(response) == "deck_not_found"
+
+
+def test_suggest_without_supervisor_returns_503_workers_unavailable(
+    app_settings: Settings,
+) -> None:
+    app = create_app(app_settings, service_installers=[knowledge_linker.install])
+    with open_api_client(app) as api:
+        assert api.ctx.wait_index_ready(INDEX_READY_TIMEOUT_S)
+        write_deck(api.ctx, [MAGIC_SLIDE])
+        enable_claude(api.ctx, FakeClaudeTransport([]))
+
+        response = api.post(SUGGEST, json={"source_path": SOURCE})
+
+    assert response.status_code == 503
+    assert code(response) == "workers_unavailable"
+
+
+def test_suggest_queues_track_b_that_writes_pending_candidate(
+    client: ApiTestClient,
+) -> None:
+    ctx = ctx_of(client)
+    write_deck(ctx, [MAGIC_SLIDE])
+    enable_claude(
+        ctx, FakeClaudeTransport([answer((1, MAGIC_SLIDE, "Magic angle", 0.8))])
+    )
+
+    response = client.post(SUGGEST, json={"source_path": SOURCE})
+
+    assert response.status_code == 202
+    done = finish(client, response.json()["job"])
+    assert done["state"] == "succeeded"
+    assert done["result"] == {"track_b": "done", "created": 1}
+    [path] = candidate_files(ctx)
+    assert read_candidate(disk(ctx, path)).decision == "pending"
+    assert ctx.audit is not None
+    [record] = [r for r in ctx.audit.tail() if r.path == path and r.op == "create"]
+    assert (record.origin, record.origin_detail) == ("human_triggered", "llm:track_b")
+
+
+# --- unlink -------------------------------------------------------------------------
+
+
+def test_unlink_writes_rejected_candidate_and_sync_drops_link(
+    client: ApiTestClient,
+) -> None:
+    ctx = ctx_of(client)
+    write_deck(ctx, ["Compare with [[Magic angle]] results."])
+    sync_all(client)
+    assert len(entries(ctx)) == 1
+    body = {"import_path": IMPORT_PATH, "slide_number": 1, "target_note": MAGIC_CONCEPT}
+
+    response = client.post(UNLINK, json=body)
+
+    assert response.status_code == 201
+    created = response.json()["candidate"]
+    assert set(created) == CANDIDATE_KEYS
+    assert (created["decision"], created["link_method"]) == (
+        "rejected",
+        "explicit_link",
+    )
+    assert (created["reason"], created["confidence"]) == ("", None)
+    finish(client, response.json()["sync"])
+    assert entries(ctx) == []
+    assert (ctx.settings.vault_path / KNOWLEDGE_PATH).is_file()
+    again = client.post(UNLINK, json=body)
+    assert again.status_code == 409
+    assert code(again) == "auto_link_not_found"
+
+    reapproved = decide(client, created["path"], "approved")
+    finish(client, reapproved.json()["sync"])
+    name = created["path"].rsplit("/", 1)[-1].removesuffix(".md")
+    assert entries(ctx) == [(1, "Magic angle", "explicit_link", name, False)]
+
+
+def test_unlink_of_unknown_deck_returns_404(client: ApiTestClient) -> None:
+    body = {
+        "import_path": "30_Analysis/PPT_Imports/none.import.md",
+        "slide_number": 1,
+        "target_note": "Magic angle",
+    }
+
+    response = client.post(UNLINK, json=body)
+
+    assert response.status_code == 404
+    assert code(response) == "deck_not_found"
+
+
+def test_unlink_when_candidate_name_exists_returns_409_note_exists(
+    client: ApiTestClient,
+) -> None:
+    ctx = ctx_of(client)
+    slide = "Compare with [[Magic angle]] results."
+    write_deck(ctx, [slide])
+    existing = add_candidate(ctx, candidate(1, slide, "Magic angle", text=slide))
+    body = {"import_path": IMPORT_PATH, "slide_number": 1, "target_note": "Magic angle"}
+
+    response = client.post(UNLINK, json=body)
+
+    assert response.status_code == 409
+    assert code(response) == "note_exists"
+    assert response.json()["error"]["details"]["path"] == existing

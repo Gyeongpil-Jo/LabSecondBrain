@@ -25,8 +25,10 @@ from backend.core.profile_files import (
     copy_pack,
     discover_packs,
     file_kind,
+    local_mtime,
     pack_files,
     plugin_files,
+    plugin_tree_errors,
     rewrite_clone_header,
     sha256_bytes,
     sha256_file,
@@ -38,6 +40,7 @@ from backend.core.profile_model import (
     LocalizedText,
     PluginFile,
     PluginTrust,
+    ProfileError,
     ProfileFile,
     ProfileLoadReport,
     ProfileSnapshot,
@@ -49,6 +52,7 @@ from backend.core.profile_rules import (
     PROFILE_ID_PATTERN,
     PackView,
     field_types,
+    pack_file,
 )
 from backend.core.profile_validation import (
     TemplateRunner,
@@ -147,16 +151,24 @@ class ProfileFileExistsError(ProfileRegistryError):
 
 
 class ProfileWriteConflictError(ProfileRegistryError):
+    """``actual_*`` and ``current_text`` are ``None`` when the file is gone."""
+
     code = "write_conflict"
 
     def __init__(
-        self, path: str, expected: str | None, actual: str | None, text: str | None
+        self,
+        path: str,
+        expected: str | None,
+        actual: str | None,
+        text: str | None,
+        actual_mtime: str | None = None,
     ) -> None:
         super().__init__(f"{path} changed on disk")
         self.path = path
         self.expected_sha256 = expected
         self.actual_sha256 = actual
         self.current_text = text
+        self.actual_mtime = actual_mtime
 
 
 # --- state ----------------------------------------------------------------------
@@ -292,27 +304,48 @@ class ProfileRegistry:
     def _load_one(
         self, root: Path, source: ProfileSource, builtin_ids: Sequence[str]
     ) -> LoadedProfile:
+        is_user = source == "user"
         result = validate_stage1(
             PackView(root),
             dir_name=root.name,
-            is_user=source == "user",
+            is_user=is_user,
             builtin_ids=builtin_ids,
         )
+        errors = [*result.errors, *plugin_tree_errors(root, python_only=is_user)]
+        snapshot = result.snapshot if not errors else None
         report = ProfileLoadReport(
             id=root.name,
             source=source,
             dir=str(root),
-            valid=result.snapshot is not None,
-            errors=result.errors,
+            valid=snapshot is not None,
+            errors=tuple(self._public_errors(errors, root)),
         )
         return LoadedProfile(
             profile_id=root.name,
             source=source,
             root=root,
             report=report,
-            snapshot=result.snapshot,
+            snapshot=snapshot,
             role_folders=readable_role_folders(result.raw),
         )
+
+    def _public_errors(
+        self, errors: Iterable[ProfileError], root: Path
+    ) -> Iterator[ProfileError]:
+        """The errors with server paths replaced by pack-relative ones (05 1.2).
+
+        Tool messages (knap) may name the pack root or the draft scratch folder.
+        """
+        scratch = re.escape(str(self._scratch_dir())) + r"/[^/\s]+/"
+        roots = sorted({str(root), os.path.realpath(root)}, key=len, reverse=True)
+        for item in errors:
+            message = re.sub(scratch, "", item.message)
+            for prefix in roots:
+                message = message.replace(prefix + "/", "").replace(prefix, root.name)
+            yield item if message == item.message else _with_message(item, message)
+
+    def _scratch_dir(self) -> Path:
+        return self._state_dir / SCRATCH_DIRNAME
 
     def _builtin_ids(self) -> list[str]:
         return [i.profile_id for i in self._state.loaded if i.source == "builtin"]
@@ -463,26 +496,27 @@ class ProfileRegistry:
         for rel in overlay:
             self._require_editable_kind(rel)
         pack = PackView(loaded.root, overlay)
+        is_user = loaded.source == "user"
         result = validate_stage1(
             pack,
             dir_name=loaded.root.name,
-            is_user=loaded.source == "user",
+            is_user=is_user,
             builtin_ids=self._builtin_ids(),
         )
-        errors = list(result.errors)
-        if result.snapshot is not None:
+        errors = [
+            *result.errors,
+            *plugin_tree_errors(loaded.root, python_only=is_user),
+        ]
+        if result.snapshot is not None and not errors:
             errors += validate_stage2(
-                result.snapshot,
-                pack,
-                self._knap,
-                scratch_dir=self._state_dir / SCRATCH_DIRNAME,
+                result.snapshot, pack, self._knap, scratch_dir=self._scratch_dir()
             )
         return ProfileLoadReport(
             id=profile_id,
             source=loaded.source,
             dir=str(loaded.root),
             valid=not errors,
-            errors=tuple(errors),
+            errors=tuple(self._public_errors(errors, loaded.root)),
         )
 
     def list_files(self, profile_id: str) -> list[ProfileFile]:
@@ -500,8 +534,8 @@ class ProfileRegistry:
     def read_file(self, profile_id: str, path: str) -> tuple[str, str]:
         loaded = self._discovered(profile_id)
         self._require_editable_kind(path)
-        target = loaded.root / path
-        if target.is_symlink() or not target.is_file():
+        target = pack_file(loaded.root, path)
+        if target is None or not target.is_file():
             raise ProfileFileNotFoundError(f"{path} does not exist")
         data = target.read_bytes()
         return data.decode("utf-8", errors="replace"), sha256_bytes(data)
@@ -515,7 +549,9 @@ class ProfileRegistry:
             if loaded.source != "user":
                 raise ProfileReadOnlyError(f"profile {profile_id!r} is built in")
             self._require_editable_kind(path)
-            target = loaded.root / path
+            target = pack_file(loaded.root, path)
+            if target is None:
+                raise FileNotEditableError(f"{path} leaves the pack through a symlink")
             self._check_if_match(target, path, if_match)
             report = self.validate(profile_id, {path: text})
             if not report.valid:
@@ -534,8 +570,7 @@ class ProfileRegistry:
 
     @staticmethod
     def _check_if_match(target: Path, rel: str, if_match: str | None) -> None:
-        if target.is_symlink():
-            raise FileNotEditableError(f"{rel} is a symlink")
+        """``target`` comes from ``pack_file``: no symlink on the way to it."""
         exists = target.is_file()
         if exists and if_match is None:
             raise ProfileFileExistsError(f"{rel} already exists")
@@ -546,7 +581,8 @@ class ProfileRegistry:
             actual = sha256_bytes(data)
             if actual != if_match:
                 text = data.decode("utf-8", errors="replace")
-                raise ProfileWriteConflictError(rel, if_match, actual, text)
+                mtime = local_mtime(target)
+                raise ProfileWriteConflictError(rel, if_match, actual, text, mtime)
 
     def clone(
         self, source_id: str, new_id: str, name: LocalizedText | None = None
@@ -576,12 +612,21 @@ class ProfileRegistry:
     # --- plugin trust (01 11) ---------------------------------------------------
 
     def trust_status(self, profile_id: str) -> PluginTrust:
+        """Re-hash the plugin files and compare them with the trust record (01 11).
+
+        A user pack whose ``plugins/`` holds anything but plain ``.py`` modules
+        (a symlink, ``__pycache__``, a ``.pyc``) stays ``required``: Python could
+        load code from it that the record does not cover.
+        """
         loaded = self._discovered(profile_id)
         files = plugin_files(loaded.root)
-        if loaded.source == "builtin" or not files:
+        if loaded.source == "builtin":
+            return PluginTrust(profile_id=profile_id, trust="not_required", files=files)
+        unhashed = plugin_tree_errors(loaded.root, python_only=True)
+        if not files and not unhashed:
             return PluginTrust(profile_id=profile_id, trust="not_required", files=files)
         record = self._trust_records().get(profile_id)
-        if isinstance(record, dict) and _record_matches(record, files):
+        if not unhashed and isinstance(record, dict) and _record_matches(record, files):
             confirmed_at = record.get("confirmed_at")
             return PluginTrust(
                 profile_id=profile_id,
@@ -598,6 +643,9 @@ class ProfileRegistry:
             status = self.trust_status(profile_id)
             if status.trust == "not_required":
                 return status
+            loaded = self._discovered(profile_id)
+            if plugin_tree_errors(loaded.root, python_only=True):
+                raise ProfileInvalidError(self.validate(profile_id))
             shown = {(item.path, item.sha256) for item in files}
             if shown != {(item.path, item.sha256) for item in status.files}:
                 raise PluginFilesChangedError(status.files)
@@ -629,6 +677,10 @@ def _compiled_patterns(snapshot: ProfileSnapshot | None) -> tuple[IdPattern, ...
         for type_name, entity in snapshot.entities.items()
         if entity.id_pattern is not None
     )
+
+
+def _with_message(item: ProfileError, message: str) -> ProfileError:
+    return item.model_copy(update={"message": message})
 
 
 def _record_matches(record: Mapping[str, object], files: Sequence[PluginFile]) -> bool:

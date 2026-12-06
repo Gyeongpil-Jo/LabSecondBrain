@@ -27,9 +27,11 @@ from backend.core.proc import (
     ToolUnavailableError,
     run_tool,
 )
+from backend.core.profile_rules import RESERVED_TYPES
 from backend.plugin_api import JsonValue
 
 __all__ = [
+    "CORE_TEMPLATES_DIR",
     "KNAP_BIN",
     "SUPPORTED_KNAP_VERSION",
     "BatchResult",
@@ -46,6 +48,7 @@ __all__ = [
     "KnapUsageError",
     "RenderResult",
     "check_rendered",
+    "core_template_path",
     "parse_diagnostics",
 ]
 
@@ -57,6 +60,8 @@ KNAP_BIN: Final = (
     / "knap"
 )
 SUPPORTED_KNAP_VERSION: Final = "0.6.0"
+CORE_TEMPLATES_DIR: Final = Path(__file__).resolve().parents[1] / "core_templates"
+TEMPLATE_SUFFIX: Final = ".knap.md"
 DEFAULT_TIMEOUT_S: Final = 10.0
 DEFAULT_BATCH_TIMEOUT_S: Final = 60.0
 STDIN_ARG: Final = "-"
@@ -177,6 +182,17 @@ class KnapOutputError(KnapError):
         super().__init__(message)
         self.reason = reason
         self.key = key
+
+
+def core_template_path(note_type: str) -> Path:
+    """``backend/core_templates/<type>.knap.md`` of a reserved core type (03 2.1).
+
+    Entity templates live in their profile folder; this lookup only knows the
+    five core types, so no request string ever becomes a template path.
+    """
+    if note_type not in RESERVED_TYPES:
+        raise ValueError(f"{note_type!r} is not a core note type")
+    return CORE_TEMPLATES_DIR / f"{note_type}{TEMPLATE_SUFFIX}"
 
 
 # --- stderr ----------------------------------------------------------------------

@@ -12,6 +12,7 @@ import yaml
 
 from backend.core import clock
 from backend.core.lineage_service import LineageService
+from backend.core.note_file import UNCERTAIN
 from backend.core.profile_loader import ProfileRegistry, QueryPreset
 from backend.core.table_service import (
     ParamInvalidError,
@@ -221,6 +222,15 @@ def test_query_operator_misfitting_the_type_raises_param_invalid(
     assert caught.value.details["field"] == table_filter.field
 
 
+def test_query_huge_integer_filter_value_is_param_invalid(
+    device: TableService,
+) -> None:
+    table_filter = TableFilter("L", "lt", 10**400)
+    with pytest.raises(ParamInvalidError) as caught:
+        device.query(TableQuery(type="device", filters=(table_filter,)))
+    assert caught.value.details == {"field": "L"}
+
+
 def test_query_unknown_field_is_empty_everywhere(device: TableService) -> None:
     absent = device.query(
         TableQuery(type="device", filters=(TableFilter("nope", "exists", False),))
@@ -258,8 +268,11 @@ BLANK_DEVICES = {
     "14_Devices/G-BL-001.md": '---\ntype: device\nL: ""\nstatus: "bonded"\n---\n',
     "14_Devices/G-BL-002.md": '---\ntype: device\nL: "⟦?⟧"\nstatus: "⟦?⟧"\n---\n',
     "14_Devices/G-BL-003.md": "---\ntype: device\nstatus:\n---\n",
+    "14_Devices/G-BL-004.md": (
+        '---\ntype: device\nL: ""\nnotes:\n  - "checked"\n  - "⟦?⟧"\n  - ""\n---\n'
+    ),
 }
-BLANKS = {"G-BL-001", "G-BL-002", "G-BL-003"}
+BLANKS = {"G-BL-001", "G-BL-002", "G-BL-003", "G-BL-004"}
 
 
 @pytest.fixture
@@ -312,16 +325,65 @@ def test_query_blank_and_uncertain_values_sort_last_both_directions(
             TableQuery(type="device", sort=(TableSort("L", direction),))
         )
         order = [row.name for row in result.rows]
-        assert set(order[-3:]) == BLANKS
+        assert set(order[-len(BLANKS) :]) == BLANKS
         assert order[:2] == (
             ["G-JJ-003", "G-SQ-001"] if direction == "asc" else ["G-SQ-001", "G-JJ-003"]
         )
 
 
-def test_query_uncertain_value_reads_as_empty(blank_service: TableService) -> None:
-    result = blank_service.query(TableQuery(type="device", columns=("L",)))
-    row = next(row for row in result.rows if row.name == "G-BL-002")
-    assert row.values == {"L": None}
+def test_query_uncertain_value_shows_uncertain_marker(
+    blank_service: TableService,
+) -> None:
+    result = blank_service.query(TableQuery(type="device", columns=("L", "status")))
+    rows = {row.name: row.values for row in result.rows}
+    assert rows["G-BL-002"] == {"L": UNCERTAIN, "status": UNCERTAIN}
+    assert rows["G-BL-001"] == {"L": None, "status": "bonded"}
+    assert rows["G-BL-003"] == {"L": None, "status": None}
+
+
+def test_query_uncertain_list_item_shows_marker_at_its_position(
+    blank_service: TableService,
+) -> None:
+    result = blank_service.query(TableQuery(type="device", columns=("notes",)))
+    rows = {row.name: row.values for row in result.rows}
+    assert rows["G-BL-004"] == {"notes": ["checked", UNCERTAIN, None]}
+
+
+def test_query_uncertain_marker_still_filters_as_empty(
+    blank_service: TableService,
+) -> None:
+    result = blank_service.query(
+        TableQuery(
+            type="device",
+            columns=("L",),
+            filters=(TableFilter("L", "exists", False),),
+        )
+    )
+    rows = {row.name: row.values for row in result.rows}
+    assert rows["G-BL-002"] == {"L": UNCERTAIN}
+
+
+def test_query_uncertain_marker_sorts_last_both_directions(
+    blank_service: TableService,
+) -> None:
+    for direction in ("asc", "desc"):
+        result = blank_service.query(
+            TableQuery(type="device", columns=("L",), sort=(TableSort("L", direction),))
+        )
+        values = [row.values["L"] for row in result.rows]
+        assert values[:2] in ([350, 600], [600, 350])
+        assert UNCERTAIN in values[2:]
+
+
+def test_sql_preset_keeps_uncertain_value_null(blank_service: TableService) -> None:
+    result = blank_service.run(
+        sql_preset(
+            "SELECT n.name, p.text FROM notes n JOIN props p ON p.note_id = n.note_id"
+            " WHERE n.name = 'G-BL-002' AND p.key = 'L'"
+        ),
+        {},
+    )
+    assert result["rows"] == [["G-BL-002", None]]
 
 
 # --- presets: the built-in profiles ---------------------------------------------
@@ -522,6 +584,32 @@ def test_bad_parameter_raises_param_invalid_naming_it(
     with pytest.raises(ParamInvalidError) as caught:
         device.run_preset(preset_id, params)
     assert caught.value.details == {"param": param}
+
+
+@pytest.mark.parametrize(
+    ("params", "param"),
+    [
+        ({"max_L": 10**400}, "max_L"),  # no float holds it
+        ({"max_L": -(10**5000)}, "max_L"),  # past Python's int-to-text limit
+        ({"top_n": 2**63}, "top_n"),  # past SQLite's 64-bit integers
+    ],
+    ids=["e400", "e5000", "int64"],
+)
+def test_run_preset_huge_integer_param_is_param_invalid(
+    device: TableService, params: dict[str, object], param: str
+) -> None:
+    with pytest.raises(ParamInvalidError) as caught:
+        device.run_preset("top_icrn_short", params)
+    assert caught.value.details == {"param": param}
+
+
+def test_run_preset_large_integer_number_param_is_bound_as_float(
+    device: TableService,
+) -> None:
+    huge = device.run_preset("top_icrn_short", {"max_L": 10**30})
+    large = device.run_preset("top_icrn_short", {"max_L": 1e30})
+    assert huge["rows"] == large["rows"]
+    assert [row[0]["name"] for row in huge["rows"]] == ["G-JJ-003"]
 
 
 def test_unknown_preset_raises_preset_not_found(device: TableService) -> None:
