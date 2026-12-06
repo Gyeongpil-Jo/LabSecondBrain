@@ -35,6 +35,7 @@ from backend.core.paths import (
     VaultPathErrorCode,
 )
 from backend.core.profile_registry import ProfileRegistryError
+from backend.core.vault_indexer import IndexNotReadyError
 from backend.core.vault_writer import (
     IfMatchRequiredError,
     NameConflictError,
@@ -353,6 +354,7 @@ CORE_ERROR_TYPES: Final[tuple[type[Exception], ...]] = (
     ProfileRegistryError,
     GitError,
     VaultWriteError,
+    IndexNotReadyError,
 )
 
 

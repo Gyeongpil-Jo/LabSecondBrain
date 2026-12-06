@@ -35,6 +35,7 @@ from backend.core.paths import (
     VaultPathErrorCode,
 )
 from backend.core.profile_registry import ProfileNotFoundError
+from backend.core.vault_indexer import IndexNotReadyError
 from backend.core.vault_writer import (
     CanvasInvalidError,
     IfMatchRequiredError,
@@ -514,3 +515,11 @@ def test_vault_writer_errors_map_to_their_api_codes(
 
     assert error is not None
     assert (error.status, error.code, error.details) == (status, code, details)
+
+
+def test_index_not_ready_from_core_maps_to_503_with_retry_after() -> None:
+    error = api_error_from_exception(IndexNotReadyError())
+
+    assert error is not None
+    assert (error.status, error.code, error.details) == (503, "index_not_ready", None)
+    assert error.headers["Retry-After"] == "2"
