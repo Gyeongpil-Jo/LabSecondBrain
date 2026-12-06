@@ -381,17 +381,6 @@ export const en = {
     notNote: '“{target}” is a file, not a note: {path}',
     chooseTitle: 'Choose a note',
   },
-  modal: {
-    unavailableTitle: 'Not available yet',
-    unavailable: 'This dialog arrives in a later step.',
-  },
-  pages: {
-    placeholder: 'This screen arrives in the next step.',
-    assistantQuestion: 'Question',
-    assistantPlaceholder: 'Ask about your notes…',
-    assistantSend: 'Ask',
-    assistantDisabledHint: 'Saved conversations stay readable.',
-  },
   empty: {
     noItems: 'Nothing here yet.',
   },

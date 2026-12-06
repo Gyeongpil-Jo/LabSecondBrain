@@ -2,6 +2,7 @@ import { screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { keys } from '@/api/keys'
 import type { Notification } from '@/api/types'
+import { ModalHost } from '@/components/shell/ModalHost'
 import { NotificationCenter, NotificationList, notificationText } from '@/components/shell/NotificationCenter'
 import { createTestQueryClient, renderWithProviders } from '@/components/shell/testing'
 import { getUi, initUi } from '@/lib/store'
@@ -87,10 +88,30 @@ describe('NotificationCenter', () => {
   })
 
   it('test_generated_blocked_confirm_opens_pending_diff_first', async () => {
-    const api = mockApi({ 'GET /api/notifications': json({ items: [blocked] }) })
-    renderWithProviders(<NotificationList />)
+    const api = mockApi({
+      'GET /api/notifications': json({ items: [blocked] }),
+      'GET /api/pending/:id': json({
+        id: 'p-123',
+        path: '60_PPT/Imports/deck.import.md',
+        reason: 'body_edited',
+        created_at: TS,
+        origin_detail: 'worker:ppt_import',
+        action: 'overwrite',
+        dismissed: false,
+        current: { sha256: 'a'.repeat(64), text: 'old line\n' },
+        proposed: { sha256: 'b'.repeat(64), text: 'new line\n' },
+      }),
+    })
+    renderWithProviders(
+      <>
+        <NotificationList />
+        <ModalHost />
+      </>,
+    )
     await userEvent.click(await screen.findByRole('button', { name: 'Review changes' }))
     expect(getUi().modal).toEqual({ kind: 'pendingDiff', pendingId: 'p-123', notificationId: 'n-blocked' })
+    expect(await screen.findByRole('dialog', { name: 'Pending generated version' })).toBeInTheDocument()
+    expect(api.last('GET /api/pending/:id')?.params).toEqual({ id: 'p-123' })
     expect(api.calls('POST /api/notifications/:id/confirm')).toHaveLength(0)
   })
 

@@ -1,0 +1,107 @@
+import { screen, waitFor, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import type { AuditRecord } from '@/api/types'
+import { GuardrailsTab } from '@/components/settings/GuardrailsTab'
+import { JsonView, jsonText } from '@/components/settings/JsonView'
+import { createTestQueryClient, renderWithProviders, seedShell } from '@/components/shell/testing'
+import { initUi } from '@/lib/store'
+import { json, mockApi } from '@/test/api'
+
+function record(seq: number, overrides: Partial<AuditRecord> = {}): AuditRecord {
+  return {
+    seq,
+    ts: '2026-12-06T10:00:00+09:00',
+    result: 'allowed',
+    origin: 'human_edit',
+    origin_detail: 'api:notes.save',
+    batch_id: null,
+    action: null,
+    op: 'write',
+    path: `10_Samples/S-${seq}.md`,
+    path_class: 'entity_note',
+    rule: 'human_edit',
+    code: null,
+    keys: null,
+    before_sha256: null,
+    after_sha256: null,
+    commit: null,
+    details: null,
+    ...overrides,
+  }
+}
+
+const RULES = {
+  policy: 'error',
+  load_error: 'rules.yaml: line 3: unknown key',
+  rules: {
+    version: 1,
+    read_only_roots: [{ path: '/data/raw', reason: 'mount' }],
+    classes: [{ path_class: 'candidate', patterns: ['00_Inbox/PPT_연결검토/*.md'], ops: ['create'] }],
+    protected_classes: ['template', 'lit_human'],
+  },
+}
+
+function renderTab() {
+  const client = createTestQueryClient()
+  seedShell(client)
+  return renderWithProviders(<GuardrailsTab />, { client })
+}
+
+beforeEach(() => {
+  localStorage.clear()
+  initUi({ language: 'en' })
+})
+
+describe('GuardrailsTab', () => {
+  it('test_guardrails_show_policy_error_and_rule_tables', async () => {
+    mockApi({
+      'GET /api/guardrails/rules': json(RULES),
+      'GET /api/guardrails/audit-log': json({ items: [], next_before_seq: null }),
+    })
+    renderTab()
+    expect(await screen.findByText(/Failed to load/)).toBeInTheDocument()
+    expect(screen.getByText('rules.yaml: line 3: unknown key')).toBeInTheDocument()
+    expect(screen.getByText('/data/raw')).toBeInTheDocument()
+    expect(screen.getByText('00_Inbox/PPT_연결검토/*.md')).toBeInTheDocument()
+    expect(screen.getByText('template, lit_human')).toBeInTheDocument()
+    expect(screen.getByText('No audit records.')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /save|edit|delete/i })).toBeNull()
+  })
+
+  it('test_guardrails_audit_log_filters_pages_and_expands_details', async () => {
+    const api = mockApi({
+      'GET /api/guardrails/rules': json({ policy: 'ok', load_error: null, rules: {} }),
+      'GET /api/guardrails/audit-log': (req) =>
+        req.query.get('before_seq') === '10'
+          ? json({ items: [record(9)], next_before_seq: null })
+          : json({
+              items: [record(11, { result: 'denied', code: 'human_area', details: { keys: ['status'] } }), record(10)],
+              next_before_seq: 10,
+            }),
+    })
+    renderTab()
+    expect(await screen.findByText('10_Samples/S-11.md')).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Load older records' }))
+    expect(await screen.findByText('10_Samples/S-9.md')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Load older records' })).toBeNull()
+
+    await userEvent.click(screen.getByRole('button', { name: 'Show details of record 11' }))
+    expect(screen.getByText(/"keys"/)).toBeInTheDocument()
+
+    await userEvent.selectOptions(screen.getByLabelText('Result'), 'denied')
+    await userEvent.selectOptions(screen.getByLabelText('Origin'), 'agent')
+    await waitFor(() => {
+      const last = api.last('GET /api/guardrails/audit-log')
+      expect(last?.query.get('result')).toBe('denied')
+      expect(last?.query.get('origin')).toBe('agent')
+    })
+  })
+
+  it('test_json_view_renders_text_only', () => {
+    expect(jsonText(['a', 1, null])).toBe('a, 1, ')
+    expect(jsonText({ a: 1 })).toBe('{"a":1}')
+    renderWithProviders(<JsonView value={{ html: '<img src=x onerror=alert(1)>' }} />)
+    const cell = screen.getByText('<img src=x onerror=alert(1)>')
+    expect(within(cell.closest('table') as HTMLElement).queryByRole('img')).toBeNull()
+  })
+})

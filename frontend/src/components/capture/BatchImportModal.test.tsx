@@ -1,0 +1,201 @@
+import { screen, waitFor, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import type { BatchCommitResult, BatchPreview, ProfileDetail, TemplatesInfo } from '@/api/types'
+import { BatchImportModal, entityFieldKeys, formatForFile } from '@/components/capture/BatchImportModal'
+import { capabilitiesFixture, createTestQueryClient, renderWithProviders, seedShell } from '@/components/shell/testing'
+import { statusFixture } from '@/components/shell/testing'
+import { getUi, initUi } from '@/lib/store'
+import { envelope, json, mockApi } from '@/test/api'
+
+const TEMPLATES: TemplatesInfo = {
+  profile_id: 'evidence-lab',
+  entities: [
+    {
+      type: 'sample',
+      label: { ko: '시료', en: 'Sample' },
+      template: 's.knap.md',
+      quick_capture: true,
+      name_input: false,
+    },
+    {
+      type: 'project',
+      label: { ko: '프로젝트', en: 'Project' },
+      template: 'p.knap.md',
+      quick_capture: true,
+      name_input: true,
+    },
+  ],
+  quick_actions: [],
+}
+
+const PROFILE = {
+  id: 'evidence-lab',
+  profile: { entities: { sample: { fields: [{ key: 'operator' }, { key: 'material' }] } } },
+} as unknown as ProfileDetail
+
+function preview(overrides: Partial<BatchPreview> = {}): BatchPreview {
+  return {
+    job_id: 'imp-1',
+    entity: 'sample',
+    total: 3,
+    ok: 2,
+    errors: 1,
+    conflicts: 0,
+    ignored_columns: ['Operator Name'],
+    expires_at: '2026-12-06T10:45:00+09:00',
+    rows: [
+      {
+        row: 1,
+        status: 'ok',
+        name: 'S-01',
+        path: '10_Samples/S-01.md',
+        filled_keys: ['operator'],
+        warnings: [],
+        errors: [],
+      },
+      { row: 2, status: 'ok', name: 'S-02', path: '10_Samples/S-02.md', filled_keys: [], warnings: [], errors: [] },
+      {
+        row: 3,
+        status: 'error',
+        name: null,
+        path: null,
+        filled_keys: [],
+        warnings: [],
+        errors: [{ code: 'bad_date', field: 'date', message: 'x' }],
+      },
+    ],
+    ...overrides,
+  }
+}
+
+function renderModal(limit = 5_242_880) {
+  const client = createTestQueryClient()
+  const capabilities = capabilitiesFixture()
+  seedShell(client, statusFixture(), { ...capabilities, limits: { ...capabilities.limits, batch_max_bytes: limit } })
+  return renderWithProviders(<BatchImportModal onClose={() => {}} />, { client })
+}
+
+async function chooseCsv(content = 'name,Operator Name\nS-01,Kim\n'): Promise<File> {
+  const file = new File([content], 'samples.csv', { type: 'text/csv' })
+  await userEvent.upload(screen.getByLabelText('File (.csv, .json, .bib)'), file)
+  return file
+}
+
+beforeEach(() => {
+  localStorage.clear()
+  initUi({ language: 'en' })
+})
+
+describe('BatchImportModal', () => {
+  it('test_batch_import_preview_shows_rows_and_needs_skip_for_error_rows', async () => {
+    const result: BatchCommitResult = {
+      batch_id: 'batch-7',
+      created: ['10_Samples/S-01.md', '10_Samples/S-02.md'],
+      skipped: [{ row: 3, code: 'bad_date' }],
+    }
+    const api = mockApi({
+      'GET /api/templates': json(TEMPLATES),
+      'GET /api/profiles/:id': json(PROFILE),
+      'POST /api/templates/batch/preview': json(preview()),
+      'POST /api/templates/batch': json(result),
+    })
+    renderModal()
+    await screen.findByRole('option', { name: 'Sample (sample)' })
+    await chooseCsv()
+    await userEvent.selectOptions(screen.getByLabelText('Note type'), 'sample')
+    await userEvent.click(screen.getByRole('button', { name: 'Preview' }))
+    expect(await screen.findByText('3 rows: 2 ready, 1 with errors, 0 conflicts')).toBeInTheDocument()
+    const sent = api.last('POST /api/templates/batch/preview')?.body as FormData
+    expect(sent.get('entity')).toBe('sample')
+    expect(sent.get('format')).toBe('csv')
+    expect((sent.get('file') as File).name).toBe('samples.csv')
+
+    // Error rows need "skip rows with problems".
+    const run = screen.getByRole('button', { name: 'Import 2 notes' })
+    expect(run).toBeDisabled()
+    await userEvent.click(screen.getByRole('checkbox', { name: 'Skip rows with problems' }))
+    expect(run).toBeEnabled()
+
+    // Status filter.
+    await userEvent.selectOptions(screen.getByLabelText('Show rows'), 'error')
+    const table = screen.getByRole('table')
+    expect(within(table).getAllByRole('row')).toHaveLength(2)
+
+    await userEvent.click(run)
+    expect(await screen.findByText('2 notes created.')).toBeInTheDocument()
+    expect(api.last('POST /api/templates/batch')?.body).toEqual({ job_id: 'imp-1', skip_invalid: true })
+    await userEvent.click(screen.getByRole('button', { name: 'Rollback preview' }))
+    expect(getUi().modal).toEqual({ kind: 'rollbackPreview', batchId: 'batch-7' })
+  })
+
+  it('test_batch_import_column_map_reruns_preview', async () => {
+    const api = mockApi({
+      'GET /api/templates': json(TEMPLATES),
+      'GET /api/profiles/:id': json(PROFILE),
+      'POST /api/templates/batch/preview': json(preview({ errors: 0, rows: [] })),
+    })
+    renderModal()
+    await screen.findByRole('option', { name: 'Sample (sample)' })
+    await chooseCsv()
+    await userEvent.selectOptions(screen.getByLabelText('Note type'), 'sample')
+    await userEvent.click(screen.getByRole('button', { name: 'Preview' }))
+    const column = await screen.findByText('Operator Name')
+    const select = within(column.closest('label') as HTMLElement).getByRole('combobox')
+    await waitFor(() => expect(within(select).getByRole('option', { name: 'operator' })).toBeInTheDocument())
+    await userEvent.selectOptions(select, 'operator')
+    await userEvent.click(screen.getByRole('button', { name: 'Preview again with these columns' }))
+    await waitFor(() => expect(api.calls('POST /api/templates/batch/preview')).toHaveLength(2))
+    const body = api.last('POST /api/templates/batch/preview')?.body as FormData
+    expect(JSON.parse(body.get('column_map') as string)).toEqual({ 'Operator Name': 'operator' })
+  })
+
+  it('test_batch_import_file_over_limit_is_not_sent', async () => {
+    const api = mockApi({ 'GET /api/templates': json(TEMPLATES) })
+    renderModal(10)
+    await chooseCsv('name\nS-01\nS-02\n')
+    expect(screen.getByText(/the limit is 10 bytes/)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Preview' })).toBeDisabled()
+    expect(api.calls('POST /api/templates/batch/preview')).toHaveLength(0)
+  })
+
+  it('test_batch_import_entity_not_importable_shown_next_to_entity', async () => {
+    mockApi({
+      'GET /api/templates': json(TEMPLATES),
+      'GET /api/profiles/:id': json(PROFILE),
+      'POST /api/templates/batch/preview': envelope(422, 'entity_not_importable'),
+    })
+    renderModal()
+    await screen.findByRole('option', { name: 'Project (project)' })
+    await chooseCsv()
+    await userEvent.selectOptions(screen.getByLabelText('Note type'), 'project')
+    await userEvent.click(screen.getByRole('button', { name: 'Preview' }))
+    const message = await screen.findByText('This note type cannot be imported in bulk.')
+    expect(screen.getByLabelText('Note type')).toHaveAttribute('aria-describedby', message.id)
+  })
+
+  it('test_batch_import_bibtex_takes_no_entity', async () => {
+    const api = mockApi({
+      'GET /api/templates': json(TEMPLATES),
+      'POST /api/templates/batch/preview': json(preview({ entity: null, ignored_columns: [], rows: [] })),
+    })
+    renderModal()
+    const file = new File(['@article{a, title={x}}'], 'refs.bib')
+    await userEvent.upload(screen.getByLabelText('File (.csv, .json, .bib)'), file)
+    expect(screen.getByLabelText('Format')).toHaveValue('bibtex')
+    expect(screen.getByLabelText('Note type')).toBeDisabled()
+    await userEvent.click(screen.getByRole('button', { name: 'Preview' }))
+    await waitFor(() => expect(api.calls('POST /api/templates/batch/preview')).toHaveLength(1))
+    const body = api.last('POST /api/templates/batch/preview')?.body as FormData
+    expect(body.get('entity')).toBeNull()
+    expect(body.get('format')).toBe('bibtex')
+  })
+
+  it('test_batch_helpers_pick_format_and_field_keys', () => {
+    expect(formatForFile('a.BIB')).toBe('bibtex')
+    expect(formatForFile('a.json')).toBe('json')
+    expect(formatForFile('a.csv')).toBe('csv')
+    expect(entityFieldKeys(PROFILE.profile, 'sample')).toEqual(['operator', 'material'])
+    expect(entityFieldKeys(PROFILE.profile, 'missing')).toEqual([])
+    expect(entityFieldKeys(null, 'sample')).toEqual([])
+  })
+})

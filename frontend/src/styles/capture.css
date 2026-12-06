@@ -1,2 +1,83 @@
-/* Capture modals (06 7). Imported from index.css; only the card for this area adds rules here.
-   Colours only through the tokens of 06 2.5. */
+/* Capture modals (06 7): Quick Capture form and preview, web clip, batch import.
+   Colours come only from the tokens of 06 2.5. Imported from index.css. */
+
+@layer components {
+  /* Form on the left, preview on the right; one column on narrow screens. */
+  .capture-layout {
+    display: grid;
+    gap: 1.5rem;
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  @media (min-width: 64rem) {
+    .capture-layout {
+      grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+    }
+  }
+
+  .capture-preview {
+    align-self: start;
+    border: 1px solid var(--border);
+    border-radius: 0.5rem;
+    background: var(--surface-alt);
+    padding: 0.75rem 1rem;
+  }
+
+  .capture-preview-text {
+    margin-top: 0.5rem;
+    max-height: 20rem;
+    overflow: auto;
+    border: 1px solid var(--border);
+    border-radius: 0.375rem;
+    background: var(--surface);
+    padding: 0.5rem;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 0.75rem;
+    line-height: 1.25rem;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+
+  .capture-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.125rem;
+    border: 1px solid var(--border);
+    border-radius: 9999px;
+    background: var(--surface-alt);
+    color: var(--fg);
+    padding-left: 0.5rem;
+    font-size: 0.75rem;
+    line-height: 1.25rem;
+  }
+
+  .capture-clip-markdown {
+    margin-top: 0.5rem;
+    max-height: 24rem;
+    overflow: auto;
+    border: 1px solid var(--border);
+    border-radius: 0.375rem;
+    padding: 0.5rem 0.75rem;
+  }
+
+  .capture-table th,
+  .capture-table td {
+    border-bottom: 1px solid var(--border);
+    padding: 0.25rem 0.5rem;
+    text-align: left;
+    vertical-align: top;
+  }
+
+  .capture-table th {
+    position: sticky;
+    top: 0;
+    background: var(--surface-alt);
+    color: var(--muted);
+    font-weight: 500;
+  }
+
+  .capture-table tr[data-status='error'] td,
+  .capture-table tr[data-status='conflict'] td {
+    background: color-mix(in srgb, var(--critical) 6%, transparent);
+  }
+}

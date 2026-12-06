@@ -1,8 +1,9 @@
 # frontend/src module map
 
-What wave 4A (T4.1 API layer, T4.2 shell) exports, taken from the code. Screen cards build on these names
-instead of re-creating them. Design: `docs/superpowers/specs/2026-12-06-lab-second-brain-web-design/06-frontend.md`;
-HTTP and WebSocket contract: `05-api.md`.
+What wave 4A (T4.1 API layer, T4.2 shell) and wave 4B (T4.2b preparation, T4.3–T4.8 screens) export, taken from
+the code. Later cards build on these names instead of re-creating them. Design:
+`docs/superpowers/specs/2026-12-06-lab-second-brain-web-design/06-frontend.md`; HTTP and WebSocket contract:
+`05-api.md`.
 
 ## Ground rules that the code already enforces
 
@@ -178,7 +179,8 @@ initialFocusRef?)`; `useDebouncedValue(value, delayMs)`.
   `isPaletteShortcut(event, mac?)`, `isMacPlatform()`, `setPaletteSave(handler)`, `usePaletteSave(handler)` (the
   editor registers its save action), `NOTE_QUERY_MIN`, type `PaletteCommand`.
 - `AdoptionGate.tsx`: `AdoptionGate`, `dirtyPathsOf(preview, error)`.
-- `ModalHost.tsx`: `ModalHost` (renders `ui.modal`; later cards replace the placeholder dialogs), `linkName(target)`.
+- `ModalHost.tsx`: `ModalHost` (renders `ui.modal`: `NoteChooser`, `QuickCaptureModal`, `WebClipModal`,
+  `BatchImportModal`, `PendingDiffDialog`, `RollbackDialog`), `linkName(target)`.
 - `Notices.tsx`: `Notices`, `NOTICE_TIMEOUT_MS`.
 - `useShellData.ts`: `useStatus()`, `useCapabilities()`, `statusQuery()`, `capabilitiesQuery()`.
 - `useFeatureGates.ts`: `useFeatureGates(): FeatureGates`, `featureGates(status, capabilities, language)`,
@@ -200,6 +202,67 @@ notificationId }`, `rollbackPreview { batchId }`, `noteChooser { target }`, or `
   `SseMessage`, `SseParser`, `AnswerSegment`, `StreamingAnswer`.
 - `diff.ts`: `diffLines(before, after)`, `splitLines(text)`, `exceedsDiffLimit(a, b)`, `DIFF_MAX_LINES`; types
   `DiffOp`, `DiffHunk`.
+- `ofm.ts` (06 3.2, shared vectors): `extractWikilinks(markdown)`, `splitWikilinks(text)`, `parseWikilink`,
+  `embedSize(display)`, `isImageTarget`, `IMAGE_EXTENSIONS`, `canonicalCallout`, `matchCalloutMarker`,
+  `parseCallout`, `CALLOUT_CANONICAL`; types `WikilinkRef`, `WikilinkSegment`, `EmbedSize`, `Callout`,
+  `CalloutCanonical`, `CalloutFold`.
+- `mermaid.ts` (the only module that imports `pele`): `MERMAID_OPTIONS`, `renderMermaid(source)`,
+  `describeMermaidError`, `mountMermaid(host, source, hooks)`, `mermaidMountOptions`; types `Mounted`, `ZoomLabels`
+  (re-exported from pele), `MermaidCode`, `MermaidFailure`, `MermaidRender`, `MermaidHooks`.
+- `columns.ts` (06 9.2, pure): `columnKind`, `buildColumnSpecs`, `readEntityProfile`, `readAnalysisBlock`,
+  `matchesFilter`, `matchesFilters`, `isEmptyFilter`, `toServerFilters`, `compareValues`, `sortsLast`, `sortRows`,
+  `cellText`, `cellKey`, `isBlank`, `isUncertain`, `isGroupable`, `linkTargets`, `distinctValues`, `UNCERTAIN`,
+  `routeFilters(state)` (router state from the Overview KPI cards); types `ColumnKind`, `ColumnSpec`, `SortSpec`,
+  `SortEntry`, `FilterValue`, `ColumnFilterEntry`, `NumberRange`, `DateRange`, `StatusColors`, `EntityProfile`,
+  `AnalysisBlock`, `TablesRouteState`.
+- `canvasFlow.ts` (06 8.3): `canvasToFlow(doc): [nodes, edges]`, `flowToCanvas(doc, nodes, edges)`, `nodeToFlow`,
+  `edgeToFlow`, `nodeGeometry`, `flowRect`, `autoSides`, `refreshAutoSides`, `moveNodes`, `moveGroup`,
+  `containedIds`, `withKey`, `restyleEdge`, `sameElements`, `newCanvasId`, `cssColor`, `isSide`, `flowTypeOf`,
+  `SIDES`, `CANVAS_FLOW_TYPES`; types `CanvasDocument`, `CanvasNode`, `CanvasEdge`, `FlowNode`, `FlowEdge`,
+  `CanvasNodeData`, `CanvasEdgeData`, `Side`, `End`, `Rect`, `CanvasFlowType`.
+- `lineageLayout.ts` (06 8.2): `layoutLineage(nodes, edges, opts?)`, `layoutByColumn`, `usesSimpleLayout(n)`,
+  `lineageOf(id, edges)`, `lineageFromSets(id, ancestors, descendants)`, `LINEAGE_NODE_WIDTH` / `_HEIGHT` /
+  `_RANK_GAP` / `_NODE_GAP`, `DAGRE_NODE_LIMIT`; types `XY`, `LayoutNode`, `LayoutEdge`, `LayoutOptions`, `Lineage`.
+
+## Screen components (wave 4B)
+
+Lazy-split modules (06 2.1; never import them statically from a page or the shell): `MarkdownPreview`,
+`PeleMermaid`, `KatexMath`, `CodeEditor`, `LineageCanvas`, `CanvasBoard`. Use
+`lazy(() => import('<module>').then((m) => ({ default: m.<Name> })))` inside `Suspense`.
+
+- `components/markdown`: `MarkdownPreview({ source, variant: 'note'|'model', streaming?, className?, onOpenNote?,
+noteExists? })` (06 3.1); `PeleMermaid({ source, className?, onOpenNote?, onOpenExternal? })`;
+  `KatexMath({ tex, display? })`; `previewPipeline({ variant, noteExists, streaming })` (`pipeline.ts`),
+  `rehypeWikilinks`, `rehypeCallouts`, `PREVIEW_COMPONENTS` / `PreviewContext`, `scrollToHeading` (`headings.ts`);
+  types `MarkdownPreviewProps`, `PeleMermaidProps`, `KatexMathProps`, `PreviewVariant`.
+- `components/editor`: `CodeEditor` (props exactly 06 5.1: `value`, `onChange`, `language: 'markdown'|'yaml'|'knap'`,
+  `dark?`, `readOnly?`, `className?`, `searchNotes?`, `onSave?`, `diagnostics?`), plus `revealOffset(host, offset)`,
+  `languageExtension`, `minimalChange`; `MarkdownEditor({ path, actions?, className? })`, `PropertiesEditor`,
+  `ConflictDialog`, `PendingDiffDialog({ pendingId, notificationId?, onClose, onMergeInEditor? })`,
+  `useNoteSession`, `useKnapDiagnostics` / `knapDiagnosticsToEditor` / `KNAP_VALIDATE_DELAY_MS`, `knapOverlay`,
+  `wikilinkCompletionSource`, `searchNoteNames` / `nameHitSuggestion`, `setEditorCompare` / `useEditorCompare`,
+  `rememberOwnWrite` / `isOwnWrite`, `propertyValues.ts` helpers. `fixtures.ts` is test-only.
+- `components/workspace`: `FileTree({ selected })`, `SearchPanel({ initialQuery })`, `LinkPanel({ path })`,
+  `LineageSummaryView`, `RelatedSlides`, `workspaceModel.ts` (`buildTree`, `splitSnippet`, `groupBacklinks`, ...).
+- `components/tables`: `EntityTable({ type, profileId, initialFilters? })`, `NoteTable`, `FilterBar`,
+  `PresetPanel({ preset })`, `PresetTable`, `BarChart`, `ResultDrawer`, `StatusBadge` / `UncertainMark` /
+  `CellValue` (`cells.tsx`), `analysis.ts` (`rowAnalysis`, `blockedText`, `MAX_RUN_PATHS`, `ROLLBACK_HOLD`).
+- `components/lineage`: `LineageView`, `LineageCanvas({ graph, positions, selected, highlight, onSelect,
+onNodeMoved? })`, `CanvasBoard({ path })`, `LineageFilterBar`, `LineageDetail`, `ExportCanvasDialog`,
+  `EntityNodeView`, `StatusBadge`, `useColorMode()`, `filter.ts` (`toLineageFilter`, `filterKey`, `exportPath`,
+  `exportPositions`), `canvasConflict.ts`, `canvasNodes.tsx`. `fixtures.ts` is test-only.
+- `components/approvals`: `CandidateList`, `CandidateReview`, `EvidenceText`, `splitEvidence` (`evidence.ts`, code
+  points), `SuggestDialog`, `useDecks` / `decksOf` (`decks.ts`). `testing.ts` is test-only.
+- `components/assistant`: `ChatThread`, `AnswerView`, `CitationBadge`, `CitationDrawer`, `ConversationList`,
+  `QuestionForm`, `LiveTurnStatus`, `useAskStream`, `MarkdownPreview` (lazy, `preview.ts`), `sliceSlideSection`,
+  `wikilinkTargets` (`text.ts`). `testing.tsx` (fixtures, `FakeMarkdownPreview`) is test-only.
+- `components/overview`: `KpiCards` (navigates to Tables with `TablesRouteState`), `AuditActions`, `AuditReports`,
+  `SnapshotList`, `RollbackDialog({ batchId, onClose })`, `RollbackSummary`.
+- `components/settings`: `ProfilesTab`, `ProfileFiles`, `ProfileErrors`, `PluginTrustDialog`, `GuardrailsTab`,
+  `GitTab`, `ClaudeTab`, `EnvTab`, `CopyButton`, `JsonView`, `settingsTableClass`.
+- `components/capture`: `QuickCaptureModal({ form?, onClose })`, `WebClipModal({ onClose })`,
+  `BatchImportModal({ onClose })`, `FormFields`, `formState.ts` (`initialValues`, `applyLinkDefault`,
+  `renderRequest`, ...), `LINK_OPTIONS_DELAY_MS`, `PREVIEW_DELAY_MS`.
 
 ## src/nav.ts
 
@@ -215,5 +278,6 @@ modal, others report a notice). Types `NavigationTarget`, `OpenByNameResult`.
 `errorMessage(language, error)`, `hasCodeMessage(namespace, code)`, `localize(text, language)` (for `LocalizedText`),
 `isMessageKey(key)`, `placeholdersOf(text)`, `LANGUAGES`. Types: `Language` (`'ko'|'en'`), `Messages`,
 `MessageKey`, `PlainMessageKey`, `ParamsOf`, `ParamValue`, `MessageParams`, `TranslateArgs`, `Translate`.
+`i18n/parts/types.ts`: `Widen<T>`. Each `i18n/parts/<area>.ts` exports `<area>En` and `<area>Ko`.
 Shell and shared strings go into both `ko.ts` and `en.ts` with the same placeholders (`i18n.test.ts` checks it);
 screen strings go into `i18n/parts/<area>.ts` (see "Working rules for the screen cards").

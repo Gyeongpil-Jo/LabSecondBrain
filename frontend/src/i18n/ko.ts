@@ -167,17 +167,6 @@ export const ko: Messages = {
     notNote: '“{target}”은(는) 노트가 아니라 파일입니다: {path}',
     chooseTitle: '노트 고르기',
   },
-  modal: {
-    unavailableTitle: '아직 쓸 수 없습니다',
-    unavailable: '이 대화 상자는 다음 단계에서 추가됩니다.',
-  },
-  pages: {
-    placeholder: '이 화면은 다음 단계에서 채워집니다.',
-    assistantQuestion: '질문',
-    assistantPlaceholder: '노트에 대해 물어보세요…',
-    assistantSend: '질문하기',
-    assistantDisabledHint: '저장된 대화는 계속 읽을 수 있습니다.',
-  },
   empty: {
     noItems: '아직 아무것도 없습니다.',
   },

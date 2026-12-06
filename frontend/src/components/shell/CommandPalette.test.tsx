@@ -107,7 +107,7 @@ describe('CommandPalette', () => {
     await userEvent.type(await screen.findByRole('combobox'), '시료')
     await userEvent.click(await screen.findByRole('option', { name: 'New Sample' }))
     expect(getUi().modal).toEqual({ kind: 'quickCapture', form: { kind: 'entity', id: 'sample' } })
-    expect(await screen.findByRole('dialog', { name: 'Not available yet' })).toBeInTheDocument()
+    expect(await screen.findByRole('dialog', { name: 'Quick Capture' })).toBeInTheDocument()
   })
 
   it('test_palette_two_characters_search_note_names_and_open_note', async () => {

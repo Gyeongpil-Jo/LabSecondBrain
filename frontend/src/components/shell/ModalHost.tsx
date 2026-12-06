@@ -2,9 +2,14 @@ import { useQuery } from '@tanstack/react-query'
 import { FileText } from 'lucide-react'
 import { keys } from '@/api/keys'
 import { suggestNames } from '@/api/notes'
+import { BatchImportModal } from '@/components/capture/BatchImportModal'
+import { QuickCaptureModal } from '@/components/capture/QuickCaptureModal'
+import { WebClipModal } from '@/components/capture/WebClipModal'
 import { Dialog } from '@/components/common/Dialog'
 import { EmptyState } from '@/components/common/EmptyState'
 import { ErrorPanel } from '@/components/common/ErrorPanel'
+import { PendingDiffDialog } from '@/components/editor/PendingDiffDialog'
+import { RollbackDialog } from '@/components/overview/RollbackDialog'
 import { useT } from '@/i18n'
 import { setUi, useUi } from '@/lib/store'
 import { openVaultPath } from '@/nav'
@@ -60,16 +65,6 @@ function NoteChooser({ target }: { target: string }) {
   )
 }
 
-/** Stand-in for modals whose components arrive with later steps (Quick Capture, clip, batch, pending diff, rollback). */
-function Unavailable() {
-  const t = useT()
-  return (
-    <Dialog open onClose={close} title={t('modal.unavailableTitle')} size="sm">
-      <p className="text-sm text-muted">{t('modal.unavailable')}</p>
-    </Dialog>
-  )
-}
-
 /** Renders the modal named by the UI store's `modal` state. */
 export function ModalHost() {
   const modal = useUi((state) => state.modal)
@@ -78,10 +73,27 @@ export function ModalHost() {
     case 'noteChooser':
       return <NoteChooser target={modal.target} />
     case 'quickCapture':
+      return (
+        <QuickCaptureModal
+          key={modal.form === undefined ? 'choose' : `${modal.form.kind}:${modal.form.id}`}
+          form={modal.form}
+          onClose={close}
+        />
+      )
     case 'webClip':
+      return <WebClipModal onClose={close} />
     case 'batchImport':
-    case 'pendingDiff':
+      return <BatchImportModal onClose={close} />
     case 'rollbackPreview':
-      return <Unavailable />
+      return <RollbackDialog key={modal.batchId} batchId={modal.batchId} onClose={close} />
+    case 'pendingDiff':
+      return (
+        <PendingDiffDialog
+          key={modal.pendingId}
+          pendingId={modal.pendingId}
+          notificationId={modal.notificationId}
+          onClose={close}
+        />
+      )
   }
 }
