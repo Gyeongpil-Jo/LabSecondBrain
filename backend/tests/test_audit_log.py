@@ -410,6 +410,33 @@ def test_degraded_log_flushes_backlog_in_order_on_next_append(
     assert [line["seq"] for line in lines_of(labsb / AUDIT_FILE)] == [1, 2, 3]
 
 
+def test_record_with_lone_surrogate_is_escaped_and_later_records_are_written(
+    labsb: Path,
+) -> None:
+    log = AuditLog(labsb)
+    log.append(allowed())
+    log.append(allowed(path="00_Inbox/import \udcb0\udcfa.md"))
+    for _ in range(3):
+        log.append(allowed())
+    assert log.status == "ok"
+    lines = lines_of(labsb / AUDIT_FILE)
+    assert [line["seq"] for line in lines] == [1, 2, 3, 4, 5]
+    assert lines[1]["path"] == "00_Inbox/import \udcb0\udcfa.md"
+    assert b"\\udcb0" in (labsb / AUDIT_FILE).read_bytes()
+
+
+def test_record_that_cannot_be_encoded_does_not_block_later_records(
+    labsb: Path,
+) -> None:
+    log = AuditLog(labsb)
+    unencodable = AuditEntry(result="allowed", details={"reason": object()})  # type: ignore[dict-item]
+    log.append(unencodable)
+    log.append(allowed())
+    assert log.status == "ok"
+    seqs = [line["seq"] for line in lines_of(labsb / AUDIT_FILE)]
+    assert seqs[-1] == 2
+
+
 def test_missing_state_folder_is_created(vault_dir: Path) -> None:
     log = AuditLog(vault_dir / ".labsb")
     log.append(allowed())

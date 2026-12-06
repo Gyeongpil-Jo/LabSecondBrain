@@ -113,6 +113,7 @@ class ErrorCode(StrEnum):
     CLAUDE_DISABLED = "claude_disabled"
     VAULT_NOT_ADOPTABLE = "vault_not_adoptable"
     ADOPTION_DIRTY_WORKTREE = "adoption_dirty_worktree"
+    ADOPTION_UNSAFE_GIT_CONFIG = "adoption_unsafe_git_config"
     AUTO_LINK_NOT_FOUND = "auto_link_not_found"
     NOTIFICATION_CLOSED = "notification_closed"
     # 413
@@ -243,6 +244,7 @@ _STATUS_ROWS: Final[tuple[tuple[HTTPStatus, tuple[ErrorCode, ...]], ...]] = (
             ErrorCode.CLAUDE_DISABLED,
             ErrorCode.VAULT_NOT_ADOPTABLE,
             ErrorCode.ADOPTION_DIRTY_WORKTREE,
+            ErrorCode.ADOPTION_UNSAFE_GIT_CONFIG,
             ErrorCode.AUTO_LINK_NOT_FOUND,
             ErrorCode.NOTIFICATION_CLOSED,
         ),

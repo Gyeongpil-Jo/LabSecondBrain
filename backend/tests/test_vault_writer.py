@@ -8,7 +8,7 @@ import os
 import stat
 import threading
 import unicodedata
-from collections.abc import Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Final
@@ -17,7 +17,11 @@ import pytest
 
 from backend.core import vault_writer
 from backend.core.audit_log import AuditLog, AuditRecord
-from backend.core.git_manager import GitSnapshotManager, SnapshotFailedError
+from backend.core.git_manager import (
+    GitSnapshotManager,
+    GitStateError,
+    SnapshotFailedError,
+)
 from backend.core.guardrails import (
     DEFAULT_RULES_PATH,
     EffectivePolicy,
@@ -25,7 +29,7 @@ from backend.core.guardrails import (
     WriteOp,
     WriteOrigin,
 )
-from backend.core.note_file import body_sha256, parse_note
+from backend.core.note_file import DELETE, body_sha256, parse_note
 from backend.core.paths import VaultPathConfig, VaultPathError
 from backend.core.profile_loader import ProfileRegistry
 from backend.core.vault_indexer import Indexer, IndexNotReadyError
@@ -1020,3 +1024,187 @@ def test_audit_records_never_hold_note_content(stack: WriterStack) -> None:
     raw = (stack.vault / ".labsb" / "audit_log.jsonl").read_text()
     assert "First draft" not in raw and "Lab meeting" not in raw
     assert all(json.loads(line) for line in raw.splitlines())
+
+
+# --- review fixes (Step 2 review) ---------------------------------------------------
+
+BARRIER_TIMEOUT_S: Final = 2.0
+
+
+def _case_insensitive(folder: Path) -> bool:
+    probe = folder / "Case-Probe"
+    probe.mkdir()
+    try:
+        return (folder / "case-probe").exists()
+    finally:
+        probe.rmdir()
+
+
+def _run_both(*targets: Callable[[], None]) -> list[BaseException | None]:
+    """Run ``targets`` in parallel threads and return what each raised."""
+    outcomes: list[BaseException | None] = [None] * len(targets)
+
+    def run(index: int) -> None:
+        try:
+            targets[index]()
+        except BaseException as error:  # reported to the test, not swallowed
+            outcomes[index] = error
+
+    threads = [threading.Thread(target=run, args=(i,)) for i in range(len(targets))]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    return outcomes
+
+
+def _wait_at(barrier: threading.Barrier) -> None:
+    """Meet the other thread if it gets here; go on alone when it cannot."""
+    try:
+        barrier.wait(BARRIER_TIMEOUT_S)
+    except threading.BrokenBarrierError:
+        pass
+
+
+def test_concurrent_create_under_case_variant_new_folders_refuses_second_with_path_case_conflict(  # noqa: E501
+    stack: WriterStack, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    if not _case_insensitive(stack.vault):
+        pytest.skip("the temporary file system is case-sensitive")
+    barrier = threading.Barrier(2)
+    real_store = vault_writer.store_atomically
+
+    def store_at_barrier(
+        target: Path, data: bytes, mode: int | None, exclusive: bool
+    ) -> None:
+        _wait_at(barrier)
+        real_store(target, data, mode, exclusive)
+
+    monkeypatch.setattr(vault_writer, "store_atomically", store_at_barrier)
+    first, second = "00_Inbox/NewDir/a.md", "00_Inbox/newdir/b.md"
+
+    outcomes = _run_both(
+        lambda: human_create(stack, first, INBOX_TEXT),
+        lambda: human_create(stack, second, INBOX_TEXT.replace("Idea", "Other")),
+    )
+
+    errors = [error for error in outcomes if error is not None]
+    assert len(errors) == 1
+    assert isinstance(errors[0], VaultPathError)
+    assert errors[0].code == "path_case_conflict"
+    created = [
+        rel
+        for rel, error in zip((first, second), outcomes, strict=True)
+        if error is None
+    ]
+    refused = second if created == [first] else first
+    allowed = {r.path for r in stack.records() if r.result == "allowed"}
+    assert created[0] in allowed and refused not in allowed
+    assert stack.index.find_by_name(_name_of(refused)) == []
+    assert len(list((stack.vault / "00_Inbox").glob("*/*.md"))) == 1
+
+
+def _name_of(rel: str) -> str:
+    return rel.rpartition("/")[2].removesuffix(".md")
+
+
+def test_concurrent_trash_of_same_basename_keeps_both_files_in_trash(
+    stack: WriterStack, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    first, second = "90_Dashboards/board.canvas", "00_Inbox/board.canvas"
+    first_text = '{"nodes": [], "edges": [], "from": "dashboards"}\n'
+    second_text = '{"nodes": [], "edges": [], "from": "inbox"}\n'
+    with stack.writer.batch(HE, "api:canvas.create", "canvas") as batch:
+        batch.write_canvas(first, first_text)
+        batch.write_canvas(second, second_text)
+    barrier = threading.Barrier(2)
+    real_rename = os.rename
+
+    def rename_at_barrier(source: object, destination: object) -> None:
+        if "/.trash/" in str(destination):
+            _wait_at(barrier)
+        real_rename(source, destination)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(os, "rename", rename_at_barrier)
+    results: dict[str, vault_writer.WriteResult] = {}
+
+    def trash(rel: str, text: str) -> None:
+        with stack.writer.batch(HE, "api:notes.trash", "trash") as batch:
+            results[rel] = batch.trash(rel, if_match=sha(text.encode()))
+
+    outcomes = _run_both(
+        lambda: trash(first, first_text), lambda: trash(second, second_text)
+    )
+
+    assert outcomes == [None, None]
+    trashed = sorted((stack.vault / ".trash").iterdir())
+    assert sorted(p.read_text(encoding="utf-8") for p in trashed) == sorted(
+        [first_text, second_text]
+    )
+    assert results[first].trashed_to != results[second].trashed_to
+
+
+def test_regeneration_after_human_removed_tags_keeps_them_removed(
+    stack: WriterStack,
+) -> None:
+    generated = KNOWLEDGE_TEXT.replace("title:", "tags: [auto-guess]\ntitle:")
+    agent_generate(stack, KNOWLEDGE, generated)
+    current = sha(stack.read(KNOWLEDGE))
+    with stack.writer.batch(HE, "api:notes.properties", "untag") as batch:
+        batch.patch_frontmatter(KNOWLEDGE, {"tags": DELETE}, if_match=current)
+
+    result = agent_generate(stack, KNOWLEDGE, generated.replace("Slide 01", "Slide 02"))
+
+    assert result.changed
+    note = parse_note(stack.read(KNOWLEDGE).decode())
+    assert note.get("tags") is None
+    assert "Slide 02" in note.body
+
+
+@pytest.mark.parametrize(
+    "alias_lines",
+    ['aliases: "a\\nb"\n', "aliases: >\n  first line\n  second line\n"],
+    ids=["quoted", "folded"],
+)
+def test_regeneration_with_multiline_human_alias_keeps_alias_or_goes_pending(
+    stack: WriterStack, alias_lines: str
+) -> None:
+    agent_generate(stack, KNOWLEDGE, KNOWLEDGE_TEXT)
+    current = stack.read(KNOWLEDGE)
+    edited = current.decode().replace("---\n# Lab", f"{alias_lines}---\n# Lab", 1)
+    with stack.writer.batch(HE, NOTES_SAVE, "alias") as batch:
+        batch.overwrite(KNOWLEDGE, edited, if_match=sha(current))
+    alias = parse_note(edited).get("aliases")
+    assert alias is not None
+
+    result = agent_generate(stack, KNOWLEDGE, KNOWLEDGE_TEXT_V2)
+
+    assert result.changed
+    text = stack.read(KNOWLEDGE).decode()
+    note = parse_note(text)
+    assert note.get("aliases") == alias
+    assert alias_lines in text
+    assert "Slide 02" in note.body
+    assert note.get("body_sha256").value == body_sha256(note.body)  # type: ignore[union-attr]
+    assert stack.vault_state.pending.list() == []
+
+
+def test_local_filter_driver_suspends_agent_writes_without_running_it(
+    stack: WriterStack, tmp_path: Path
+) -> None:
+    marker = tmp_path / "filter-ran"
+    run_git(stack.vault, "config", "--local", "filter.x.clean", f"touch '{marker}'")
+    (stack.vault / ".git" / "info" / "attributes").write_text("* filter=x\n")
+    stack.write_raw(INBOX_NOTE, INBOX_TEXT)
+
+    with pytest.raises(GuardrailViolationError) as caught:
+        agent_generate(stack, KNOWLEDGE, KNOWLEDGE_TEXT)
+
+    assert caught.value.code == "writes_suspended"
+    assert caught.value.details == {"reason": "git_unsafe_config"}
+    human_create(stack, "00_Inbox/second.md", INBOX_TEXT.replace("Idea", "Second"))
+    assert (stack.vault / "00_Inbox/second.md").exists()
+    with pytest.raises(GitStateError) as deferred:
+        stack.writer.commit_human_edits()
+    assert deferred.value.code == "unsafe_config"
+    assert not marker.exists()

@@ -835,3 +835,118 @@ def test_pending_path_is_stored_as_nfc(vault_dir: Path) -> None:
         os.stat(vault_dir / ".labsb" / "pending" / f"{result.entry.id}.md").st_mode
     )
     assert mode == 0o644
+
+
+# --- review fixes: repository configuration that runs commands (api-security-3) -----
+
+
+def add_filter_driver(vault: Path, marker: Path) -> None:
+    run_git(vault, "config", "--local", "filter.x.clean", f"touch '{marker}'; cat")
+    write_file(vault, ".git/info/attributes", "* filter=x\n")
+
+
+def test_adopt_repository_with_local_filter_driver_is_refused_and_runs_nothing(
+    vault_dir: Path, state_dir: Path, tmp_path: Path, started_states: list[VaultState]
+) -> None:
+    make_clean_repo(vault_dir)
+    marker = tmp_path / "filter-ran"
+    add_filter_driver(vault_dir, marker)
+    write_file(vault_dir, NOTE, NOTE_TEXT + "touched\n")
+    state = start(started_states, make_state(vault_dir, state_dir))
+
+    with pytest.raises(VaultAdoptionError) as preview:
+        state.adoption_preview()
+    with pytest.raises(VaultAdoptionError) as adopt:
+        state.adopt(DEFAULT_PROFILE)
+
+    assert preview.value.code == adopt.value.code == "adoption_unsafe_git_config"
+    assert adopt.value.keys == ["filter.x.clean"]
+    assert not marker.exists()
+    assert not (vault_dir / ".labsb").exists()
+    assert state.status().vault == "adoption_required"
+
+
+def test_initialized_vault_with_local_filter_driver_starts_with_unsafe_git_state(
+    vault_dir: Path, state_dir: Path, tmp_path: Path
+) -> None:
+    first = make_state(vault_dir, state_dir)
+    first.start()
+    first.close()
+    marker = tmp_path / "filter-ran"
+    add_filter_driver(vault_dir, marker)
+    write_file(vault_dir, NOTE, NOTE_TEXT)
+
+    second = make_state(vault_dir, state_dir)
+    try:
+        status = second.start()
+        assert status.vault == "initialized"
+        assert status.git == "unsafe_config"
+        assert second.git_status().state == "unsafe_config"
+    finally:
+        second.close()
+    assert not marker.exists()
+
+
+# --- review fixes: Git exclusion follows the profiles (02 7.2) ------------------------
+
+
+class FixedRoles:
+    """Stands in for ``ProfileRegistry.role_paths``."""
+
+    def __init__(self, attachments: list[str]) -> None:
+        self.attachments = attachments
+
+    def role_paths(self, role: str) -> list[str]:
+        return list(self.attachments) if role == "attachments" else []
+
+
+def test_refresh_git_excludes_rewrites_block_from_current_attachment_roles(
+    vault_dir: Path, state_dir: Path, started_states: list[VaultState]
+) -> None:
+    state = start(started_states, make_state(vault_dir, state_dir))
+    git = state._git
+
+    folders = state.refresh_git_excludes(FixedRoles(["_attachments", "_media"]))
+
+    assert folders == [
+        "_attachments/PPT_Imports/",
+        "_attachments/Analysis_Plots/",
+        "_media/PPT_Imports/",
+        "_media/Analysis_Plots/",
+    ]
+    exclude = (vault_dir / ".git" / "info" / "exclude").read_text()
+    assert "_media/Analysis_Plots/\n" in exclude
+    assert git.is_git_excluded("_media/PPT_Imports/deck/slide-01.png") is True
+    assert exclude.count(EXCLUDE_MARKER) == 1
+
+
+def test_refresh_git_excludes_with_tracked_attachments_excludes_no_folder(
+    vault_dir: Path, state_dir: Path, started_states: list[VaultState]
+) -> None:
+    state = start(started_states, make_state(vault_dir, state_dir))
+    yaml_path = vault_dir / ".labsb" / "vault.yaml"
+    mapping = yaml.safe_load(yaml_path.read_text(encoding="utf-8"))
+    mapping["git"] = {"track_generated_attachments": True}
+    yaml_path.write_text(yaml.safe_dump(mapping), encoding="utf-8")
+    state.close()
+    started_states.remove(state)
+    state = start(started_states, make_state(vault_dir, state_dir))
+
+    folders = state.refresh_git_excludes(FixedRoles(["_media"]))
+
+    assert folders == []
+    assert state._git.is_git_excluded("_media/PPT_Imports/x.png") is False
+
+
+def test_refresh_git_excludes_before_adoption_writes_nothing(
+    vault_dir: Path, state_dir: Path, started_states: list[VaultState]
+) -> None:
+    make_clean_repo(vault_dir)
+    exclude_file = vault_dir / ".git" / "info" / "exclude"
+    before = exclude_file.read_bytes()
+    state = start(started_states, make_state(vault_dir, state_dir))
+
+    state.refresh_git_excludes(FixedRoles(["_media"]))
+
+    assert exclude_file.read_bytes() == before
+    assert state._git.is_git_excluded("_media/Analysis_Plots/x.png") is True
