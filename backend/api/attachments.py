@@ -5,17 +5,21 @@ Serves vault files that are neither notes nor canvases, by path or by the name a
 are shown inline and everything else (``.svg``, ``.html``, ``.pdf`` included) is
 a download. ``SecurityMiddleware`` gives every response under this prefix the
 ``sandbox; default-src 'none'`` CSP. There is no upload route in v1 (02 1.1).
-The slide route of the same table belongs to the PPT importer card (Step 3).
+
+``GET /api/attachments/slides/{content_hash}/{n}`` serves a PPT slide image from
+``<attachments>/PPT_Imports/<content_hash>/slide-NN.png`` (03 4.3, D-16) under
+the ``{attachments}`` folder of every installed profile. The folder is named by
+content, so the response is ``immutable``.
 """
 
 from __future__ import annotations
 
 import os
 import stat
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from typing import Annotated, Final
 
-from fastapi import APIRouter, Query, Request
+from fastapi import APIRouter, Path, Query, Request
 from fastapi.responses import FileResponse, Response
 
 from backend.api.deps import IndexerDep, ReadyCtx
@@ -28,6 +32,7 @@ from backend.api.notes import (
 )
 from backend.app_context import AppContext
 from backend.core.paths import ResolvedPath, VaultPathError, extension_of
+from backend.core.ppt_format import slide_image_path
 from backend.core.vault_indexer import Indexer
 
 router = APIRouter(prefix="/api/attachments", tags=["attachments"])
@@ -44,7 +49,13 @@ DOWNLOAD_TYPE: Final = "application/octet-stream"
 INLINE: Final = "inline"
 DOWNLOAD: Final = "attachment"
 CACHE_CONTROL: Final = "private, no-cache"
+SLIDE_CACHE_CONTROL: Final = "private, max-age=31536000, immutable"
 SEPARATOR: Final = "/"
+ATTACHMENTS_ROLE: Final = "attachments"
+CONTENT_HASH_PATTERN: Final = "^[0-9a-f]{64}$"
+FIRST_SLIDE: Final = 1
+
+NotFound = Callable[[str], ApiError]
 
 
 def _not_found(path: str) -> ApiError:
@@ -78,16 +89,22 @@ def _matches(request: Request, etag: str) -> bool:
     return etag in (item.strip() for item in candidates.split(","))
 
 
-def _file_response(request: Request, resolved: ResolvedPath) -> Response:
+def _file_response(
+    request: Request,
+    resolved: ResolvedPath,
+    *,
+    cache_control: str = CACHE_CONTROL,
+    not_found: NotFound = _not_found,
+) -> Response:
     """The file's bytes with the 05 3.3 headers; ``Range`` and ``HEAD`` included."""
     try:
         info = os.lstat(resolved.abs_path)
     except FileNotFoundError:
-        raise _not_found(resolved.rel) from None
+        raise not_found(resolved.rel) from None
     if not stat.S_ISREG(info.st_mode):
-        raise _not_found(resolved.rel)
+        raise not_found(resolved.rel)
     etag = _entity_tag(info)
-    headers = {"ETag": etag, "Cache-Control": CACHE_CONTROL}
+    headers = {"ETag": etag, "Cache-Control": cache_control}
     if _matches(request, etag):
         return Response(status_code=304, headers=headers)
     media_type = IMAGE_TYPES.get(resolved.ext)
@@ -138,3 +155,48 @@ def attachment_by_name(
     if len(candidates) > 1:
         raise ApiError(ErrorCode.NAME_AMBIGUOUS, details={"paths": candidates})
     return _file_response(request, _resolve_attachment(ctx, indexer, candidates[0]))
+
+
+# --- PPT slide images (05 3.3, 03 4.3) ----------------------------------------------
+
+
+def _slide_not_rendered(path: str) -> ApiError:
+    return ApiError(ErrorCode.SLIDE_NOT_RENDERED)
+
+
+def _slide_candidates(ctx: AppContext, content_hash: str, n: int) -> list[str]:
+    """The slide's path under each installed profile's ``{attachments}`` folder."""
+    folders = ctx.registry.role_paths(ATTACHMENTS_ROLE)
+    return [
+        slide_image_path(folder.strip(SEPARATOR), content_hash, n)
+        for folder in folders
+        if folder.strip(SEPARATOR)
+    ]
+
+
+def _resolve_slide(ctx: AppContext, content_hash: str, n: int) -> ResolvedPath:
+    for path in _slide_candidates(ctx, content_hash, n):
+        try:
+            resolved = resolve_for_read(ctx, path)
+        except VaultPathError:
+            continue
+        if os.path.isfile(resolved.abs_path):
+            return resolved
+    raise _slide_not_rendered(content_hash)
+
+
+@router.get("/slides/{content_hash}/{n}")
+@router.head("/slides/{content_hash}/{n}", include_in_schema=False)
+def slide_image(
+    request: Request,
+    content_hash: Annotated[str, Path(pattern=CONTENT_HASH_PATTERN)],
+    n: Annotated[int, Path(ge=FIRST_SLIDE)],
+    ctx: ReadyCtx,
+) -> Response:
+    """Slide ``n`` (unpadded in the address) of the deck version ``content_hash``."""
+    return _file_response(
+        request,
+        _resolve_slide(ctx, content_hash, n),
+        cache_control=SLIDE_CACHE_CONTROL,
+        not_found=_slide_not_rendered,
+    )
