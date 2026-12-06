@@ -1,1 +1,53 @@
-/* canvas styles: filled by a later step (06 1.2). Imported from index.css. */
+/* Lineage graph and JSON Canvas board (06 8). Imported from index.css. Colours come only from the
+   tokens of 06 2.5; card and edge colours from a file arrive as var(--canvas-color-N) or #RRGGBB. */
+
+@layer components {
+  /* Lineage: the selected node's path gets the accent colour, other edges fade (06 8.1). */
+  .lineage-graph .react-flow__edge.lineage-edge-on-path .react-flow__edge-path {
+    stroke: var(--accent);
+    stroke-width: 2.5;
+  }
+
+  .lineage-graph .react-flow__edge.lineage-edge-off-path {
+    opacity: 0.25;
+  }
+
+  .lineage-graph .react-flow__handle {
+    background: var(--border);
+    border-color: var(--surface);
+  }
+
+  /* Canvas board: side handles appear on hover and on the selected card, like Obsidian. */
+  .canvas-board .react-flow__handle {
+    width: 10px;
+    height: 10px;
+    background: var(--accent);
+    border: 2px solid var(--surface);
+    opacity: 0;
+    transition: opacity 120ms ease-in-out;
+  }
+
+  .canvas-board .react-flow__node:hover .react-flow__handle,
+  .canvas-board .react-flow__node.selected .react-flow__handle,
+  .canvas-board .react-flow__handle.connectingfrom,
+  .canvas-board .react-flow__handle.connectingto {
+    opacity: 1;
+  }
+
+  /* Groups are flat nodes drawn below their cards: keep them see-through. */
+  .canvas-board .canvas-group {
+    background-color: color-mix(in srgb, var(--surface-alt) 40%, transparent);
+  }
+
+  .canvas-board .react-flow__edge-text {
+    fill: var(--fg);
+  }
+
+  .canvas-board .react-flow__edge-textbg {
+    fill: var(--surface);
+  }
+
+  .canvas-board .canvas-text {
+    overflow-wrap: anywhere;
+  }
+}
