@@ -29,8 +29,8 @@ export function AuditReports() {
           >
             <FileText size={14} className="shrink-0 text-muted" aria-hidden="true" />
             <span className="min-w-0 flex-1 truncate">{report.name}</span>
-            <span className="shrink-0 text-xs text-muted">{report.date}</span>
-            <span className="shrink-0 font-mono text-xs text-muted">{report.profile}</span>
+            <span className="shrink-0 text-xs text-muted">{report.date ?? '—'}</span>
+            <span className="shrink-0 font-mono text-xs text-muted">{report.profile ?? '—'}</span>
           </button>
         </li>
       ))}

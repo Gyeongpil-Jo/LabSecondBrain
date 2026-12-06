@@ -233,7 +233,9 @@ describe('BatchImportModal', () => {
   it('test_batch_import_bibtex_takes_no_entity', async () => {
     const api = mockApi({
       'GET /api/templates': json(TEMPLATES),
-      'POST /api/templates/batch/preview': json(preview({ entity: null, ignored_columns: [], rows: [] })),
+      'POST /api/templates/batch/preview': json(
+        preview({ entity: 'literature_import', ignored_columns: [], rows: [] }),
+      ),
     })
     renderModal()
     const file = new File(['@article{a, title={x}}'], 'refs.bib')

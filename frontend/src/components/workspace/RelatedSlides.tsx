@@ -69,7 +69,8 @@ function RelatedSlideItem({ slide, notePath }: { slide: RelatedSlide; notePath: 
       pushNotice('success', t('workspace.unlinked'))
       void client.invalidateQueries({ queryKey: keys.relatedSlides(notePath) })
       void client.invalidateQueries({ queryKey: areaKey('approvals') })
-      trackJob(client, sync, language)
+      // null when no worker supervisor runs: the candidate is written, no sync was queued.
+      if (sync !== null) trackJob(client, sync, language)
     },
     onError: (error) => {
       setConfirming(false)

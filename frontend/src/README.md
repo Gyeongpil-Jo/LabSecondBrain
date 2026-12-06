@@ -103,6 +103,11 @@ Request parameter types: `PageParams`,
 `CLIP_WARNING_CODES`, `MERMAID_CODES`, `CODE_NAMESPACES` and types `ErrorCode`, `NotificationType`,
 `ClaudeErrorCode`, `LineageCode`, `ClipWarningCode`, `MermaidCode`, `CodeNamespace`.
 
+`ERROR_CODES` holds every code of `backend/api/errors.py` (checked by `i18n.test.ts` against
+`src/test/backend-error-codes.json`), the worker codes of 03 (`Job.error.code`, `last_run.error_code`,
+`ConfirmResult.reason`, the `code` param of the PPT and analysis notifications) and the `client_*` codes.
+`CLAUDE_ERROR_CODES` adds the two local stream codes `conversation_not_found` and `index_not_ready` (retryable).
+
 ### Router modules
 
 | Module           | Exports                                                                                                                                                                                                                                                                                                                                       |
@@ -111,7 +116,7 @@ Request parameter types: `PageParams`,
 | notes.ts         | `getNoteTree(kinds?)`, `getNote(path)`, `saveNote(path, text, ifMatch)`, `patchProperties(path, patch, ifMatch)`, `createNote(request)`, `trashNote(path, ifMatch)`, `searchNotes(params)`, `suggestNames(params)`, `getNoteLinks(path)`, `resolveLink(target, from?)`, `getRelatedSlides(path)`, `getLineageSummary(path)`, `getPending(id)` |
 | attachments.ts   | `attachmentByNameUrl(name)`, `attachmentFileUrl(path)`, `slideImageUrl(contentHash, n)` (URLs for `<img src>`, no fetch)                                                                                                                                                                                                                      |
 | templates.ts     | `getTemplates`, `getForm(form)`, `getLinkOptions(request)`, `previewRender(request)`, `renderTemplate(request, ifMatch?)`, `previewBatch(request)`, `commitBatch(jobId, skipInvalid)`, `validateTemplate(text)`; type `BatchPreviewRequest`                                                                                                   |
-| clip.ts          | `previewClip(url)`, `saveClip(request)`, `CLIP_TIMEOUT_MS`                                                                                                                                                                                                                                                                                    |
+| clip.ts          | `previewClip(url)`, `saveClip(request)`, `CLIP_TIMEOUT_MS` (45 s), `CLIP_SERVER_MAX_MS` (40 s)                                                                                                                                                                                                                                                |
 | approvals.ts     | `listApprovals(params?)`, `getApprovalDetail(path)`, `decideApproval(path, 'approved'\|'rejected', ifMatch)`, `suggestLinks(sourcePath)`, `unlinkAutoLink(request)`                                                                                                                                                                           |
 | measurements.ts  | `listPendingMeasurements(params?)`, `runMeasurements(paths)`, `reanalyzeMeasurement(path, waive?)`, `getMeasurementResult(path)`                                                                                                                                                                                                              |
 | tables.ts        | `listTableTypes`, `queryTable(query)`, `listPresets`, `runPreset(id, params?)`                                                                                                                                                                                                                                                                |
@@ -136,6 +141,17 @@ Request parameter types: `PageParams`,
 - `ws.ts`: `installFakeWebSocket(): { sockets, latest() }`; `FakeWebSocket` with `open()`, `receive(frame)`,
   `serverClose(code?, reason?)`, `sent`, `closedByClient`.
 - `shared.ts`: `loadShared(rel)`, `loadSharedJson<T>(rel)`, `sharedPath(rel)`, `SHARED_DATA_DIR`.
+- `backend-error-codes.json`: `{ source, codes }`, the sorted keys of `STATUS_BY_CODE` in `backend/api/errors.py`
+  plus its generic `bad_request`. `i18n.test.ts` fails when one of them has no `error.<code>` message. Regenerate it
+  from the repository root after the backend adds a code:
+
+  ```sh
+  PYTHONPATH=. .venv/bin/python -c "import json; from backend.api import errors; \
+  codes = sorted(set(errors.STATUS_BY_CODE) | {errors._GENERIC_CLIENT_ERROR_CODE}); \
+  print(json.dumps({'source': 'backend/api/errors.py', 'codes': codes}, indent=2))" \
+  > frontend/src/test/backend-error-codes.json
+  ```
+
 - `setup.ts` calls `vi.unstubAllGlobals()` after each test, so `mockApi` / `installFakeWebSocket` need no manual
   restore (and must be installed per test, not in `beforeAll`). It also holds every jsdom stub (06 10.2 plus
   `SVGElement.prototype.getBBox` for React Flow and `Range.prototype.getClientRects` / `getBoundingClientRect` for
@@ -174,17 +190,20 @@ initialFocusRef?)`; `useDebouncedValue(value, delayMs)`.
 - `AppShell.tsx`: `AppShell` (route component), `ShellLoading`.
 - `NavRail.tsx`: `NavRail`, `NAV_ITEMS`, type `NavItem`.
 - `StatusBanner.tsx`: `StatusBanner({ status, events })`, `statusBanners(status, events, language, reload?)`,
-  `writesSuspendedCause(status, language)`, `PROFILE_SETTINGS_URL`, types `Banner`, `BannerAction`,
-  `StatusBannerProps`.
+  `writesSuspendedCause(status, language)`, `gitProblemText(language, gitState)` (also Settings > Git),
+  `suspensionReasonText(language, reason)` (`vault_*`, `policy_error`, `audit_degraded`, `git_<state>`),
+  `PROFILE_SETTINGS_URL`, types `Banner`, `BannerAction`, `StatusBannerProps`.
 - `NotificationCenter.tsx`: `NotificationCenter({ count })`, `NotificationList({ limit?, className? })` (Overview
-  uses `limit={5}`), `NotificationItem({ notification })`, `notificationText(language, n)`, `pendingIdOf(n)`.
+  uses `limit={5}`), `NotificationItem({ notification })`, `notificationText(language, n)`, `pendingIdOf(n)`,
+  `confirmReasonText(language, reason)`.
 - `JobTray.tsx`: `JobTray`, `JobRow({ job })`, `trackJob(client, job, language)` (put a job a screen just started
   into the tray), `announceSettledJob(language, job)`, `settledJobNotice(language, job)`, `jobKindLabel`,
   `jobStateLabel`, `isActiveJob`.
 - `CommandPalette.tsx`: `CommandPalette`, `usePaletteCommands(query)`, `filterCommands(commands, query)`,
   `isPaletteShortcut(event, mac?)`, `isMacPlatform()`, `setPaletteSave(handler)`, `usePaletteSave(handler)` (the
   editor registers its save action), `NOTE_QUERY_MIN`, type `PaletteCommand`.
-- `AdoptionGate.tsx`: `AdoptionGate`, `dirtyPathsOf(preview, error)`.
+- `AdoptionGate.tsx`: `AdoptionGate`, `dirtyPathsOf(preview, error)`, `unsafeConfigKeysOf(error)` (`details.keys`
+  of 409 adoption_unsafe_git_config, shown for both GET and POST).
 - `ModalHost.tsx`: `ModalHost` (renders `ui.modal`: `NoteChooser`, and through `React.lazy` `QuickCaptureModal`,
   `WebClipModal`, `BatchImportModal`, `PendingDiffDialog`, `RollbackDialog`, so they stay out of the entry chunk;
   a skeleton dialog while a chunk loads, an error dialog if it fails), `linkName(target)`, `linkHeading(target)`.
@@ -206,8 +225,9 @@ initialFocusRef?)`; `useDebouncedValue(value, delayMs)`.
   `notices`), `ModalState` (`quickCapture { form? }`, `webClip`, `batchImport`, `pendingDiff { pendingId,
 notificationId }`, `rollbackPreview { batchId }`, `noteChooser { target }`, or `null`).
 - `streaming.ts`: `createSseParser()`, `parseAssistantEvent(message)`, `applyAssistantEvent(state, event)`,
-  `EMPTY_ANSWER`, `badgeKey(badge)`, `openFence(source)` (06 3.5; the preview and assistant cards reuse it); types
-  `SseMessage`, `SseParser`, `AnswerSegment`, `StreamingAnswer`.
+  `EMPTY_ANSWER`, `badgeKey(badge)`, `openFence(source)` (06 3.5; the preview and assistant cards reuse it),
+  `fenceStep(open, line)` (one line of the same fence tracking; `sliceSlideSection` uses it); types `SseMessage`,
+  `SseParser`, `AnswerSegment`, `StreamingAnswer`, `OpenFence`.
 - `diff.ts`: `diffLines(before, after)`, `splitLines(text)`, `exceedsDiffLimit(a, b)`, `DIFF_MAX_LINES`; types
   `DiffOp`, `DiffHunk`.
 - `ofm.ts` (06 3.2, shared vectors): `extractWikilinks(markdown)`, `splitWikilinks(text)`, `parseWikilink`,
@@ -273,8 +293,10 @@ onNodeMoved?, readOnly? })` (`readOnly`: no drag, connect or selection; the Tabl
   `readAnalysisBlock`), `AuditActions`, `AuditReports`,
   `SnapshotList`, `RollbackDialog({ batchId, onClose })`, `RollbackSummary`.
 - `components/settings`: `ProfilesTab`, `ProfileFiles`, `ProfileErrors`, `PluginTrustDialog`, `GuardrailsTab`,
-  `GitTab`, `ClaudeTab`, `EnvTab`, `CopyButton`, `JsonView`, `settingsTableClass`.
-- `components/capture`: `QuickCaptureModal({ form?, onClose })`, `WebClipModal({ onClose })`,
+  `GitTab` (`pushCommand(vaultPath)`, `unsafeConfigCommand(vaultPath)`), `ClaudeTab`, `EnvTab`, `CopyButton`,
+  `JsonView`, `settingsTableClass`.
+- `components/capture`: `QuickCaptureModal({ form?, onClose })`, `WebClipModal({ onClose })` (elapsed seconds while
+  fetching; a still-working note after `CLIP_SLOW_AFTER_MS`),
   `BatchImportModal({ onClose })`, `FormFields`, `formState.ts` (`initialValues`, `applyLinkDefault`,
   `renderRequest`, ...), `LINK_OPTIONS_DELAY_MS`, `PREVIEW_DELAY_MS`, `messages.ts` (`rowCodeText(language, code)`:
   `capture.rowCode.<code>`, then `error.<code>`, then the code; `templateWarning(language, raw)`: knap warning

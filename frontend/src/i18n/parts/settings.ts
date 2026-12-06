@@ -122,6 +122,9 @@ export const settingsEn = {
   gitPushRelative: 'The vault path is relative: run the command from the folder with compose.yaml.',
   gitNoRemote: 'No remote is configured. Pushing is up to you.',
   gitSnapshots: 'Snapshots',
+  gitStopped: 'Automatic writes are suspended: {cause}.',
+  gitUnsafeConfigHint:
+    'Settings in the repository itself (filters, textconv or external diff, includes, core.pager and similar) can make Git run commands. List them on the host with this command, remove them, then reload:',
   // Claude and MCP
   claudeModel: 'Model',
   claudeEnabled: 'Enabled',
@@ -284,6 +287,9 @@ export const settingsKo: Widen<typeof settingsEn> = {
   gitPushRelative: '볼트 경로가 상대 경로입니다. compose.yaml이 있는 폴더에서 실행하세요.',
   gitNoRemote: '원격이 없습니다. push는 직접 정하세요.',
   gitSnapshots: '스냅샷',
+  gitStopped: '자동 쓰기가 멈췄습니다: {cause}.',
+  gitUnsafeConfigHint:
+    '저장소 자체의 설정(filter, textconv나 외부 diff, include, core.pager 등)이 Git에게 명령을 실행하게 할 수 있습니다. 호스트에서 이 명령으로 목록을 보고 지운 뒤 다시 불러오세요:',
   claudeModel: '모델',
   claudeEnabled: '켜짐',
   claudeDisabled: '꺼짐',

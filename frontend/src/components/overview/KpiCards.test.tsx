@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event'
 import type { AuditReport, AuditSummary, Job, ProfileDetail } from '@/api/types'
 import { KpiCards } from '@/components/overview/KpiCards'
 import { AuditActions } from '@/components/overview/AuditActions'
+import { AuditReports } from '@/components/overview/AuditReports'
 import { createTestQueryClient, renderWithProviders, seedShell, statusFixture } from '@/components/shell/testing'
 import { getUi, initUi } from '@/lib/store'
 import { json, mockApi } from '@/test/api'
@@ -162,5 +163,19 @@ describe('AuditActions', () => {
     expect(screen.getByRole('button', { name: 'Run the vault audit' })).toBeDisabled()
     await userEvent.click(screen.getByRole('button', { name: 'Rescan the PPT folder' }))
     await waitFor(() => expect(getUi().notices.at(-1)?.text).toBe('The same job is already queued.'))
+  })
+})
+
+describe('AuditReports', () => {
+  it('test_audit_reports_without_date_or_profile_show_dash', async () => {
+    // vault_auditor.py lists a report whose frontmatter lacks date or profile with null values.
+    mockApi({
+      'GET /api/audit/reports': json({ items: [{ ...REPORT, date: null, profile: null, sha256: null }] }),
+    })
+    const client = createTestQueryClient()
+    seedShell(client)
+    renderWithProviders(<AuditReports />, { client })
+    const item = await screen.findByRole('button', { name: /Audit 2026-12-06/ })
+    expect(item).toHaveTextContent('Audit 2026-12-06——')
   })
 })

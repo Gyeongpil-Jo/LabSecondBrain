@@ -2,6 +2,8 @@
 // import note for the citation drawer and the wikilink targets of an answer
 // that are resolved after the answer is complete (06 3.5).
 
+import { fenceStep, type OpenFence } from '@/lib/streaming'
+
 /** 03 4.5: a slide section starts at a line `## Slide NN` (two or more digits). */
 const SLIDE_HEADING = /^## Slide (\d{2,})$/
 
@@ -14,19 +16,13 @@ export function sliceSlideSection(text: string, slideNumber: number): string | n
   const lines = text.split(/\r\n|\r|\n/)
   let start = -1
   let end = lines.length
-  let fence: string | null = null
+  let fence: OpenFence | null = null
   for (let i = 0; i < lines.length; i += 1) {
     const line = lines[i] ?? ''
-    // Slide text sits in code fences (03 4.5); a heading-like line inside one is text.
-    const marker = /^(`{3,}|~{3,})/.exec(line)?.[1]
-    if (marker !== undefined) {
-      if (fence === null) fence = marker
-      else if (marker.charAt(0) === fence.charAt(0) && marker.length >= fence.length && line.trim() === marker) {
-        fence = null
-      }
-      continue
-    }
-    if (fence !== null) continue
+    // Slide text sits in code fences (03 4.5, core/ppt_format.py); a heading-like line inside one is text.
+    const inside = fence !== null
+    fence = fenceStep(fence, line)
+    if (inside || fence !== null) continue
     const digits = SLIDE_HEADING.exec(line)?.[1]
     if (digits === undefined) continue
     if (start !== -1) {

@@ -7,12 +7,25 @@ import { ErrorPanel } from '@/components/common/ErrorPanel'
 import { isAbsolutePathValue } from '@/components/common/PathText'
 import { SnapshotList } from '@/components/overview/SnapshotList'
 import { CopyButton } from '@/components/settings/CopyButton'
-import { useT } from '@/i18n'
+import { gitProblemText } from '@/components/shell/StatusBanner'
+import { useLanguage, useT } from '@/i18n'
+
+function quotePath(vaultPath: string): string {
+  return /[\s'"$`\\]/.test(vaultPath) ? `'${vaultPath.replaceAll("'", "'\\''")}'` : vaultPath
+}
 
 /** The push command shown for the host (06 6.8); the vault path is used exactly as configured. */
 export function pushCommand(vaultPath: string): string {
-  const quoted = /[\s'"$`\\]/.test(vaultPath) ? `'${vaultPath.replaceAll("'", "'\\''")}'` : vaultPath
-  return `git -C ${quoted} push`
+  return `git -C ${quotePath(vaultPath)} push`
+}
+
+/**
+ * Lists the Git settings with their scope; the `local` and `worktree` ones are what makes the state
+ * `unsafe_config` (core/git_manager.py reads them without includes). /api/git/status does not name
+ * the keys, so the host command does.
+ */
+export function unsafeConfigCommand(vaultPath: string): string {
+  return `git -C ${quotePath(vaultPath)} config --list --show-scope --no-includes`
 }
 
 /** 06 6.8 Git tab: repository state, the push command to run on the host (no push button) and the snapshots. */
@@ -37,7 +50,9 @@ export function GitTab() {
 
 function GitState({ status, vaultPath }: { status: GitStatus; vaultPath: string | null }) {
   const t = useT()
+  const language = useLanguage()
   const none = t('settings.gitNone')
+  const problem = gitProblemText(language, status.state)
   const rows: [string, string][] = [
     [t('settings.gitState'), status.state],
     [t('settings.gitBranch'), status.branch ?? none],
@@ -58,6 +73,24 @@ function GitState({ status, vaultPath }: { status: GitStatus; vaultPath: string 
           </div>
         ))}
       </dl>
+      {problem !== null && (
+        <div role="alert" className="flex flex-col gap-1 rounded-md border border-critical/40 bg-critical/5 px-3 py-2">
+          <p className="text-critical">{t('settings.gitStopped', { cause: problem })}</p>
+          {status.state === 'unsafe_config' && (
+            <>
+              <p>{t('settings.gitUnsafeConfigHint')}</p>
+              {vaultPath !== null && (
+                <div className="flex items-center gap-2">
+                  <code className="rounded-md border border-border bg-surface-alt px-2 py-1 font-mono text-xs">
+                    {unsafeConfigCommand(vaultPath)}
+                  </code>
+                  <CopyButton text={unsafeConfigCommand(vaultPath)} />
+                </div>
+              )}
+            </>
+          )}
+        </div>
+      )}
       {status.remotes.length === 0 && <p className="text-muted">{t('settings.gitNoRemote')}</p>}
       {status.remotes.length > 0 && command !== null && vaultPath !== null && (
         <div className="flex flex-col gap-1">

@@ -59,10 +59,18 @@ export type PathClass =
 // ---------------------------------------------------------------------------
 // 3.1 Status, adoption, jobs (system.py)
 
+/**
+ * 02 7.1 / 8.3 plus `unsafe_config` (core/git_manager.py GitState): the repository's own
+ * configuration can make git run commands. Neither /api/status nor /api/git/status names the
+ * keys; only the adoption routes do (409 adoption_unsafe_git_config, `details.keys`).
+ */
+export type GitState =
+  'ok' | 'locked' | 'detached_head' | 'operation_in_progress' | 'unsupported_layout' | 'unsafe_config'
+
 /** 02 8.3. */
 export type VaultStatus = {
   vault: 'initialized' | 'adoption_required' | 'unavailable' | 'read_only'
-  git: 'ok' | 'locked' | 'detached_head' | 'operation_in_progress' | 'unsupported_layout'
+  git: GitState
   index: 'building' | 'ready'
   audit: 'ok' | 'degraded'
   policy: 'ok' | 'error'
@@ -130,6 +138,9 @@ export type AdoptionPreview = {
 
 /** GET /api/vault/adoption. */
 export type VaultAdoption = { preview: AdoptionPreview; profiles: ProfileInfo[] }
+
+/** `details` of 409 adoption_unsafe_git_config (GET and POST /api/vault/adoption): the repository-local keys. */
+export type AdoptionUnsafeConfigDetails = { keys: string[] }
 
 /** 03 1.1 / 05 1.6. */
 export type JobKind =
@@ -438,7 +449,7 @@ export type BatchRow = {
 }
 export type BatchPreview = {
   job_id: string
-  entity: string | null
+  entity: string
   total: number
   ok: number
   errors: number
@@ -542,7 +553,8 @@ export type Candidate = {
 }
 
 export type CandidateDetail = Candidate & {
-  slide_text: string
+  /** NFC text of the slide now; null when the import note or the slide is gone. */
+  slide_text: string | null
   evidence_span: [number, number] | null
   target_excerpt: string | null
   target_sha256: string | null
@@ -553,8 +565,8 @@ export type ApprovalCounts = { pending: number; invalidated: number; approved: n
 /** GET /api/approvals. */
 export type ApprovalList = ListPage<Candidate> & { counts: ApprovalCounts }
 
-/** POST /api/approvals/decide and /unlink. */
-export type ApprovalSyncResult = { candidate: Candidate; sync: Job }
+/** POST /api/approvals/decide and /unlink. `sync` is null when no worker supervisor runs (nothing was queued). */
+export type ApprovalSyncResult = { candidate: Candidate; sync: Job | null }
 
 export type UnlinkRequest = { import_path: string; slide_number: number; target_note: string }
 
@@ -566,10 +578,12 @@ export type DataPath = { field: string; value: string | null; display: string | 
 export type PendingMeasurement = {
   path: string
   name: string
-  type: string
+  type: string | null
   selector: string | null
   plugin: string | null
-  data_path: DataPath
+  /** Null when the note could not be inspected for a data path. */
+  data_path: DataPath | null
+  /** 03 3.2 scan verdict: needs_path, missing_conditions, overwrite, rollback_hold, no_plugin, plugin_untrusted, raw_*. */
   blocked: string | null
 }
 
@@ -581,14 +595,16 @@ export type MeasurementResult = {
   quality_reasons: string[]
   fields: { key: string; value: number | null; unit: string | null }[]
   plots: { name: string; path: string }[]
-  data_path: DataPath
+  data_path: DataPath | null
   last_run: {
     id: string
     plugin_id: string
     origin: string
     started_at: string
-    duration_ms: number
+    /** Null when the run never got as far as the plugin. */
+    duration_ms: number | null
     outcome: 'written' | 'rejected' | 'failed' | 'stale'
+    /** An `error.<code>` of api/codes.ts (plugin_timeout, result_invalid, stale_input, ...). */
     error_code: string | null
     batch_id: string | null
   } | null
@@ -883,8 +899,9 @@ export type PluginTrust = {
 // ---------------------------------------------------------------------------
 // 3.13 Git (git.py)
 
+/** `unsupported_layout` and `unsafe_config` answer with no branch, head, remotes or dirty count. */
 export type GitStatus = {
-  state: 'ok' | 'locked' | 'detached_head' | 'operation_in_progress' | 'unsupported_layout'
+  state: GitState
   branch: string | null
   head: string | null
   dirty_files: number
@@ -936,7 +953,15 @@ export type AuditSummary = {
   profile_issues: number
 }
 
-export type AuditReport = { path: string; name: string; date: string; profile: string; mtime: string; sha256: string }
+/** `date`, `profile` and `sha256` are null when the report note lacks them or cannot be read. */
+export type AuditReport = {
+  path: string
+  name: string
+  date: string | null
+  profile: string | null
+  mtime: string
+  sha256: string | null
+}
 
 /** 02 5. */
 export type AuditResult =

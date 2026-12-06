@@ -123,6 +123,35 @@ describe('ResultDrawer', () => {
     expect(screen.queryByRole('button', { name: 'Analyse again' })).not.toBeInTheDocument()
   })
 
+  it('test_result_drawer_null_data_path_and_duration_show_placeholders_and_run_code', async () => {
+    // measurements.py: data_path null when the note cannot be inspected; duration_ms null when the
+    // run never reached the plugin; error_code is a worker code (03 3.3).
+    mockApi({
+      'GET /api/measurements/result': json(
+        result({
+          data_path: null,
+          last_run: {
+            id: 'r2',
+            plugin_id: 'raman_spectrum',
+            origin: 'auto',
+            started_at: '2026-12-06T10:12:00+09:00',
+            duration_ms: null,
+            outcome: 'failed',
+            error_code: 'plugin_timeout',
+            batch_id: null,
+          },
+        }),
+      ),
+    })
+    renderWithProviders(
+      <ResultDrawer row={measurementRow} onClose={() => undefined} analysis={analysis} analysisGate={null} />,
+    )
+    expect(await screen.findByText('No raw data path')).toBeInTheDocument()
+    expect(screen.getByText('The analysis plugin ran out of time.')).toBeInTheDocument()
+    expect(screen.getByText('—')).toBeInTheDocument()
+    expect(screen.queryByText(/ ms$/)).not.toBeInTheDocument()
+  })
+
   it('test_result_drawer_reanalyze_confirmation_sends_ticked_waivers', async () => {
     const user = userEvent.setup()
     const api = mockApi({

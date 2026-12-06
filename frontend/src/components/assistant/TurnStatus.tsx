@@ -7,11 +7,15 @@ import type { LiveTurn } from '@/components/assistant/useAskStream'
 import { buttonClass, toneClass } from '@/components/common/styles'
 import { codeMessage, errorMessage, translate, useLanguage, useT } from '@/i18n'
 
-/** Local conversation checks of 04 3.1 and 3.5: the answer is "start a new conversation". */
+/**
+ * Local conversation checks of 04 3.1 and 3.5, and a conversation deleted meanwhile
+ * (core/assistant.py `conversation_not_found`): the answer is "start a new conversation".
+ */
 const NEW_CONVERSATION_CODES: ReadonlySet<string> = new Set([
   'conversation_too_long',
   'conversation_stale',
   'conversation_busy',
+  'conversation_not_found',
 ])
 
 /** "Try again" only for the retryable codes of 04 1.4 (06 6.7). */

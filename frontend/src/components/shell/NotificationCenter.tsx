@@ -11,7 +11,7 @@ import { EmptyState } from '@/components/common/EmptyState'
 import { ErrorPanel } from '@/components/common/ErrorPanel'
 import { NoteLink } from '@/components/common/NoteLink'
 import { buttonClass, iconButtonClass, linkClass } from '@/components/common/styles'
-import { PROFILE_SETTINGS_URL } from '@/components/shell/StatusBanner'
+import { PROFILE_SETTINGS_URL, suspensionReasonText } from '@/components/shell/StatusBanner'
 import {
   codeMessage,
   errorMessage,
@@ -45,7 +45,8 @@ function paramText(value: unknown): string | null {
 
 /**
  * The text of a notification from its `type` and `params` (06 2.6, 03 8.2).
- * `params.code` is shown with its error message when it is a known code.
+ * `params.code` is shown with its error message when it is a known code, and `params.reason`
+ * with its text when it is a write suspension reason.
  */
 export function notificationText(language: Language, notification: Notification): string {
   const params: Record<string, string> = {}
@@ -55,10 +56,21 @@ export function notificationText(language: Language, notification: Notification)
   }
   const code = params.code
   if (code !== undefined && KNOWN_ERROR_CODES.has(code)) params.code = codeMessage(language, 'error', code)
+  const reason = params.reason === undefined ? null : suspensionReasonText(language, params.reason)
+  if (reason !== null) params.reason = reason
   if (!hasCodeMessage('notification', notification.type)) {
     return translate(language, 'error.unknown', { code: notification.type })
   }
   return codeMessage(language, 'notification', notification.type, params as MessageParams)
+}
+
+/**
+ * `ConfirmResult.reason` (03 8.1) as text: workers_unavailable, or the unwaivable condition of
+ * the analysis pre-check (needs_path, not_analyzable, raw_*, ...). Unknown codes stay as sent.
+ */
+export function confirmReasonText(language: Language, reason: string | null): string {
+  if (reason === null) return '—'
+  return KNOWN_ERROR_CODES.has(reason) ? codeMessage(language, 'error', reason) : reason
 }
 
 /** The pending id of a generated_blocked notification (03 8.2 params.pending_id). */
@@ -109,7 +121,10 @@ export function NotificationItem({ notification }: { notification: Notification 
     onSuccess: ({ notification: updated, result }) => {
       storeNotification(client, updated)
       if (!result.executed) {
-        pushNotice('warning', translate(language, 'notifications.notRun', { reason: result.reason ?? '—' }))
+        pushNotice(
+          'warning',
+          translate(language, 'notifications.notRun', { reason: confirmReasonText(language, result.reason) }),
+        )
       } else {
         pushNotice('success', translate(language, 'notifications.queued'))
         void client.invalidateQueries({ queryKey: ['jobs'] })

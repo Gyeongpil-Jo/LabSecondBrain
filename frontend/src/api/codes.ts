@@ -68,10 +68,14 @@ const GUARDRAIL_CODES = [
   'writes_suspended',
 ] as const
 
-/** The table of 05 1.2 by HTTP status, without the families above. */
+/**
+ * The table of 05 1.2 by HTTP status, without the families above, plus the codes
+ * backend/api/errors.py added (src/test/backend-error-codes.json is the full list).
+ */
 const HTTP_CODES = [
-  // 400
+  // 400 (`bad_request`: any other 4xx Starlette raises itself)
   'invalid_if_match',
+  'bad_request',
   // 403
   'origin_not_allowed',
   'csrf_header_missing',
@@ -111,6 +115,7 @@ const HTTP_CODES = [
   'claude_disabled',
   'vault_not_adoptable',
   'adoption_dirty_worktree',
+  'adoption_unsafe_git_config',
   'auto_link_not_found',
   'notification_closed',
   // 413
@@ -164,6 +169,7 @@ const HTTP_CODES = [
   'snapshot_failed',
   'knap_unavailable',
   'bridge_unavailable',
+  'workers_unavailable',
   'frontend_not_built',
   // 504
   'timeout',
@@ -171,13 +177,57 @@ const HTTP_CODES = [
   'query_timeout',
 ] as const
 
-/** `error.<code>`: every code of 05 1.2 and the three client_* codes of 06 2.2. */
+/**
+ * Codes that only background work sends (03): `Job.error.code`, `analysis_runs.error_code`
+ * (MeasurementResult.last_run), `ConfirmResult.reason`, the `code` param of the analysis and
+ * PPT notifications and the `ppt_import` result. Codes that are also HTTP codes are listed above.
+ */
+const WORKER_CODES = [
+  // supervisor and jobs (03 1.1)
+  'worker_disabled',
+  'job_failed',
+  'role_folder_missing',
+  'folder_role_missing',
+  // analysis verdicts and runs (03 3.2, 3.3)
+  'needs_path',
+  'missing_conditions',
+  'overwrite',
+  'same_failure',
+  'recently_changed',
+  'plugin_timeout',
+  'plugin_unavailable',
+  'plugin_input_error',
+  'plugin_error',
+  'result_invalid',
+  'stale_input',
+  'patch_keys_invalid',
+  // PPT import and slide rendering (03 4)
+  'ppt_watch_unavailable',
+  'incomplete_or_corrupt',
+  'source_changed',
+  'unreadable',
+  'unpacked_too_large',
+  'too_many_slides',
+  'extraction_failed',
+  'render_unavailable',
+  'soffice_unavailable',
+  'soffice_timeout',
+  'soffice_no_pdf',
+  'pdftoppm_unavailable',
+  'pdftoppm_timeout',
+  'pdftoppm_failed',
+  'page_count_mismatch',
+  'image_unreadable',
+] as const
+
+/** `error.<code>`: every code of 05 1.2, the worker codes of 03 and the three client_* codes of 06 2.2. */
 export const ERROR_CODES = [
   ...HTTP_CODES,
   ...PATH_CODES,
   ...RAW_PATH_CODES,
   ...FRONTMATTER_CODES,
   ...GUARDRAIL_CODES,
+  ...WORKER_CODES,
   ...CLIENT_CODES,
 ] as const
 export type ErrorCode = (typeof ERROR_CODES)[number]
@@ -203,7 +253,7 @@ export const NOTIFICATION_TYPES = [
 ] as const
 export type NotificationType = (typeof NOTIFICATION_TYPES)[number]
 
-/** `claude.<code>`: 04 1.4. */
+/** `claude.<code>`: 04 1.4, plus the two local codes the assistant stream also sends (core/assistant.py). */
 export const CLAUDE_ERROR_CODES = [
   'invalid_api_key',
   'billing',
@@ -222,16 +272,19 @@ export const CLAUDE_ERROR_CODES = [
   'conversation_stale',
   'conversation_busy',
   'internal',
+  'conversation_not_found',
+  'index_not_ready',
 ] as const
 export type ClaudeErrorCode = (typeof CLAUDE_ERROR_CODES)[number]
 
-/** Claude errors that get "다시 시도" (06 6.7, 04 1.4). */
+/** Claude errors that get "다시 시도" (06 6.7, 04 1.4); the stream marks index_not_ready retryable too. */
 export const RETRYABLE_CLAUDE_CODES: ReadonlySet<string> = new Set<ClaudeErrorCode>([
   'rate_limited',
   'overloaded',
   'timeout',
   'upstream_error',
   'network',
+  'index_not_ready',
 ])
 
 /** `lineage.<code>`: the integrity codes of 01 5 (profile audit_checks ids are not fixed codes). */

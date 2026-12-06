@@ -29,12 +29,18 @@ export function getSettings(signal?: AbortSignal): Promise<Settings> {
   return apiGet('/api/settings', undefined, { signal })
 }
 
-/** 409 vault_not_adoptable unless the vault is adoption_required. */
+/**
+ * 409 vault_not_adoptable unless the vault is adoption_required; 409 adoption_unsafe_git_config
+ * (details.keys: AdoptionUnsafeConfigDetails) when the repository's own config can run commands.
+ */
 export function getVaultAdoption(signal?: AbortSignal): Promise<VaultAdoption> {
   return apiGet('/api/vault/adoption', undefined, { signal })
 }
 
-/** 409 vault_not_adoptable, adoption_dirty_worktree (details.paths); 404 profile_not_found. */
+/**
+ * 409 vault_not_adoptable, adoption_dirty_worktree (details.paths), adoption_unsafe_git_config
+ * (details.keys); 404 profile_not_found.
+ */
 export function postVaultAdoption(profileId: string): Promise<Status> {
   return apiSend('POST', '/api/vault/adoption', { body: { profile_id: profileId } })
 }

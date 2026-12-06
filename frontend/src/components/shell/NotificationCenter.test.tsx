@@ -3,7 +3,12 @@ import userEvent from '@testing-library/user-event'
 import { keys } from '@/api/keys'
 import type { Notification } from '@/api/types'
 import { ModalHost } from '@/components/shell/ModalHost'
-import { NotificationCenter, NotificationList, notificationText } from '@/components/shell/NotificationCenter'
+import {
+  confirmReasonText,
+  NotificationCenter,
+  NotificationList,
+  notificationText,
+} from '@/components/shell/NotificationCenter'
 import { createTestQueryClient, renderWithProviders } from '@/components/shell/testing'
 import { getUi, initUi } from '@/lib/store'
 import { json, mockApi } from '@/test/api'
@@ -60,6 +65,50 @@ describe('NotificationCenter', () => {
     ).toBe('Analysis cannot run: The raw data path points outside the raw data folder.')
     expect(notificationText('ko', blocked)).toBe('사람이 고친 생성 노트라 덮어쓰지 않았습니다.')
     expect(notificationText('en', future)).toBe('Unexpected error (brand_new_type).')
+  })
+
+  it('test_notification_text_worker_codes_get_their_message', () => {
+    // params.code of the PPT and analysis notifications are worker codes (03 4, 3.3).
+    expect(
+      notificationText(
+        'en',
+        notification({ type: 'ppt_failed', params: { code: 'incomplete_or_corrupt', source_path: 'a.pptx' } }),
+      ),
+    ).toBe('A slide deck could not be imported: The deck file stayed incomplete or is damaged.')
+    expect(
+      notificationText(
+        'en',
+        notification({ type: 'ppt_render_failed', params: { code: 'soffice_timeout', source_path: 'a.pptx' } }),
+      ),
+    ).toBe('Slide images could not be rendered: LibreOffice took too long to render the slides.')
+    expect(
+      notificationText(
+        'ko',
+        notification({ type: 'analysis_failed', params: { code: 'plugin_timeout', plugin_id: 'raman' } }),
+      ),
+    ).toBe('분석에 실패했습니다: 분석 플러그인의 시간이 초과되었습니다.')
+  })
+
+  it('test_notification_text_suspension_reason_is_translated', () => {
+    // core/vault_writer.py `_suspension_reason`: git_<state>, policy_error, audit_degraded, vault_<condition>.
+    expect(
+      notificationText('en', notification({ type: 'writes_suspended', params: { reason: 'git_unsafe_config' } })),
+    ).toBe('Automatic writes are suspended: the Git repository has settings that can run commands')
+    expect(
+      notificationText('en', notification({ type: 'snapshot_failed', params: { reason: 'vault_read_only' } })),
+    ).toBe('A Git snapshot failed: the vault is read-only')
+    expect(notificationText('en', notification({ type: 'writes_suspended', params: { reason: 'git_timeout' } }))).toBe(
+      'Automatic writes are suspended: git_timeout',
+    )
+  })
+
+  it('test_confirm_reason_text_known_code_is_translated_unknown_kept', () => {
+    expect(confirmReasonText('en', 'workers_unavailable')).toBe(
+      'Background workers are not running. Try again after the server restarts.',
+    )
+    expect(confirmReasonText('en', 'needs_path')).toBe('The raw data path is empty.')
+    expect(confirmReasonText('en', 'brand_new_reason')).toBe('brand_new_reason')
+    expect(confirmReasonText('en', null)).toBe('—')
   })
 
   it('test_notification_list_renders_only_offered_actions_and_type_links', async () => {
@@ -127,7 +176,7 @@ describe('NotificationCenter', () => {
     const client = createTestQueryClient()
     renderWithProviders(<NotificationList />, { client })
     await userEvent.click(await screen.findByRole('button', { name: 'Confirm' }))
-    await waitFor(() => expect(getUi().notices.at(-1)?.text).toBe('Not run: needs_path'))
+    await waitFor(() => expect(getUi().notices.at(-1)?.text).toBe('Not run: The raw data path is empty.'))
     expect(api.last('POST /api/notifications/:id/confirm')?.params).toEqual({ id: 'n-ppt' })
 
     const reportItem = screen.getAllByRole('listitem')[1] as HTMLElement

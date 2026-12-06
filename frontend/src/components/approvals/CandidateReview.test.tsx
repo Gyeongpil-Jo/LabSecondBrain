@@ -32,6 +32,37 @@ describe('CandidateReview', () => {
     expect(screen.getByRole('button', { name: 'Approve' })).toBeEnabled()
   })
 
+  it('test_approvals_real_payload_outside_bmp_highlights_evidence_sentence', async () => {
+    // Printed by the backend (knowledge_views.py) for an NFD source: slide_text is NFC and the span
+    // [13, 24] counts code points. '🙂' and '𝛼' are outside the BMP, so UTF-16 offsets would be 2 off.
+    const slideText = '🙂 그래핀 𝛼 시료에서 평평한 띠가 보인다. 🧪 끝'
+    renderReview(
+      detailFixture({ slide_text: slideText, evidence_span: [13, 24], evidence_sentence: '평평한 띠가 보인다.' }),
+    )
+    expect(await screen.findByText('평평한 띠가 보인다.', { selector: 'mark' })).toBeInTheDocument()
+    expect(screen.getByTestId('slide-text')).toHaveTextContent(slideText)
+  })
+
+  it('test_approvals_slide_text_null_says_slide_is_gone', async () => {
+    // knowledge_views.py: slide_text is null when the import note or the slide no longer exists.
+    renderReview(detailFixture({ slide_text: null, evidence_span: null, invalidated: true }))
+    expect(
+      await screen.findByText('The import note or this slide is gone, so the slide text cannot be shown.'),
+    ).toBeInTheDocument()
+    expect(screen.queryByTestId('slide-text')).toBeNull()
+  })
+
+  it('test_approvals_decide_without_sync_job_still_advances', async () => {
+    // approvals.py: sync is null when no worker supervisor runs.
+    const detail = detailFixture()
+    const { api, client, onDecided } = renderReview(detail)
+    const decided = candidateFixture({ decision: 'rejected', sha256: 'e'.repeat(64) })
+    api.set({ 'POST /api/approvals/decide': json({ candidate: decided, sync: null }) })
+    await userEvent.click(await screen.findByRole('button', { name: 'Reject' }))
+    await waitFor(() => expect(onDecided).toHaveBeenCalledWith(decided))
+    expect(client.getQueryCache().findAll({ queryKey: ['jobs'] })).toHaveLength(0)
+  })
+
   it('test_approvals_null_span_disables_approve', async () => {
     renderReview(detailFixture({ evidence_span: null, invalidated: true }))
     const approve = await screen.findByRole('button', { name: 'Approve' })

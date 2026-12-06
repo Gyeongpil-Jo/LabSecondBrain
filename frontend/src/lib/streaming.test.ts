@@ -4,6 +4,7 @@ import {
   badgeKey,
   createSseParser,
   EMPTY_ANSWER,
+  fenceStep,
   openFence,
   parseAssistantEvent,
   type SseMessage,
@@ -151,6 +152,16 @@ describe('openFence', () => {
   it('test_open_fence_ignores_backtick_fence_with_backtick_in_info_and_deep_indent', () => {
     expect(openFence('``` a`b\ntext')).toBeNull()
     expect(openFence('    ```mermaid\ntext')).toBeNull()
+  })
+
+  it('test_fence_step_opens_keeps_and_closes_one_line_at_a_time', () => {
+    const opened = fenceStep(null, '  ````text')
+    expect(opened).toEqual({ char: '`', length: 4, lang: 'text' })
+    expect(fenceStep(opened, '## Slide 02')).toBe(opened)
+    expect(fenceStep(opened, '```')).toBe(opened)
+    expect(fenceStep(opened, '    ````')).toBe(opened)
+    expect(fenceStep(opened, '   ````` \t')).toBeNull()
+    expect(fenceStep(null, '## Slide 02')).toBeNull()
   })
 })
 

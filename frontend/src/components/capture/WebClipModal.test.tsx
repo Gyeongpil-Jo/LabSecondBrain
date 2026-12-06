@@ -1,10 +1,10 @@
-import { screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import type { ClipPreview, ClipSaveResult } from '@/api/types'
 import { clipOverrides, clipDraft, WebClipModal } from '@/components/capture/WebClipModal'
 import { createTestQueryClient, renderWithProviders, seedShell } from '@/components/shell/testing'
 import { getUi, initUi } from '@/lib/store'
-import { envelope, json, mockApi } from '@/test/api'
+import { envelope, hang, json, mockApi } from '@/test/api'
 
 vi.mock('@/components/markdown/MarkdownPreview', () => ({
   MarkdownPreview: ({ source, variant }: { source: string; variant: string }) => (
@@ -71,6 +71,30 @@ beforeEach(() => {
 })
 
 describe('WebClipModal', () => {
+  it('test_web_clip_slow_preview_shows_elapsed_time_and_still_working', async () => {
+    vi.useFakeTimers()
+    try {
+      mockApi({ 'POST /api/clip/preview': hang() })
+      renderModal()
+      fireEvent.change(screen.getByLabelText('Web address'), { target: { value: 'https://arxiv.org/abs/2401.00001' } })
+      fireEvent.click(screen.getByRole('button', { name: 'Fetch' }))
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(3_000)
+      })
+      expect(screen.getByText('Fetching the page… 3 s')).toBeInTheDocument()
+      expect(screen.queryByText(/Still working/)).not.toBeInTheDocument()
+      // arXiv may take 40 s on the server (two fetches): the modal keeps saying it works on it.
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(30_000)
+      })
+      expect(screen.getByText('Fetching the page… 33 s')).toBeInTheDocument()
+      expect(screen.getByText(/Still working/)).toBeInTheDocument()
+      expect(screen.getByRole('button', { name: 'Cancel' })).toBeEnabled()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('test_web_clip_preview_shows_counts_warnings_and_markdown', async () => {
     const api = mockApi({ 'POST /api/clip/preview': json(clip()) })
     renderModal()

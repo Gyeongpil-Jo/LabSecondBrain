@@ -12,6 +12,7 @@ import {
   type Messages,
 } from '@/i18n'
 import { ko } from '@/i18n/ko'
+import backendErrorCodes from '@/test/backend-error-codes.json'
 import { approvalsEn, approvalsKo } from '@/i18n/parts/approvals'
 import { assistantEn, assistantKo } from '@/i18n/parts/assistant'
 import { captureEn, captureKo } from '@/i18n/parts/capture'
@@ -86,6 +87,17 @@ describe('i18n', () => {
         expect(get(en, key), `en ${key}`).toMatch(/\S/)
         expect(get(ko, key), `ko ${key}`).toMatch(/\S/)
       }
+    }
+  })
+
+  it('test_i18n_every_backend_error_code_has_message', () => {
+    // src/test/backend-error-codes.json is generated from backend/api/errors.py (see src/README.md).
+    expect(backendErrorCodes.codes.length).toBeGreaterThan(100)
+    const missing = backendErrorCodes.codes.filter((code) => !(ERROR_CODES as readonly string[]).includes(code))
+    expect(missing, 'codes of backend/api/errors.py missing from api/codes.ts ERROR_CODES').toEqual([])
+    for (const code of backendErrorCodes.codes) {
+      expect(get(en, `error.${code}`), `en error.${code}`).toMatch(/\S/)
+      expect(get(ko, `error.${code}`), `ko error.${code}`).toMatch(/\S/)
     }
   })
 

@@ -10,7 +10,11 @@ describe('capture messages', () => {
 
   it('test_row_code_text_unknown_code_falls_back_to_error_catalogue_then_raw_code', () => {
     expect(rowCodeText('en', 'too_many_render_errors')).toBe('Too many rows failed to render.')
-    expect(rowCodeText('en', 'bad_datetime')).toBe('bad_datetime')
+    // core/batch_import.py sends bad_datetime for a datetime column (capture.rowCode).
+    expect(rowCodeText('en', 'bad_datetime')).toBe(
+      'Not a date and time in the form YYYY-MM-DD HH:MM[:SS] (a space or T between them).',
+    )
+    expect(rowCodeText('en', 'not_a_row_code')).toBe('not_a_row_code')
     expect(rowCodeText('ko', 'something_new')).toBe('something_new')
   })
 

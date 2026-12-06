@@ -1,4 +1,5 @@
-// 05 3.7 (measurements.py).
+// 05 3.7 (measurements.py). Every route also answers 503 workers_unavailable (no analyzer)
+// and 409 no_active_profile.
 
 import { apiGet, apiSend } from '@/api/client'
 import type {
@@ -28,6 +29,7 @@ export function reanalyzeMeasurement(path: string, waive: Waiver[] = []): Promis
   return apiSend('POST', '/api/measurements/reanalyze', { body: { path, waive } })
 }
 
+/** 404 path_not_found; 422 not_analyzable (the note is not a measurement of the analysis entity). */
 export function getMeasurementResult(path: string, signal?: AbortSignal): Promise<MeasurementResult> {
   return apiGet('/api/measurements/result', { path }, { signal })
 }

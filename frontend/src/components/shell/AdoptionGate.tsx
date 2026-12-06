@@ -16,6 +16,15 @@ function stringList(value: unknown): string[] | null {
   return Array.isArray(value) && value.every((item) => typeof item === 'string') ? value : null
 }
 
+/**
+ * The repository-local Git settings that make adoption unsafe: `details.keys` of 409
+ * adoption_unsafe_git_config (GET or POST /api/vault/adoption), or null for any other outcome.
+ */
+export function unsafeConfigKeysOf(error: unknown): string[] | null {
+  if (!isApiError(error) || error.code !== 'adoption_unsafe_git_config') return null
+  return stringList(error.details?.keys) ?? []
+}
+
 /** The paths that block adoption: the GET preview's dirty_paths or a 409's details.paths. */
 export function dirtyPathsOf(preview: AdoptionPreview | undefined, error: unknown): string[] {
   if (isApiError(error) && error.code === 'adoption_dirty_worktree') return stringList(error.details?.paths) ?? []
@@ -67,9 +76,20 @@ export function AdoptionGate() {
     )
   }
   if (adoption.isError) {
+    const unsafeKeys = unsafeConfigKeysOf(adoption.error)
     return (
-      <main className="mx-auto max-w-2xl p-8">
-        <ErrorPanel error={adoption.error} onRetry={() => void adoption.refetch()} />
+      <main className="mx-auto flex max-w-2xl flex-col gap-4 p-8">
+        {unsafeKeys === null ? (
+          <ErrorPanel error={adoption.error} onRetry={() => void adoption.refetch()} />
+        ) : (
+          <>
+            <h1 className="flex items-center gap-2 text-xl font-semibold">
+              <FolderOpen size={20} aria-hidden="true" />
+              {t('adoption.title')}
+            </h1>
+            <UnsafeConfigPanel keys={unsafeKeys} onRetry={() => void adoption.refetch()} />
+          </>
+        )}
       </main>
     )
   }
@@ -78,8 +98,11 @@ export function AdoptionGate() {
   const profileId = chosen ?? defaultProfile(profiles)
   const dirtyPaths = dirtyPathsOf(preview, adopt.error)
   const entries = Object.entries(preview).filter(([key]) => key !== 'dirty_paths')
-  const blocked = dirtyPaths.length > 0 || !preview.adoptable
-  const otherError = adopt.isError && !(isApiError(adopt.error) && adopt.error.code === 'adoption_dirty_worktree')
+  const unsafeKeys = unsafeConfigKeysOf(adopt.error)
+  const notAdoptable = dirtyPaths.length > 0 || !preview.adoptable
+  const blocked = notAdoptable || unsafeKeys !== null
+  const otherError =
+    adopt.isError && unsafeKeys === null && !(isApiError(adopt.error) && adopt.error.code === 'adoption_dirty_worktree')
 
   return (
     <main className="mx-auto flex max-w-3xl flex-col gap-6 p-8">
@@ -105,17 +128,33 @@ export function AdoptionGate() {
         </dl>
       </section>
 
-      {blocked && (
+      {unsafeKeys !== null && (
+        <UnsafeConfigPanel
+          keys={unsafeKeys}
+          onRetry={() => {
+            adopt.reset()
+            void adoption.refetch()
+          }}
+        />
+      )}
+
+      {notAdoptable && (
         <section role="alert" className="rounded-lg border border-critical/40 bg-critical/5 px-4 py-3">
-          <h2 className="text-sm font-medium text-critical">{t('adoption.dirtyTitle')}</h2>
-          <p className="mt-1 text-sm">{t('adoption.dirtyHint')}</p>
-          <ul aria-label={t('adoption.dirtyTitle')} className="mt-2 max-h-64 overflow-auto font-mono text-xs">
-            {dirtyPaths.map((path) => (
-              <li key={path} className="py-0.5">
-                {path}
-              </li>
-            ))}
-          </ul>
+          <h2 className="text-sm font-medium text-critical">
+            {dirtyPaths.length > 0 ? t('adoption.dirtyTitle') : t('adoption.notAdoptableTitle')}
+          </h2>
+          {dirtyPaths.length > 0 && (
+            <>
+              <p className="mt-1 text-sm">{t('adoption.dirtyHint')}</p>
+              <ul aria-label={t('adoption.dirtyTitle')} className="mt-2 max-h-64 overflow-auto font-mono text-xs">
+                {dirtyPaths.map((path) => (
+                  <li key={path} className="py-0.5">
+                    {path}
+                  </li>
+                ))}
+              </ul>
+            </>
+          )}
           {dirtyPaths.length >= DIRTY_PATHS_SHOWN && (
             <p className="mt-1 text-xs text-muted">{t('adoption.dirtyMore', { count: DIRTY_PATHS_SHOWN })}</p>
           )}
@@ -168,5 +207,28 @@ export function AdoptionGate() {
         </button>
       </div>
     </main>
+  )
+}
+
+/** 409 adoption_unsafe_git_config: the repository's own settings that would make Git run commands. */
+function UnsafeConfigPanel({ keys: configKeys, onRetry }: { keys: readonly string[]; onRetry: () => void }) {
+  const t = useT()
+  return (
+    <section role="alert" className="rounded-lg border border-critical/40 bg-critical/5 px-4 py-3">
+      <h2 className="text-sm font-medium text-critical">{t('adoption.unsafeTitle')}</h2>
+      <p className="mt-1 text-sm">{t('adoption.unsafeHint')}</p>
+      <ul aria-label={t('adoption.unsafeTitle')} className="mt-2 max-h-64 overflow-auto font-mono text-xs">
+        {configKeys.map((key) => (
+          <li key={key} className="py-0.5">
+            {key}
+          </li>
+        ))}
+      </ul>
+      <div className="mt-2 flex justify-end">
+        <button type="button" className={buttonClass.secondary} onClick={onRetry}>
+          {t('common.retry')}
+        </button>
+      </div>
+    </section>
   )
 }

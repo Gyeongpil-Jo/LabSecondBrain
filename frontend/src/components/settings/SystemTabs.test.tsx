@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event'
 import type { GitStatus, Settings } from '@/api/types'
 import { ClaudeTab, fillOrigin } from '@/components/settings/ClaudeTab'
 import { EnvTab } from '@/components/settings/EnvTab'
-import { GitTab, pushCommand } from '@/components/settings/GitTab'
+import { GitTab, pushCommand, unsafeConfigCommand } from '@/components/settings/GitTab'
 import { capabilitiesFixture, createTestQueryClient, renderWithProviders, seedShell } from '@/components/shell/testing'
 import { getUi, initUi } from '@/lib/store'
 import { json, mockApi } from '@/test/api'
@@ -46,6 +46,32 @@ beforeEach(() => {
 })
 
 describe('Settings system tabs', () => {
+  it('test_git_tab_unsafe_config_explains_and_shows_host_command', async () => {
+    // unsafe_config answers with no branch, head or remotes and does not name the keys.
+    mockApi({
+      'GET /api/git/status': json({
+        state: 'unsafe_config',
+        branch: null,
+        head: null,
+        dirty_files: 0,
+        remotes: [],
+        upstream: null,
+        ahead: null,
+      } satisfies GitStatus),
+      'GET /api/settings': json(settings()),
+      'GET /api/git/snapshots': json({ items: [] }),
+    })
+    render(<GitTab />)
+    const alert = await screen.findByRole('alert')
+    expect(alert).toHaveTextContent(
+      'Automatic writes are suspended: the Git repository has settings that can run commands.',
+    )
+    expect(alert).toHaveTextContent('git -C ./vault config --list --show-scope --no-includes')
+    expect(unsafeConfigCommand("../my vault's")).toBe(
+      "git -C '../my vault'\\''s' config --list --show-scope --no-includes",
+    )
+  })
+
   it('test_git_tab_shows_state_and_push_command_without_push_button', async () => {
     mockApi({
       'GET /api/git/status': json(GIT),
@@ -57,6 +83,7 @@ describe('Settings system tabs', () => {
     expect(await screen.findByText('git -C ./vault push')).toBeInTheDocument()
     expect(screen.getByText(/run the command from the folder with compose.yaml/)).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /^push$/i })).toBeNull()
+    expect(screen.queryByText(/Automatic writes are suspended/)).toBeNull()
     expect(await screen.findByText('No snapshots yet.')).toBeInTheDocument()
   })
 

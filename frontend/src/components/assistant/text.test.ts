@@ -39,6 +39,31 @@ describe('sliceSlideSection', () => {
     expect(sliceSlideSection('## Slide 2\ntext', 2)).toBeNull()
   })
 
+  it('test_slide_section_heading_inside_indented_or_longer_fence_is_text', () => {
+    // CommonMark fences (lib/streaming.ts fenceStep): up to three spaces of indent, and a fence
+    // closes only with a run of the same character at least as long as the opening one.
+    const note = [
+      '## Slide 01',
+      '  ````text',
+      '## Slide 02',
+      '```',
+      '## Slide 03',
+      '  ````',
+      '## Slide 04',
+      'four',
+    ].join('\n')
+    expect(sliceSlideSection(note, 1)).toBe('## Slide 01\n  ````text\n## Slide 02\n```\n## Slide 03\n  ````')
+    expect(sliceSlideSection(note, 2)).toBeNull()
+    expect(sliceSlideSection(note, 4)).toBe('## Slide 04\nfour')
+  })
+
+  it('test_slide_section_backtick_info_with_backtick_opens_no_fence', () => {
+    // A backtick fence whose info string has a backtick is not a fence, so the next heading counts.
+    const note = ['## Slide 01', '``` a`b', '## Slide 02', 'two'].join('\n')
+    expect(sliceSlideSection(note, 1)).toBe('## Slide 01\n``` a`b')
+    expect(sliceSlideSection(note, 2)).toBe('## Slide 02\ntwo')
+  })
+
   it('test_slide_section_reads_crlf_text', () => {
     expect(sliceSlideSection('## Slide 03\r\nthree\r\n## Slide 04\r\nfour', 3)).toBe('## Slide 03\nthree')
   })

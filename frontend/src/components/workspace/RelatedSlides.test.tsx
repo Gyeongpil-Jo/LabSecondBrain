@@ -82,6 +82,19 @@ describe('RelatedSlides', () => {
     expect(getUi().notices.map((notice) => notice.text)).toContain('Started: Knowledge sync')
   })
 
+  it('test_related_slide_unlink_without_sync_job_reports_success', async () => {
+    // approvals.py: sync is null when no worker supervisor runs.
+    const { api } = setup({ 'POST /api/approvals/unlink': json({ candidate: {}, sync: null }, { status: 201 }) })
+    await confirmUnlink()
+    await waitFor(() => expect(api.calls('POST /api/approvals/unlink')).toHaveLength(1))
+    await waitFor(() =>
+      expect(getUi().notices.map((notice) => notice.text)).toContain(
+        'The link was removed. The knowledge note is updated in the background.',
+      ),
+    )
+    expect(getUi().notices.map((notice) => notice.text)).not.toContain('Started: Knowledge sync')
+  })
+
   it('test_related_slide_number_padded_to_two_digits', async () => {
     setup()
     const items = await screen.findAllByTestId('related-slide')

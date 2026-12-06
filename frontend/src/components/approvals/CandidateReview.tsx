@@ -66,7 +66,8 @@ function CandidateView({ candidate, onDecided }: { candidate: CandidateDetail; o
         old === undefined ? old : { ...old, ...result.candidate },
       )
       void client.invalidateQueries({ queryKey: keys.approvals().slice(0, 2) })
-      trackJob(client, result.sync, language)
+      // sync is null when no worker supervisor runs: the decision is saved, nothing was queued.
+      if (result.sync !== null) trackJob(client, result.sync, language)
       const name = result.candidate.target.name
       pushNotice(
         'success',
@@ -123,7 +124,9 @@ function CandidateView({ candidate, onDecided }: { candidate: CandidateDetail; o
           )}
           <div>
             <h3 className="text-xs font-medium text-muted">{t('approvals.slideText')}</h3>
-            {candidate.slide_text === '' ? (
+            {candidate.slide_text === null ? (
+              <p className="mt-1 text-sm text-muted">{t('approvals.slideGone')}</p>
+            ) : candidate.slide_text === '' ? (
               <p className="mt-1 text-sm text-muted">{t('approvals.noSlideText')}</p>
             ) : (
               <EvidenceText className="mt-1" text={candidate.slide_text} span={candidate.evidence_span} />

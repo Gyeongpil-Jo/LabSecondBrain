@@ -1,6 +1,6 @@
 import { useMutation } from '@tanstack/react-query'
-import { TriangleExclamationPoint } from 'lucide-react'
-import { lazy, Suspense, useRef, useState, type FormEvent } from 'react'
+import { LoaderCircle, TriangleExclamationPoint } from 'lucide-react'
+import { lazy, Suspense, useEffect, useRef, useState, type FormEvent } from 'react'
 import { isApiError } from '@/api/client'
 import { previewClip, saveClip } from '@/api/clip'
 import type { ClipOverrides, ClipPreview, ClipSaveRequest, ClipTarget } from '@/api/types'
@@ -62,6 +62,21 @@ export function clipOverrides(preview: ClipPreview, draft: ClipDraft): ClipOverr
   return Object.keys(overrides).length === 0 ? undefined : overrides
 }
 
+/** After this long the fetch status adds that a clip can take up to 40 seconds (api/clip.ts). */
+export const CLIP_SLOW_AFTER_MS = 10_000
+const TICK_MS = 1_000
+
+/** Milliseconds since `startedAt` while `active`, refreshed every second; 0 when idle. */
+function useElapsed(active: boolean, startedAt: number): number {
+  const [now, setNow] = useState(startedAt)
+  useEffect(() => {
+    if (!active) return undefined
+    const timer = window.setInterval(() => setNow(Date.now()), TICK_MS)
+    return () => window.clearInterval(timer)
+  }, [active])
+  return active ? Math.max(0, now - startedAt) : 0
+}
+
 /** The file name shown before saving (06 7.2 step 3). */
 export function clipFileName(target: ClipTarget, draft: ClipDraft): string {
   return target === 'literature' ? `@${draft.citekey.trim()}.import.md` : draft.name.trim()
@@ -73,6 +88,7 @@ export function WebClipModal({ onClose }: { onClose: () => void }) {
   const gate = useFeatureGates().webClip
   const [url, setUrl] = useState('')
   const controller = useRef<AbortController | null>(null)
+  const [startedAt, setStartedAt] = useState(0)
   const fetchPreview = useMutation({
     mutationFn: (address: string) => {
       controller.current?.abort()
@@ -82,10 +98,14 @@ export function WebClipModal({ onClose }: { onClose: () => void }) {
     },
   })
 
+  const fetchPage = (address: string): void => {
+    setStartedAt(Date.now())
+    fetchPreview.mutate(address)
+  }
   const start = (event?: FormEvent): void => {
     event?.preventDefault()
     if (url.trim() === '') return
-    fetchPreview.mutate(url.trim())
+    fetchPage(url.trim())
   }
   const cancel = (): void => {
     controller.current?.abort()
@@ -96,6 +116,7 @@ export function WebClipModal({ onClose }: { onClose: () => void }) {
     onClose()
   }
 
+  const elapsed = useElapsed(fetchPreview.isPending, startedAt)
   const preview = fetchPreview.data
   const pdf =
     isApiError(fetchPreview.error) &&
@@ -132,9 +153,13 @@ export function WebClipModal({ onClose }: { onClose: () => void }) {
           )}
         </form>
         {fetchPreview.isPending && (
-          <p className="text-sm text-muted" role="status">
-            {t('capture.clipFetching')}
-          </p>
+          <div className="flex flex-col gap-1 text-sm text-muted" role="status" aria-live="polite">
+            <p className="flex items-center gap-1.5">
+              <LoaderCircle size={14} className="animate-spin text-accent" aria-hidden="true" />
+              {t('capture.clipFetching', { seconds: Math.floor(elapsed / TICK_MS) })}
+            </p>
+            {elapsed >= CLIP_SLOW_AFTER_MS && <p>{t('capture.clipStillWorking')}</p>}
+          </div>
         )}
         {fetchPreview.isError && (
           <div className="flex flex-col gap-2">
@@ -147,7 +172,7 @@ export function WebClipModal({ onClose }: { onClose: () => void }) {
             key={preview.clip_id}
             preview={preview}
             disabledReason={gate}
-            onRefetch={() => fetchPreview.mutate(preview.result.requested_url || url.trim())}
+            onRefetch={() => fetchPage(preview.result.requested_url || url.trim())}
             onClose={close}
           />
         )}

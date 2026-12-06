@@ -181,6 +181,26 @@ describe('Assistant page', () => {
     expect(screen.getByRole('textbox', { name: 'Question' })).toHaveValue('Follow-up')
   })
 
+  it('test_assistant_conversation_not_found_offers_new_conversation', async () => {
+    // core/assistant.py sends conversation_not_found when the conversation was deleted meanwhile.
+    setup({
+      path: '/assistant?c=conv1',
+      routes: { [ASK]: sse([errorFrame('conversation_not_found', false, true)]) },
+    })
+    await screen.findByText('Tc is 1.7 K.')
+    await ask('Follow-up')
+    expect(await screen.findByText('This conversation no longer exists. Start a new conversation.')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Start a new conversation' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Try again' })).not.toBeInTheDocument()
+  })
+
+  it('test_assistant_index_not_ready_is_retryable', async () => {
+    setup({ routes: { [ASK]: sse([errorFrame('index_not_ready', true, true)]) } })
+    await ask('Q')
+    expect(await screen.findByText('The search index is still being built. Try again shortly.')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Try again' })).toBeInTheDocument()
+  })
+
   it('test_assistant_max_tokens_marks_answer_truncated', async () => {
     setup({
       routes: {

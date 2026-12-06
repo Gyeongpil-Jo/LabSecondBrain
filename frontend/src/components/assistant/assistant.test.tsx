@@ -48,12 +48,13 @@ describe('assistant helpers', () => {
   })
 
   it('test_can_retry_only_for_retryable_codes', () => {
-    for (const code of ['rate_limited', 'overloaded', 'timeout', 'upstream_error', 'network']) {
+    for (const code of ['rate_limited', 'overloaded', 'timeout', 'upstream_error', 'network', 'index_not_ready']) {
       expect(canRetry(errorEvent(code, true)), code).toBe(true)
     }
     expect(canRetry(errorEvent('rate_limited', false))).toBe(false)
     expect(canRetry(errorEvent('internal', true))).toBe(false)
     expect(canRetry(errorEvent('invalid_api_key', false))).toBe(false)
+    expect(canRetry(errorEvent('conversation_not_found', false))).toBe(false)
   })
 
   it('test_question_length_counts_code_points', () => {

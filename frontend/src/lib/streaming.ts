@@ -199,30 +199,38 @@ export function applyAssistantEvent(state: StreamingAnswer, event: AssistantEven
 const FENCE_OPEN = /^ {0,3}(`{3,}|~{3,})(.*)$/
 const MAX_FENCE_INDENT = 3
 
+/** The fenced code block open before a line, or null outside any fence. */
+export type OpenFence = { char: string; length: number; lang: string }
+
+/**
+ * One line of CommonMark fence tracking: the fence open after `line`, given the
+ * one open before it. Fence lines themselves count as inside the block.
+ * Fences inside lists and block quotes are not tracked.
+ */
+export function fenceStep(open: OpenFence | null, line: string): OpenFence | null {
+  if (open === null) {
+    const match = FENCE_OPEN.exec(line)
+    const marker = match?.[1]
+    if (marker === undefined) return null
+    const info = (match?.[2] ?? '').trim()
+    const char = marker.charAt(0)
+    if (char === '`' && info.includes('`')) return null
+    return { char, length: marker.length, lang: info.split(/\s+/)[0] ?? '' }
+  }
+  const indent = line.length - line.trimStart().length
+  const rest = line.trimStart()
+  if (indent > MAX_FENCE_INDENT) return open
+  let run = 0
+  while (rest[run] === open.char) run += 1
+  return run >= open.length && rest.slice(run).trim() === '' ? null : open
+}
+
 /**
  * Returns the language of the fenced code block that is still open at the end
  * of `source` (CommonMark fence rules), or null when every fence is closed.
- * Fences inside lists and block quotes are not tracked.
  */
 export function openFence(source: string): { lang: string } | null {
-  let open: { char: string; length: number; lang: string } | null = null
-  for (const line of source.split(/\r\n|\r|\n/)) {
-    if (open === null) {
-      const match = FENCE_OPEN.exec(line)
-      const marker = match?.[1]
-      if (marker === undefined) continue
-      const info = (match?.[2] ?? '').trim()
-      const char = marker.charAt(0)
-      if (char === '`' && info.includes('`')) continue
-      open = { char, length: marker.length, lang: info.split(/\s+/)[0] ?? '' }
-      continue
-    }
-    const indent = line.length - line.trimStart().length
-    const rest = line.trimStart()
-    if (indent > MAX_FENCE_INDENT) continue
-    let run = 0
-    while (rest[run] === open.char) run += 1
-    if (run >= open.length && rest.slice(run).trim() === '') open = null
-  }
+  let open: OpenFence | null = null
+  for (const line of source.split(/\r\n|\r|\n/)) open = fenceStep(open, line)
   return open === null ? null : { lang: open.lang }
 }

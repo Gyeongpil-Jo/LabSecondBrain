@@ -103,6 +103,8 @@ function MeasurementView({
   if (query.isError) return <ErrorPanel className="m-4" error={query.error} onRetry={() => void query.refetch()} />
   const result = query.data
   const run = result.last_run
+  // Null when the server could not inspect the note for a data path (measurements.py result).
+  const dataPath = result.data_path
   const processed = result.state !== null && result.state !== analysis.pendingValue
 
   return (
@@ -171,14 +173,12 @@ function MeasurementView({
 
       <section className={SECTION}>
         <h3 className={SECTION_TITLE}>{t('tables.dataPath')}</h3>
-        {result.data_path.display !== null ? (
-          <PathText value={result.data_path.display} />
+        {dataPath?.display != null ? (
+          <PathText value={dataPath.display} />
         ) : (
           <p className="text-muted">{t('tables.dataPathMissing')}</p>
         )}
-        {result.data_path.error !== null && (
-          <p className="text-critical">{codeMessage(language, 'error', result.data_path.error)}</p>
-        )}
+        {dataPath?.error != null && <p className="text-critical">{codeMessage(language, 'error', dataPath.error)}</p>}
       </section>
 
       <section className={SECTION}>
@@ -192,7 +192,7 @@ function MeasurementView({
             <dt className="text-muted">{t('tables.runStarted')}</dt>
             <dd>{run.started_at}</dd>
             <dt className="text-muted">{t('tables.runDuration')}</dt>
-            <dd>{t('tables.durationMs', { ms: run.duration_ms })}</dd>
+            <dd>{run.duration_ms === null ? '—' : t('tables.durationMs', { ms: run.duration_ms })}</dd>
             <dt className="text-muted">{t('tables.runOutcome')}</dt>
             <dd>{t(`tables.outcome.${run.outcome}`)}</dd>
             {run.error_code !== null && (
