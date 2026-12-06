@@ -25,6 +25,7 @@ from backend.api.security import (
     content_security_policy,
     install_frontend_routes,
 )
+from backend.tests.conftest import ApiTestClient, api_routes
 
 ALLOWED_HOSTS = ("localhost", "127.0.0.1", "[::1]")
 GOOD_HOST = "localhost:8080"
@@ -425,27 +426,24 @@ def test_unsafe_request_outside_api_is_not_header_checked(client: TestClient) ->
 
 
 def test_every_unsafe_api_route_enforces_origin_and_header(
-    client: TestClient,
+    api_client: ApiTestClient,
 ) -> None:
-    app = client.app
+    """Runs over the assembled ``backend.main.create_app`` (docs 05 2.2)."""
+    app = api_client.app
     assert isinstance(app, FastAPI)
     checked = 0
-    for route in app.routes:
-        path = getattr(route, "path", "")
-        methods = getattr(route, "methods", None) or set()
-        if not path.startswith("/api/") or "{" in path:
-            continue
-        for method in sorted(set(methods) & set(UNSAFE_METHODS)):
-            without_origin = client.request(
+    for path, methods in api_routes(app):
+        for method in sorted(methods & set(UNSAFE_METHODS)):
+            without_origin = api_client.without_browser_headers(
                 method, path, headers={"x-lsb-request": "1"}
             )
-            without_header = client.request(
+            without_header = api_client.without_browser_headers(
                 method, path, headers={"origin": GOOD_ORIGIN}
             )
             assert _code(without_origin) == "origin_not_allowed", (method, path)
             assert _code(without_header) == "csrf_header_missing", (method, path)
             checked += 1
-    assert checked >= len(UNSAFE_METHODS)
+    assert checked >= 1  # POST /api/vault/adoption; Step 3 routes join here
 
 
 # --- WebSocket handshake -------------------------------------------------------

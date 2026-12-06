@@ -17,11 +17,21 @@ from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from pathlib import Path
+from typing import TYPE_CHECKING
 from zoneinfo import ZoneInfo
 
 import pytest
+from fastapi import FastAPI
+from fastapi.routing import iter_route_contexts
+from fastapi.testclient import TestClient
 
 from backend.core import clock, proc
+
+if TYPE_CHECKING:
+    import httpx2 as httpx
+
+    from backend.app_context import AppContext
+    from backend.settings import Settings
 
 LIVE_MARKER = "live"
 LIVE_ENV = "LSB_LIVE_CLAUDE"
@@ -165,3 +175,131 @@ def state_dir(tmp_path: Path) -> Path:
     path = tmp_path / "state"
     path.mkdir()
     return path
+
+
+# --- the assembled application (docs 05) ----------------------------------------------
+
+TEST_HOST = "localhost:8080"
+TEST_ORIGIN = f"http://{TEST_HOST}"
+BROWSER_HEADERS = {"host": TEST_HOST, "origin": TEST_ORIGIN, "x-lsb-request": "1"}
+"""What the browser sends on a same-origin unsafe request (docs 05 2.2)."""
+UNSAFE_REQUEST_HEADERS = ("origin", "x-lsb-request")
+INDEX_READY_TIMEOUT_S = 60.0
+
+
+def app_environ(
+    vault: Path, state: Path, user_profiles: Path, **overrides: str
+) -> dict[str, str]:
+    """Environment for ``build_settings``: sample raw-data and PPT folders mounted."""
+    from backend.settings import REPO_ROOT
+
+    environ = {
+        "VAULT_PATH": str(vault),
+        "STATE_PATH": str(state),
+        "USER_PROFILES_PATH": str(user_profiles),
+        "RAW_DATA_PATH": str(REPO_ROOT / "sample_raw_data"),
+        "PPT_WATCH_PATH": str(REPO_ROOT / "sample_ppt_watch"),
+        "WATCH_MODE": "poll",
+        "SEED_SAMPLE_VAULT": "true",
+        "ACTIVE_PROFILE": "evidence-lab",
+        "TZ": TEST_TIMEZONE,
+    }
+    environ.update(overrides)
+    return environ
+
+
+@pytest.fixture
+def user_profiles_dir(tmp_path: Path) -> Path:
+    """An empty user profile folder (``USER_PROFILES_PATH``)."""
+    path = tmp_path / "user_profiles"
+    path.mkdir()
+    return path
+
+
+@pytest.fixture
+def app_settings(vault_dir: Path, state_dir: Path, user_profiles_dir: Path) -> Settings:
+    """Settings for a temporary vault and state folder.
+
+    The vault folder is empty, so start-up seeds it from ``sample_vault/`` (docs 02
+    8.3). ``sample_raw_data/`` and ``sample_ppt_watch/`` are mounted as the raw-data
+    and PPT roots; the watcher polls.
+    """
+    from backend.settings import build_settings
+
+    return build_settings(app_environ(vault_dir, state_dir, user_profiles_dir))
+
+
+@pytest.fixture
+def app_ctx(app_settings: Settings) -> Iterator[AppContext]:
+    """A built ``AppContext`` with the index ready; closed after the test.
+
+    Do not combine with ``api_client`` (both take the state folder's instance lock);
+    use ``api_client.ctx`` there.
+    """
+    from backend.app_context import build_context
+
+    ctx = build_context(app_settings)
+    try:
+        ctx.start_index()
+        assert ctx.wait_index_ready(INDEX_READY_TIMEOUT_S), "index did not get ready"
+        yield ctx
+    finally:
+        ctx.close()
+
+
+class ApiTestClient(TestClient):
+    """An in-process client that sends the headers a same-origin browser sends.
+
+    ``ctx`` is the application's ``AppContext``. ``without_browser_headers`` sends a
+    request without ``Origin`` and ``X-LSB-Request`` (the Host stays allowed).
+    """
+
+    @property
+    def ctx(self) -> AppContext:
+        app = self.app
+        assert isinstance(app, FastAPI)
+        return app.state.ctx
+
+    def without_browser_headers(
+        self,
+        method: str,
+        url: str,
+        *,
+        headers: dict[str, str] | None = None,
+        **kwargs: object,
+    ) -> httpx.Response:
+        """Send without ``Origin`` and ``X-LSB-Request``; ``headers`` are added."""
+        request = self.build_request(method, url, **kwargs)  # type: ignore[arg-type]
+        for name in UNSAFE_REQUEST_HEADERS:
+            if name in request.headers:
+                del request.headers[name]
+        request.headers.update(headers or {})
+        return self.send(request)
+
+
+def api_routes(app: FastAPI) -> list[tuple[str, frozenset[str]]]:
+    """``(path, methods)`` of every concrete ``/api/`` route, included routers too.
+
+    FastAPI keeps included routers as one entry in ``app.routes``;
+    ``iter_route_contexts`` expands them. Paths with parameters are left out.
+    """
+    found: list[tuple[str, frozenset[str]]] = []
+    for context in iter_route_contexts(app.routes):
+        path = context.path or ""
+        if path.startswith("/api/") and "{" not in path:
+            found.append((path, frozenset(context.methods or ())))
+    return found
+
+
+def open_api_client(app: FastAPI) -> ApiTestClient:
+    return ApiTestClient(app, base_url=TEST_ORIGIN, headers=dict(BROWSER_HEADERS))
+
+
+@pytest.fixture
+def api_client(app_settings: Settings) -> Iterator[ApiTestClient]:
+    """``create_app(app_settings)`` with its lifespan running and the index ready."""
+    from backend.main import create_app
+
+    with open_api_client(create_app(app_settings)) as client:
+        assert client.ctx.wait_index_ready(INDEX_READY_TIMEOUT_S)
+        yield client

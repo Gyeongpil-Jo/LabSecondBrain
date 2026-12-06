@@ -35,6 +35,15 @@ from backend.core.paths import (
     VaultPathErrorCode,
 )
 from backend.core.profile_registry import ProfileNotFoundError
+from backend.core.vault_writer import (
+    CanvasInvalidError,
+    IfMatchRequiredError,
+    NameConflictError,
+    NoteExistsError,
+    SequenceExhaustedError,
+    VaultWriteError,
+    WriteConflictError,
+)
 
 REQUEST_ID = re.compile(r"[0-9a-f]{16}")
 HOST_SECRET_PATH = "/Users/someone/private/vault"
@@ -460,3 +469,48 @@ def test_core_error_with_unlisted_code_becomes_internal(client: TestClient) -> N
 def test_api_error_from_exception_ignores_plain_exceptions() -> None:
     assert api_error_from_exception(RuntimeError("x")) is None
     assert api_error_from_exception(KeyError("code")) is None
+
+
+@pytest.mark.parametrize(
+    ("exc", "status", "code", "details"),
+    [
+        (
+            NoteExistsError("10_Samples/S-1.md"),
+            409,
+            "note_exists",
+            {"path": "10_Samples/S-1.md"},
+        ),
+        (
+            NameConflictError("S-1", "10_Samples/S-1.md"),
+            409,
+            "name_conflict",
+            {"path": "10_Samples/S-1.md"},
+        ),
+        (
+            WriteConflictError("a.md", "e" * 64, "f" * 64, "2026-12-06T10:00:00+09:00"),
+            409,
+            "write_conflict",
+            {
+                "path": "a.md",
+                "expected_sha256": "e" * 64,
+                "actual_sha256": "f" * 64,
+                "actual_mtime": "2026-12-06T10:00:00+09:00",
+            },
+        ),
+        (
+            IfMatchRequiredError("a.md", WriteOp.OVERWRITE),
+            428,
+            "precondition_required",
+            {"path": "a.md"},
+        ),
+        (SequenceExhaustedError(r"S-(?P<seq>\d+)"), 409, "sequence_exhausted", None),
+        (CanvasInvalidError("a.canvas", "not an object"), 422, "canvas_invalid", None),
+    ],
+)
+def test_vault_writer_errors_map_to_their_api_codes(
+    exc: VaultWriteError, status: int, code: str, details: dict[str, object] | None
+) -> None:
+    error = api_error_from_exception(exc)
+
+    assert error is not None
+    assert (error.status, error.code, error.details) == (status, code, details)

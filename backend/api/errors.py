@@ -35,6 +35,13 @@ from backend.core.paths import (
     VaultPathErrorCode,
 )
 from backend.core.profile_registry import ProfileRegistryError
+from backend.core.vault_writer import (
+    IfMatchRequiredError,
+    NameConflictError,
+    NoteExistsError,
+    VaultWriteError,
+    WriteConflictError,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -345,6 +352,7 @@ CORE_ERROR_TYPES: Final[tuple[type[Exception], ...]] = (
     KnapError,
     ProfileRegistryError,
     GitError,
+    VaultWriteError,
 )
 
 
@@ -438,11 +446,33 @@ def _guardrail_details(exc: GuardrailViolationError) -> dict[str, object]:
     return payload
 
 
+def _write_details(exc: VaultWriteError) -> dict[str, object] | None:
+    """Details of ``VaultWriter``'s own refusals (docs 05 1.2, 1.3).
+
+    ``write_conflict`` lacks ``current``: only the route can read the file it
+    serves, so routes that need ``current`` catch ``WriteConflictError`` and add it.
+    """
+    if isinstance(exc, WriteConflictError):
+        return {
+            "path": exc.path,
+            "expected_sha256": exc.expected_sha256,
+            "actual_sha256": exc.actual_sha256,
+            "actual_mtime": exc.actual_mtime,
+        }
+    if isinstance(exc, NameConflictError):
+        return {"path": exc.existing_path}
+    if isinstance(exc, NoteExistsError | IfMatchRequiredError):
+        return {"path": exc.path}
+    return None
+
+
 def _core_details(exc: BaseException) -> dict[str, object] | None:
     if isinstance(exc, VaultPathError):
         return {"path": exc.rel}
     if isinstance(exc, FrontmatterPatchError) and exc.key is not None:
         return {"key": exc.key}
+    if isinstance(exc, VaultWriteError):
+        return _write_details(exc)
     return None
 
 
