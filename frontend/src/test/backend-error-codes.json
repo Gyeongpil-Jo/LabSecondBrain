@@ -10,6 +10,7 @@
     "bad_input",
     "bad_request",
     "batch_has_errors",
+    "batch_partially_committed",
     "blocked_address",
     "bridge_unavailable",
     "candidate_decision_forged",

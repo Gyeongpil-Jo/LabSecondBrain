@@ -460,6 +460,23 @@ export type BatchPreview = {
 }
 export type BatchCommitResult = { batch_id: string; created: string[]; skipped: { row: number; code: string }[] }
 
+/**
+ * `details` of 409 batch_partially_committed (POST /api/templates/batch): the commit stopped after
+ * `created` (vault paths, in order) were written as batch `batch_id`; `cause` is the code that
+ * stopped it (`internal` when it had none). The preview is used up.
+ */
+export type BatchPartiallyCommittedDetails = { batch_id: string; created: string[]; cause: string }
+
+/**
+ * `details` of 413 size_limit: the batch upload limits (bytes, rows or columns, 03 2.3) or, from
+ * the write guardrails, `{size, limit}` (02 3.5).
+ */
+export type SizeLimitDetails =
+  | { limit_bytes: number; bytes: number }
+  | { limit_rows: number; rows: number }
+  | { limit_columns: number; columns: number }
+  | { size: number; limit: number }
+
 /** 03 2.1. line, column and record count from 1. */
 export type KnapDiagnostic = {
   severity: 'error' | 'warning'

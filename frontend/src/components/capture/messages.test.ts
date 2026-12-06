@@ -1,6 +1,41 @@
-import { rowCodeText, templateWarning } from '@/components/capture/messages'
+import { ApiError } from '@/api/client'
+import { partialCommitOf, rowCodeText, sizeLimitText, templateWarning } from '@/components/capture/messages'
 
 describe('capture messages', () => {
+  it('test_size_limit_text_reads_columns_rows_and_bytes_in_both_languages', () => {
+    expect(sizeLimitText('en', { limit_columns: 1000, columns: 1001 })).toBe(
+      'The file has 1001 columns; at most 1000 can be imported.',
+    )
+    expect(sizeLimitText('ko', { limit_columns: 1000, columns: 1001 })).toBe(
+      '파일의 열이 1001개입니다. 최대 1000개까지 가져올 수 있습니다.',
+    )
+    expect(sizeLimitText('en', { limit_rows: 2000, rows: 2001 })).toBe(
+      'The file has 2001 rows; at most 2000 can be imported at once.',
+    )
+    expect(sizeLimitText('en', { limit_bytes: 10, bytes: 11 })).toBe('The file is 11 bytes; the limit is 10 bytes.')
+    // The guardrail form {size, limit} and anything unexpected keep the generic message.
+    expect(sizeLimitText('en', { size: 11, limit: 10 })).toBe('The file is over a size limit.')
+    expect(sizeLimitText('en', { limit_columns: '1000', columns: 1001 })).toBe('The file is over a size limit.')
+    expect(sizeLimitText('ko', null)).toBe('파일이 크기 한도를 넘습니다.')
+  })
+
+  it('test_partial_commit_of_reads_details_and_rejects_other_errors', () => {
+    const partial = (details: Record<string, unknown> | null) =>
+      new ApiError({ status: 409, code: 'batch_partially_committed', details })
+    expect(
+      partialCommitOf(partial({ batch_id: 'b-1', created: ['a.md', 7, 'b.md'], cause: 'writes_suspended' })),
+    ).toEqual({ batch_id: 'b-1', created: ['a.md', 'b.md'], cause: 'writes_suspended' })
+    expect(partialCommitOf(partial({ batch_id: 'b-1', created: [] }))).toEqual({
+      batch_id: 'b-1',
+      created: [],
+      cause: 'internal',
+    })
+    expect(partialCommitOf(partial({ created: ['a.md'] }))).toBeNull()
+    expect(partialCommitOf(partial(null))).toBeNull()
+    expect(partialCommitOf(new ApiError({ status: 404, code: 'import_expired' }))).toBeNull()
+    expect(partialCommitOf(new Error('x'))).toBeNull()
+  })
+
   it('test_row_code_text_known_row_codes_have_messages_in_both_languages', () => {
     expect(rowCodeText('en', 'bad_number')).toBe('Not a number.')
     expect(rowCodeText('ko', 'bad_number')).toBe('숫자가 아닙니다.')

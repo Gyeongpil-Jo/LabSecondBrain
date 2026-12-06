@@ -249,6 +249,98 @@ describe('BatchImportModal', () => {
     expect(body.get('format')).toBe('bibtex')
   })
 
+  it('test_batch_import_partial_commit_lists_created_notes_and_offers_rollback', async () => {
+    const api = mockApi({
+      'GET /api/templates': json(TEMPLATES),
+      'GET /api/profiles/:id': json(PROFILE),
+      'POST /api/templates/batch/preview': json(preview({ errors: 0, total: 2 })),
+      'POST /api/templates/batch': envelope(409, 'batch_partially_committed', {
+        message: 'the import stopped after 1 notes; roll back batch batch-9',
+        details: { batch_id: 'batch-9', created: ['10_Samples/S-01.md'], cause: 'index_not_ready' },
+      }),
+    })
+    renderModal()
+    await screen.findByRole('option', { name: 'Sample (sample)' })
+    await chooseCsv()
+    await userEvent.selectOptions(screen.getByLabelText('Note type'), 'sample')
+    await userEvent.click(screen.getByRole('button', { name: 'Preview' }))
+    await userEvent.click(await screen.findByRole('button', { name: 'Import 2 notes' }))
+
+    const alert = await screen.findByRole('alert')
+    expect(within(alert).getByText('The import stopped after 1 notes were created.')).toBeInTheDocument()
+    expect(within(alert).getByText('Reason: The search index is still being built.')).toBeInTheDocument()
+    expect(within(alert).getByRole('listitem')).toHaveTextContent('10_Samples/S-01.md')
+    expect(alert).not.toHaveTextContent('roll back batch batch-9')
+    // The preview is used up: no second import of the same preview.
+    expect(screen.queryByRole('button', { name: 'Import 2 notes' })).not.toBeInTheDocument()
+
+    await userEvent.click(within(alert).getByRole('button', { name: 'Preview the file again' }))
+    await waitFor(() => expect(api.calls('POST /api/templates/batch/preview')).toHaveLength(2))
+    expect(await screen.findByRole('button', { name: 'Import 2 notes' })).toBeInTheDocument()
+  })
+
+  it('test_batch_import_partial_commit_rollback_opens_preview_of_that_batch', async () => {
+    mockApi({
+      'GET /api/templates': json(TEMPLATES),
+      'GET /api/profiles/:id': json(PROFILE),
+      'POST /api/templates/batch/preview': json(preview({ errors: 0, total: 2 })),
+      'POST /api/templates/batch': envelope(409, 'batch_partially_committed', {
+        details: { batch_id: 'batch-9', created: ['10_Samples/S-01.md'], cause: 'brand_new_cause' },
+      }),
+    })
+    renderModal()
+    await screen.findByRole('option', { name: 'Sample (sample)' })
+    await chooseCsv()
+    await userEvent.selectOptions(screen.getByLabelText('Note type'), 'sample')
+    await userEvent.click(screen.getByRole('button', { name: 'Preview' }))
+    await userEvent.click(await screen.findByRole('button', { name: 'Import 2 notes' }))
+    const alert = await screen.findByRole('alert')
+    expect(within(alert).getByText('Reason: Unexpected error (brand_new_cause).')).toBeInTheDocument()
+    await userEvent.click(within(alert).getByRole('button', { name: 'Rollback preview' }))
+    expect(getUi().modal).toEqual({ kind: 'rollbackPreview', batchId: 'batch-9' })
+  })
+
+  it('test_batch_import_second_commit_of_used_preview_offers_start_again', async () => {
+    const api = mockApi({
+      'GET /api/templates': json(TEMPLATES),
+      'GET /api/profiles/:id': json(PROFILE),
+      'POST /api/templates/batch/preview': json(preview({ errors: 0, total: 2 })),
+      'POST /api/templates/batch': envelope(404, 'import_expired', { message: 'the preview has expired' }),
+    })
+    renderModal()
+    await screen.findByRole('option', { name: 'Sample (sample)' })
+    await chooseCsv()
+    await userEvent.selectOptions(screen.getByLabelText('Note type'), 'sample')
+    await userEvent.click(screen.getByRole('button', { name: 'Preview' }))
+    await userEvent.click(await screen.findByRole('button', { name: 'Import 2 notes' }))
+    const alert = await screen.findByRole('alert')
+    expect(alert).toHaveTextContent('This preview was already used or has expired.')
+    expect(screen.queryByRole('button', { name: 'Import 2 notes' })).not.toBeInTheDocument()
+    await userEvent.click(within(alert).getByRole('button', { name: 'Preview the file again' }))
+    await waitFor(() => expect(api.calls('POST /api/templates/batch/preview')).toHaveLength(2))
+    expect(await screen.findByRole('button', { name: 'Import 2 notes' })).toBeInTheDocument()
+    expect(screen.queryByText(/already used or has expired/)).not.toBeInTheDocument()
+  })
+
+  it.each([
+    [{ limit_columns: 1000, columns: 1204 }, 'The file has 1204 columns; at most 1000 can be imported.'],
+    [{ limit_rows: 2000, rows: 2500 }, 'The file has 2500 rows; at most 2000 can be imported at once.'],
+    [{ limit_bytes: 5_242_880, bytes: 6_000_000 }, 'The file is 6000000 bytes; the limit is 5242880 bytes.'],
+    [null, 'The file is over a size limit.'],
+  ])('test_batch_import_size_limit_details_read_as_plain_text_%#', async (details, text) => {
+    mockApi({
+      'GET /api/templates': json(TEMPLATES),
+      'GET /api/profiles/:id': json(PROFILE),
+      'POST /api/templates/batch/preview': envelope(413, 'size_limit', { details }),
+    })
+    renderModal()
+    await screen.findByRole('option', { name: 'Sample (sample)' })
+    await chooseCsv()
+    await userEvent.selectOptions(screen.getByLabelText('Note type'), 'sample')
+    await userEvent.click(screen.getByRole('button', { name: 'Preview' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent(text)
+  })
+
   it('test_batch_helpers_pick_format_and_field_keys', () => {
     expect(formatForFile('a.BIB')).toBe('bibtex')
     expect(formatForFile('a.json')).toBe('json')

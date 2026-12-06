@@ -62,7 +62,7 @@ const error = {
   slide_not_rendered: 'The slide image has not been rendered.',
   deck_not_found: 'The slide deck was not found.',
   clip_expired: 'The clip preview expired. Clip the page again.',
-  import_expired: 'The import preview expired. Upload the file again.',
+  import_expired: 'This import preview was already used or has expired. Preview the file again.',
   // 405
   method_not_allowed: 'This action is not available on that path.',
   // 409
@@ -74,7 +74,7 @@ const error = {
   path_ambiguous: 'Several files match this path.',
   path_case_conflict: 'A file with the same name in different letter case exists.',
   generated_file_edited: 'A generated file you edited was not overwritten.',
-  rollback_hold: 'This file is on hold after a rollback.',
+  rollback_hold: 'The file is on hold after a rollback, so automatic writes leave it alone.',
   rollback_not_applicable: 'This batch cannot be rolled back.',
   sequence_exhausted: 'No sequence numbers are left for this name.',
   no_active_profile: 'No profile is active.',
@@ -89,9 +89,11 @@ const error = {
   adoption_unsafe_git_config: 'The Git repository has settings that can run commands.',
   auto_link_not_found: 'The automatic link no longer exists.',
   notification_closed: 'The notification is already closed.',
+  batch_partially_committed:
+    'The import stopped part-way. The notes created so far were kept; roll back the batch to undo them.',
   // 413
   payload_too_large: 'The request is too large.',
-  size_limit: 'The file is over the size or row limit.',
+  size_limit: 'The file is over a size limit.',
   // 415
   unsupported_media_type: 'The request format is not supported.',
   // 421
@@ -141,7 +143,7 @@ const error = {
   not_analyzable: 'This note cannot be analysed.',
   no_plugin: 'No analysis plugin handles this note.',
   plugin_untrusted: 'The analysis plugin has not been confirmed yet.',
-  bad_input: 'The address is not a valid web address.',
+  bad_input: 'This is not a valid http or https web address, or the page redirects to one that is not.',
   blocked_address: 'This address points to a local or private network.',
   not_html: 'The page is not an HTML page. For papers, use the abstract page.',
   no_content: 'No readable content was found on the page.',
@@ -152,7 +154,7 @@ const error = {
   internal: 'Internal error. Check the server log.',
   knap_usage: 'The template engine was called incorrectly. Check the server log.',
   // 502
-  fetch_failed: 'The page could not be fetched.',
+  fetch_failed: 'The page could not be fetched. Check the address, or try again later.',
   http_error: 'The web server answered with an error.',
   // 503
   vault_not_ready: 'The vault is not ready.',
@@ -182,7 +184,8 @@ const error = {
   plugin_input_error: 'The analysis plugin could not read the data.',
   plugin_error: 'The analysis plugin failed.',
   result_invalid: 'The analysis plugin returned a result that does not fit the profile.',
-  stale_input: 'The note or its data changed during the analysis. Nothing was written.',
+  stale_input:
+    'The note or its data changed during the analysis, or someone edited a result value meanwhile. Nothing was written.',
   patch_keys_invalid: 'The analysis result changes keys it may not change.',
   ppt_watch_unavailable: 'The PPT folder cannot be read.',
   incomplete_or_corrupt: 'The deck file stayed incomplete or is damaged.',
@@ -410,7 +413,7 @@ export const en = {
     goTo: 'Go to {page}',
     noteSearch: 'Search notes',
     noteSearchFor: 'Search notes for “{query}”',
-    noteSave: 'Save the open note',
+    noteSave: 'Save the open note or canvas',
     noteSaveNothing: 'Nothing to save.',
     captureNew: 'New note (Quick Capture)',
     captureEntity: 'New {entity}',

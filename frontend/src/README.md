@@ -56,7 +56,8 @@ Names given here to inline responses: `VaultAdoption`, `NoteTree`, `NoteLinks`, 
 `LinkOptions`, `ApprovalList`, `ApprovalSyncResult`, `MeasurementRunResult`, `PresetList`, `LineageTrace`,
 `ProfileList`, `ProfileDetail`, `SetActiveProfileResult`, `GuardrailRules`, `AuditLogPage`,
 `NotificationConfirmResult`, `JobResponse`, `ListPage<T>`, `ItemList<T>`. Error details: `WriteConflictDetails`
-(409 `write_conflict`, 05 1.3). `AdoptionPreview` has the backend's concrete preview fields (`md_count`,
+(409 `write_conflict`, 05 1.3), `BatchPartiallyCommittedDetails` (409 `batch_partially_committed`), `SizeLimitDetails`
+(413 `size_limit`). `AdoptionPreview` has the backend's concrete preview fields (`md_count`,
 `dirty_paths`, `adoptable`, ...); `TreeFile.ext` and `NameHit.ext` are lower case without the dot (`md`, `canvas`).
 Request parameter types: `PageParams`,
 `JobListParams`, `NotificationListParams`, `NoteTreeKind`, `SearchParams`, `NameParams`, `ApprovalListParams`,
@@ -213,14 +214,15 @@ initialFocusRef?)`; `useDebouncedValue(value, delayMs)`.
   `suspensionReasonText(language, reason)` (`vault_*`, `policy_error`, `audit_degraded`, `git_<state>`),
   `PROFILE_SETTINGS_URL`, types `Banner`, `BannerAction`, `StatusBannerProps`.
 - `NotificationCenter.tsx`: `NotificationCenter({ count })`, `NotificationList({ limit?, className? })` (Overview
-  uses `limit={5}`), `NotificationItem({ notification })`, `notificationText(language, n)`, `pendingIdOf(n)`,
-  `confirmReasonText(language, reason)`.
+  uses `limit={5}`), `NotificationItem({ notification })`, `notificationText(language, n)` (an unknown `params.code`
+  reads as `error.unknown` with the code), `pendingIdOf(n)`, `sourcePathOf(n)` (the deck of a pathless PPT
+  notification), `confirmReasonText(language, reason)`.
 - `JobTray.tsx`: `JobTray`, `JobRow({ job })`, `trackJob(client, job, language)` (put a job a screen just started
   into the tray), `announceSettledJob(language, job)`, `settledJobNotice(language, job)`, `jobKindLabel`,
   `jobStateLabel`, `isActiveJob`.
 - `CommandPalette.tsx`: `CommandPalette`, `usePaletteCommands(query)`, `filterCommands(commands, query)`,
   `isPaletteShortcut(event, mac?)`, `isMacPlatform()`, `setPaletteSave(handler)`, `usePaletteSave(handler)` (the
-  editor registers its save action), `NOTE_QUERY_MIN`, type `PaletteCommand`.
+  Markdown editor and `CanvasBoard` register their save while dirty and writable), `NOTE_QUERY_MIN`, type `PaletteCommand`.
 - `AdoptionGate.tsx`: `AdoptionGate`, `dirtyPathsOf(preview, error)`, `unsafeConfigKeysOf(error)` (`details.keys`
   of 409 adoption_unsafe_git_config, shown for both GET and POST).
 - `ModalHost.tsx`: `ModalHost` (renders `ui.modal`: `NoteChooser`, and through `React.lazy` `QuickCaptureModal`,
@@ -317,8 +319,9 @@ onNodeMoved?, readOnly? })` (`readOnly`: no drag, connect or selection; the Tabl
 - `components/capture`: `QuickCaptureModal({ form?, onClose })`, `WebClipModal({ onClose })` (elapsed seconds while
   fetching; a still-working note after `CLIP_SLOW_AFTER_MS`),
   `BatchImportModal({ onClose })`, `FormFields`, `formState.ts` (`initialValues`, `applyLinkDefault`,
-  `renderRequest`, ...), `LINK_OPTIONS_DELAY_MS`, `PREVIEW_DELAY_MS`, `messages.ts` (`rowCodeText(language, code)`:
-  `capture.rowCode.<code>`, then `error.<code>`, then the code; `templateWarning(language, raw)`: knap warning
+  `renderRequest`, ...), `LINK_OPTIONS_DELAY_MS`, `PREVIEW_DELAY_MS`, `messages.ts`
+  (`sizeLimitText(language, details)` for 413 size_limit, `partialCommitOf(error)` for 409
+  batch_partially_committed, `rowCodeText(language, code)`: `capture.rowCode.<code>`, then `error.<code>`, then the code; `templateWarning(language, raw)`: knap warning
   `line:column CODE: message` as `capture.templateWarning.<CODE>`, unknown codes and free text as sent).
 
 ## src/nav.ts
