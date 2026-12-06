@@ -24,6 +24,7 @@ from backend.app_context import (
 )
 from backend.core.knap_runner import KNAP_BIN, KnapRunner
 from backend.core.profile_registry import ProfileNotFoundError
+from backend.core.vault_indexer import Indexer
 from backend.core.vault_state import InstanceLockedError, VaultAdoptionError
 from backend.settings import Settings, build_settings
 from backend.tests.conftest import INDEX_READY_TIMEOUT_S, app_environ
@@ -267,6 +268,59 @@ def test_close_commits_human_edits(tmp_path: Path) -> None:
     subjects = _git(vault, "log", "--format=%s").splitlines()
     assert subjects[0].startswith("[human] edits")
     assert _git(vault, "status", "--porcelain") == ""
+
+
+# --- the start-up index build (docs 02 9.5) -------------------------------------------
+
+
+def _failing_subtree_work(
+    monkeypatch: pytest.MonkeyPatch, failures: int | None
+) -> list[str]:
+    """Make the indexer's vault walk fail ``failures`` times (``None``: always)."""
+    calls: list[str] = []
+    real = Indexer._subtree_work
+
+    def flaky(self: Indexer, *args: object) -> object:
+        calls.append("walk")
+        if failures is None or len(calls) <= failures:
+            raise OSError("vault folder briefly unavailable")
+        return real(self, *args)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(Indexer, "_subtree_work", flaky)
+    return calls
+
+
+def test_start_index_build_failure_is_retried_and_index_gets_ready(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ctx = build_context(_settings(tmp_path))
+    try:
+        calls = _failing_subtree_work(monkeypatch, failures=1)
+        ctx.start_index()
+
+        assert ctx.wait_index_ready(INDEX_READY_TIMEOUT_S)
+        assert len(calls) == 2
+        assert ctx.indexer is not None
+        assert ctx.indexer.watch_mode == "poll"
+    finally:
+        ctx.close()
+
+
+def test_start_index_build_that_keeps_failing_still_starts_watcher(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ctx = build_context(_settings(tmp_path))
+    try:
+        _failing_subtree_work(monkeypatch, failures=None)
+        ctx.start_index()
+
+        assert not ctx.wait_index_ready(INDEX_READY_TIMEOUT_S)
+        assert ctx.index_ready.is_set()
+        assert ctx.status().index == "building"
+        assert ctx.indexer is not None
+        assert ctx.indexer.watch_mode == "poll"
+    finally:
+        ctx.close()
 
 
 # --- status (docs 05 3.1) -------------------------------------------------------------

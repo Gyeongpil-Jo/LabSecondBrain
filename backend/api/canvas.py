@@ -241,16 +241,16 @@ def _references(document: Mapping[str, Any]) -> list[str]:
     nodes = document.get(jsoncanvas.NODES_KEY)
     if not isinstance(nodes, list):
         return []
-    found: list[str] = []
+    found: dict[str, None] = {}  # insertion-ordered set: linear de-duplication
     for node in nodes:
         if not isinstance(node, Mapping):
             continue
         node_type = node.get("type")
         key = NODE_REFERENCE_KEYS.get(node_type) if isinstance(node_type, str) else None
         value = node.get(key) if key is not None else None
-        if isinstance(value, str) and value not in found:
-            found.append(value)
-    return found
+        if isinstance(value, str):
+            found.setdefault(value)
+    return list(found)
 
 
 def _kind_of(ext: str) -> FileKind:

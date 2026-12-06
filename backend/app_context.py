@@ -79,6 +79,8 @@ ATTACHMENTS_ROLE: Final = "attachments"
 GENERATED_ATTACHMENT_FOLDERS: Final = ("PPT_Imports", "Analysis_Plots")
 """Sub-folders of ``{attachments}`` kept out of Git by default (docs 02 7.2)."""
 READY_CONDITIONS: Final = frozenset({"initialized", "read_only"})
+START_BUILD_ATTEMPTS: Final = 3
+"""Start-up index builds tried in a row; after that the indexer's tick retries."""
 """Vault conditions in which the vault services exist (docs 05 1.7)."""
 
 NODE_EXECUTABLE: Final = "node"
@@ -527,17 +529,35 @@ class AppContext:
             self._index_thread.start()
 
     def _build_index(self) -> None:
+        """Build with retries, then watch even after a failed build: the watcher's
+        tick builds again at the next reconcile time (02 9.5)."""
         indexer = self.indexer
         if indexer is None:
             return
         try:
-            indexer.build()
+            self._build_with_retries(indexer)
             if not self._closed:
                 indexer.start_watching()
         except Exception:
-            logger.exception("index build failed")
+            logger.exception("index watcher did not start")
         finally:
             self.index_ready.set()
+
+    def _build_with_retries(self, indexer: Indexer) -> bool:
+        for attempt in range(1, START_BUILD_ATTEMPTS + 1):
+            if self._closed:
+                return False
+            try:
+                indexer.build()
+            except Exception:
+                logger.exception(
+                    "index build failed (attempt %d of %d)",
+                    attempt,
+                    START_BUILD_ATTEMPTS,
+                )
+                continue
+            return True
+        return False
 
     def wait_index_ready(self, timeout_s: float) -> bool:
         """Wait for the start-up build; ``True`` when the index is ``ready``."""

@@ -10,6 +10,7 @@ import hashlib
 import json
 import os
 import sys
+import time
 from collections.abc import Callable, Iterator, Mapping
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Final
@@ -17,7 +18,7 @@ from typing import TYPE_CHECKING, Any, Final
 import pytest
 from fastapi import FastAPI
 
-from backend.api.canvas import LineageFilterBody, get_lineage_source
+from backend.api.canvas import LineageFilterBody, _references, get_lineage_source
 from backend.core.jsoncanvas import dumps_canvas, find_violations, loads_canvas
 from backend.core.lineage_service import (
     GraphEdge,
@@ -40,6 +41,7 @@ SERVER_COLUMN_STEP: Final = 440
 SERVER_ROW_STEP: Final = 180
 SERVER_SIZE: Final = (320, 140)
 NODE_ID_CHARS: Final = 16
+LINEAR_TIME_LIMIT_S: Final = 1.0
 
 
 def sha(data: bytes) -> str:
@@ -248,6 +250,34 @@ def test_read_canvas_that_is_not_json_returns_422_canvas_unreadable(
 
     assert response.status_code == 422
     assert details(response) == {"reason": "not_json"}
+
+
+def test_read_canvas_deeply_nested_value_is_canvas_unreadable(
+    api_client: ApiTestClient,
+) -> None:
+    depth = 100_000
+    data = b'{"nodes":[{"id":"a","x":' + b"[" * depth + b"]" * depth + b"}]}"
+    write_raw(api_client, "90_Dashboards/Deep.canvas", data)
+
+    response = get_canvas(api_client, "90_Dashboards/Deep.canvas")
+
+    assert response.status_code == 422
+    assert code(response) == "canvas_unreadable"
+    assert details(response) == {"reason": "not_json"}
+
+
+def test_references_many_file_nodes_is_linear() -> None:
+    count = 100_000
+    files = [f"10_Samples/S-{number:06d}.md" for number in range(count)]
+    nodes = [file_node(f"n{number}", file) for number, file in enumerate(files)]
+    nodes.append(file_node("again", files[0]))
+
+    started = time.perf_counter()
+    found = _references({"nodes": nodes, "edges": []})
+    elapsed = time.perf_counter() - started
+
+    assert found == files
+    assert elapsed < LINEAR_TIME_LIMIT_S
 
 
 def test_read_empty_canvas_file_is_an_empty_document(

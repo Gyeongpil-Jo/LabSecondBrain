@@ -89,6 +89,8 @@ LIST_PROP_TYPES: Final[Mapping[str, str]] = {"link": "link_list", "text": "list"
 INTEGER_TEXT: Final = re.compile(r"[+-]?\d+")
 MARKDOWN_SUFFIX: Final = ".md"
 BYTES_ENCODING: Final = "hex"
+SQLITE_INTEGER_MIN: Final = -(2**63)
+SQLITE_INTEGER_MAX: Final = 2**63 - 1
 
 # 05 3.8: the operators of a table query map onto the filter grammar (01 3.3).
 COMPARISON_BY_OP: Final[Mapping[str, ClauseOp]] = {
@@ -378,12 +380,22 @@ def _note_value(note: _Note, key: str) -> JsonValue:
     return note.name if key == NAME_COLUMN else note.values.get(key)
 
 
+def _finite_float(value: int | float) -> float | None:
+    """``value`` as a finite float; ``None`` when no float holds it."""
+    try:
+        number = float(value)
+    except OverflowError:
+        return None
+    return number if math.isfinite(number) else None
+
+
 def _literal_text(value: JsonValue, field_key: str) -> str:
     """A filter value as the evaluator's literal; empty and composite values fail."""
     if isinstance(value, bool):
         return "true" if value else "false"
-    if isinstance(value, int | float) and math.isfinite(value):
-        return str(int(value)) if float(value).is_integer() else repr(float(value))
+    number = _finite_float(value) if isinstance(value, int | float) else None
+    if number is not None:
+        return str(int(number)) if number.is_integer() else repr(number)
     if isinstance(value, str) and not _is_blank(value):
         return nfc(value)
     raise ParamInvalidError(
@@ -585,15 +597,26 @@ def _check_range(param: PresetParam, number: float) -> None:
         raise _invalid_param(param.name, f"{param.name} is above {param.max}")
 
 
+def _fits_sqlite_integer(value: int) -> bool:
+    return SQLITE_INTEGER_MIN <= value <= SQLITE_INTEGER_MAX
+
+
 def _number_param(param: PresetParam, value: object) -> int | float:
+    """A bindable number: an ``integer`` within SQLite's 64 bits, a ``number``
+    that a float holds (an integer past 64 bits is bound as that float)."""
     if isinstance(value, bool) or not isinstance(value, int | float):
         raise _invalid_param(param.name, f"{param.name} must be a number")
-    if not math.isfinite(value):
+    number = _finite_float(value)
+    if number is None:
         raise _invalid_param(param.name, f"{param.name} must be finite")
     if param.type == "integer":
-        if not float(value).is_integer():
+        if not number.is_integer():
             raise _invalid_param(param.name, f"{param.name} must be an integer")
         value = int(value)
+        if not _fits_sqlite_integer(value):
+            raise _invalid_param(param.name, f"{param.name} is out of range")
+    elif isinstance(value, int) and not _fits_sqlite_integer(value):
+        value = number
     _check_range(param, value)
     return value
 

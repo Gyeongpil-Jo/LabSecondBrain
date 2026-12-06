@@ -184,6 +184,14 @@ def test_loads_unreadable_input_raises_with_reason(data: bytes, reason: str) -> 
     assert isinstance(excinfo.value, ValueError)
 
 
+def test_loads_deeply_nested_value_raises_not_json() -> None:
+    depth = 100_000
+    data = b'{"nodes":[{"id":"a","x":' + b"[" * depth + b"]" * depth + b"}]}"
+    with pytest.raises(CanvasParseError) as excinfo:
+        loads_canvas(data)
+    assert excinfo.value.reason == "not_json"
+
+
 @pytest.mark.parametrize("data", [b"", b"   ", b"\n\t \r\n", b"\xef\xbb\xbf"])
 def test_loads_empty_or_whitespace_file_reads_as_empty_document(data: bytes) -> None:
     assert loads_canvas(data) == {}

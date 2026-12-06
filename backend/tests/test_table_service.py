@@ -222,6 +222,15 @@ def test_query_operator_misfitting_the_type_raises_param_invalid(
     assert caught.value.details["field"] == table_filter.field
 
 
+def test_query_huge_integer_filter_value_is_param_invalid(
+    device: TableService,
+) -> None:
+    table_filter = TableFilter("L", "lt", 10**400)
+    with pytest.raises(ParamInvalidError) as caught:
+        device.query(TableQuery(type="device", filters=(table_filter,)))
+    assert caught.value.details == {"field": "L"}
+
+
 def test_query_unknown_field_is_empty_everywhere(device: TableService) -> None:
     absent = device.query(
         TableQuery(type="device", filters=(TableFilter("nope", "exists", False),))
@@ -575,6 +584,32 @@ def test_bad_parameter_raises_param_invalid_naming_it(
     with pytest.raises(ParamInvalidError) as caught:
         device.run_preset(preset_id, params)
     assert caught.value.details == {"param": param}
+
+
+@pytest.mark.parametrize(
+    ("params", "param"),
+    [
+        ({"max_L": 10**400}, "max_L"),  # no float holds it
+        ({"max_L": -(10**5000)}, "max_L"),  # past Python's int-to-text limit
+        ({"top_n": 2**63}, "top_n"),  # past SQLite's 64-bit integers
+    ],
+    ids=["e400", "e5000", "int64"],
+)
+def test_run_preset_huge_integer_param_is_param_invalid(
+    device: TableService, params: dict[str, object], param: str
+) -> None:
+    with pytest.raises(ParamInvalidError) as caught:
+        device.run_preset("top_icrn_short", params)
+    assert caught.value.details == {"param": param}
+
+
+def test_run_preset_large_integer_number_param_is_bound_as_float(
+    device: TableService,
+) -> None:
+    huge = device.run_preset("top_icrn_short", {"max_L": 10**30})
+    large = device.run_preset("top_icrn_short", {"max_L": 1e30})
+    assert huge["rows"] == large["rows"]
+    assert [row[0]["name"] for row in huge["rows"]] == ["G-JJ-003"]
 
 
 def test_unknown_preset_raises_preset_not_found(device: TableService) -> None:

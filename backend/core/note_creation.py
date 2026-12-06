@@ -113,6 +113,8 @@ MAX_NAME_FOR_PATTERN: Final = 255
 """``id_pattern`` is applied only to basenames up to this length (01 2.3)."""
 DEFAULT_OPTIONS_LIMIT: Final = 50
 NOTE_QUERY_MAX_ROWS: Final = 200_000
+"""Rows per page of ``NoteLookup.notes``; larger results are read page by page."""
+ROW_OFFSET_PARAM: Final = "row_offset"
 LINK_FIELD_TYPES: Final = frozenset({"link", "link_list"})
 STATUS_KEY: Final = "status"
 TARGET_FIELD: Final = "target"
@@ -425,7 +427,11 @@ class NoteLookup:
         self._indexer = indexer
 
     def notes(self, types: Sequence[str] | None) -> list[NoteRecord]:
-        """Notes of ``types`` (all notes for ``None``) with their typed values."""
+        """Notes of ``types`` (all notes for ``None``) with their typed values.
+
+        Every row is read: a result past ``NOTE_QUERY_MAX_ROWS`` is read in pages
+        of that size (the order is total, so pages neither overlap nor skip).
+        """
         params: dict[str, object] = {}
         where = ""
         if types is not None:
@@ -434,14 +440,33 @@ class NoteLookup:
             names = [f":t{number}" for number in range(len(types))]
             params = {f"t{number}": name for number, name in enumerate(types)}
             where = f" WHERE n.type IN ({', '.join(names)})"
-        result = self._indexer.run_preset_sql(
+        sql = (
             "SELECT n.path, n.name, n.title, n.type, p.key, p.type, p.text, p.num,"
             " p.idx FROM notes n LEFT JOIN props p ON p.note_id = n.note_id"
-            f"{where} ORDER BY n.path, p.key, p.idx",
-            params,
-            max_rows=NOTE_QUERY_MAX_ROWS,
+            f"{where} ORDER BY n.path, p.key, p.idx"
+            f" LIMIT -1 OFFSET :{ROW_OFFSET_PARAM}"
         )
-        return list(_records(result.rows))
+        rows: list[tuple[object, ...]] = []
+        while True:
+            result = self._indexer.run_preset_sql(
+                sql,
+                {**params, ROW_OFFSET_PARAM: len(rows)},
+                max_rows=NOTE_QUERY_MAX_ROWS,
+            )
+            rows.extend(result.rows)
+            if not result.truncated:
+                return list(_records(rows))
+
+    def types_of(self, paths: Sequence[str]) -> dict[str, str | None]:
+        """The ``type`` of each path that is an indexed note (others are absent)."""
+        if not paths:
+            return {}
+        params = {f"p{number}": path for number, path in enumerate(paths)}
+        marks = ", ".join(f":{name}" for name in params)
+        result = self._indexer.run_preset_sql(
+            f"SELECT path, type FROM notes WHERE path IN ({marks})", params
+        )
+        return {str(path): _opt_str(note_type) for path, note_type in result.rows}
 
     def paths_named(self, name: str) -> list[str]:
         return self._indexer.find_by_name(name)
@@ -547,8 +572,9 @@ class ValueConverter:
         paths = self._lookup.paths_named(wanted) if wanted else []
         allowed = declared.link_to
         if paths and allowed != "any":
-            typed = {r.path: r.type for r in self._lookup.notes(list(allowed or ()))}
-            paths = [path for path in paths if path in typed]
+            wanted_types = set(allowed or ())
+            typed = self._lookup.types_of(paths)
+            paths = [path for path in paths if typed.get(path) in wanted_types]
         if not paths:
             raise UnknownLinkTargetError(
                 f"{wanted!r} is not a note this field can link", field=declared.key
