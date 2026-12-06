@@ -48,6 +48,11 @@ from backend.tests.note_corpus import (
 
 LF_NOTE: Final = '---\ntype: measurement\nstatus: "raw"\nquality: ok\n---\n# Body\n'
 LINEAR_TIME_LIMIT_S: Final = 0.5
+# Keys the design writes in YAML plain style although the patcher writes strings
+# quoted (03 5.3 `decision: pending`); a set-then-revert cannot restore their bytes.
+PLAIN_STYLE_KEYS: Final[dict[object, tuple[str, ...]]] = {
+    "ppt_link_candidate": ("decision",),
+}
 
 
 def _all_inputs() -> list[tuple[str, bytes]]:
@@ -518,8 +523,10 @@ def test_patch_set_then_revert_restores_bytes(key: str) -> None:
 def test_patch_set_then_revert_seed_note_restores_bytes(name: str, data: bytes) -> None:
     text = decode_note(data)
     parsed = parse_note(text)
+    type_prop = parsed.get("type")
+    plain_keys = PLAIN_STYLE_KEYS.get(type_prop.value if type_prop else None, ())
     for prop in parsed.properties:
-        if prop.issue is not None or prop.key == "type":
+        if prop.issue is not None or prop.key == "type" or prop.key in plain_keys:
             continue
         changed = patch_frontmatter(text, {prop.key: "changed"}, types={})
         reverted = patch_frontmatter(changed, {prop.key: prop.value}, types={})

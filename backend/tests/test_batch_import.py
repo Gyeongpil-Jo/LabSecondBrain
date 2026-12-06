@@ -9,7 +9,10 @@ from __future__ import annotations
 
 import json
 import subprocess
-from collections.abc import Mapping, Sequence
+import threading
+import time
+import tracemalloc
+from collections.abc import Callable, Mapping, Sequence
 from datetime import timedelta
 from pathlib import Path
 
@@ -17,15 +20,20 @@ import pytest
 
 from backend.app_context import AppContext
 from backend.core.batch_import import (
+    MAX_COLUMNS,
+    MAX_ROWS,
+    BatchCommitResult,
     BatchHasErrorsError,
     BatchImportError,
     BatchImportService,
+    BatchPartiallyCommittedError,
     BatchPreview,
     BatchPreviewStore,
     DuplicateColumnError,
     EntityNotImportableError,
     ImportExpiredError,
     TooManyRenderErrorsError,
+    UploadTooLargeError,
 )
 from backend.core.guardrails import WriteOrigin
 from backend.core.knap_runner import (
@@ -36,6 +44,8 @@ from backend.core.knap_runner import (
 )
 from backend.core.note_creation import FormRef, NoteCreator, RenderRequest
 from backend.core.note_file import UNCERTAIN, parse_note
+from backend.core.vault_indexer import IndexNotReadyError
+from backend.core.vault_writer import VaultWriter
 from backend.plugin_api import JsonValue
 from backend.tests.conftest import FrozenClock
 
@@ -405,6 +415,103 @@ def test_batch_preview_unreadable_upload_raises_validation_error(
     assert caught.value.code == "validation_error"
 
 
+PREVIEW_PEAK_LIMIT_BYTES = 4 * 1024 * 1024
+"""A refused wide upload must not build its table: a few MiB at most."""
+SHORT_ROWS = 2000
+DEEP_JSON_LEVELS = 100_000
+
+
+def _peak_bytes(action: Callable[[], object]) -> int:
+    tracemalloc.start()
+    try:
+        action()
+    except BatchImportError:
+        pass
+    finally:
+        _, peak = tracemalloc.get_traced_memory()
+        tracemalloc.stop()
+    return peak
+
+
+def test_batch_preview_csv_with_too_many_columns_raises_size_limit(
+    app_ctx: AppContext,
+) -> None:
+    service = _service(app_ctx)
+    upload = ("," * MAX_COLUMNS + "\n" + "x\n" * SHORT_ROWS).encode()
+
+    with pytest.raises(UploadTooLargeError) as caught:
+        service.preview("sample", upload, format="csv")
+    peak = _peak_bytes(lambda: service.preview("sample", upload, format="csv"))
+
+    assert caught.value.code == "size_limit"
+    assert caught.value.details == {
+        "limit_columns": MAX_COLUMNS,
+        "columns": MAX_COLUMNS + 1,
+    }
+    assert peak < PREVIEW_PEAK_LIMIT_BYTES
+
+
+def test_batch_preview_json_with_too_many_keys_raises_size_limit(
+    app_ctx: AppContext,
+) -> None:
+    item = {f"k{index}": index for index in range(MAX_COLUMNS + 1)}
+    upload = json.dumps([item]).encode()
+
+    with pytest.raises(UploadTooLargeError) as caught:
+        _service(app_ctx).preview("sample", upload, format="json")
+
+    assert caught.value.code == "size_limit"
+    assert caught.value.details == {
+        "limit_columns": MAX_COLUMNS,
+        "columns": MAX_COLUMNS + 1,
+    }
+
+
+def test_batch_preview_json_with_too_many_items_raises_size_limit(
+    app_ctx: AppContext,
+) -> None:
+    upload = json.dumps([{"material": "x"}] * (MAX_ROWS + 1)).encode()
+
+    with pytest.raises(UploadTooLargeError) as caught:
+        _service(app_ctx).preview("sample", upload, format="json")
+
+    assert caught.value.details == {"limit_rows": MAX_ROWS, "rows": MAX_ROWS + 1}
+
+
+def test_batch_preview_csv_too_many_rows_is_refused_while_reading(
+    app_ctx: AppContext,
+) -> None:
+    service = _service(app_ctx)
+    upload = _csv("material", *(["x"] * (MAX_ROWS + 1)))
+
+    with pytest.raises(UploadTooLargeError) as caught:
+        service.preview("sample", upload, format="csv")
+
+    assert caught.value.details == {"limit_rows": MAX_ROWS, "rows": MAX_ROWS + 1}
+
+
+def test_batch_preview_csv_short_row_reads_missing_cells_as_blank(
+    app_ctx: AppContext,
+) -> None:
+    preview = _service(app_ctx).preview(
+        "sample", _csv("material,date", "graphene"), format="csv"
+    )
+
+    assert preview.ok == 1
+    assert preview.rows[0].name == "S-261006-03"
+
+
+def test_batch_preview_deeply_nested_json_upload_raises_validation_error(
+    app_ctx: AppContext,
+) -> None:
+    upload = ("[" * DEEP_JSON_LEVELS + "]" * DEEP_JSON_LEVELS).encode()
+
+    with pytest.raises(BatchImportError) as caught:
+        _service(app_ctx).preview("sample", upload, format="json")
+
+    assert caught.value.code == "validation_error"
+
+
 # --- names and conflicts --------------------------------------------------------------
 
 
@@ -496,6 +603,123 @@ def test_batch_commit_after_thirty_minutes_raises_import_expired(
 def test_batch_commit_unknown_job_raises_import_expired(app_ctx: AppContext) -> None:
     with pytest.raises(ImportExpiredError):
         _service(app_ctx).commit("20261006T090000-abcdef")
+
+
+SAMPLE_UPLOAD = _csv("date,material", "2026-10-06,graphene", ",hBN")
+SAMPLE_PATHS = ["10_Samples/S-261006-03.md", "10_Samples/S-261006-04.md"]
+OVERLAP_DELAY_S = 0.3
+
+
+def _sample_notes(ctx: AppContext) -> list[str]:
+    folder = _vault(ctx) / "10_Samples"
+    return sorted(f"10_Samples/{path.name}" for path in folder.glob("S-261006-*.md"))
+
+
+def test_batch_commit_same_job_twice_creates_rows_once(app_ctx: AppContext) -> None:
+    service = _service(app_ctx)
+    before = _sample_notes(app_ctx)
+    preview = service.preview("sample", SAMPLE_UPLOAD, format="csv")
+
+    result = service.commit(preview.job_id)
+    with pytest.raises(ImportExpiredError) as caught:
+        service.commit(preview.job_id)
+
+    assert result.created == SAMPLE_PATHS
+    assert caught.value.code == "import_expired"
+    assert _sample_notes(app_ctx) == sorted([*before, *SAMPLE_PATHS])
+
+
+def test_batch_commit_same_job_concurrently_creates_rows_once(
+    app_ctx: AppContext, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    service = _service(app_ctx)
+    before = _sample_notes(app_ctx)
+    preview = service.preview("sample", SAMPLE_UPLOAD, format="csv")
+    create_row = BatchImportService._create_row
+
+    def slow_create_row(self: BatchImportService, *args: object) -> str | None:
+        time.sleep(OVERLAP_DELAY_S)
+        return create_row(self, *args)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(BatchImportService, "_create_row", slow_create_row)
+    outcomes: list[BatchCommitResult | BatchImportError] = []
+
+    def commit() -> None:
+        try:
+            outcomes.append(service.commit(preview.job_id))
+        except BatchImportError as error:
+            outcomes.append(error)
+
+    threads = [threading.Thread(target=commit) for _ in range(2)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+
+    results = [item for item in outcomes if isinstance(item, BatchCommitResult)]
+    refusals = [item for item in outcomes if isinstance(item, BatchImportError)]
+    assert [item.created for item in results] == [SAMPLE_PATHS]
+    assert [item.code for item in refusals] == ["import_expired"]
+    assert _sample_notes(app_ctx) == sorted([*before, *SAMPLE_PATHS])
+
+
+def _fail_second_sequence(monkeypatch: pytest.MonkeyPatch) -> None:
+    """``next_sequence`` raises on its 2nd call, as a profile switch would."""
+    next_sequence = VaultWriter.next_sequence
+    calls: list[int] = []
+
+    def flaky(self: VaultWriter, *args: object, **kwargs: object) -> int:
+        calls.append(1)
+        if len(calls) == 2:
+            raise IndexNotReadyError("the index is being rebuilt")
+        return next_sequence(self, *args, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(VaultWriter, "next_sequence", flaky)
+
+
+def test_batch_commit_failure_mid_batch_reports_created_rows_and_forgets_preview(
+    app_ctx: AppContext, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    store = _store(app_ctx)
+    service = _service(app_ctx, store)
+    before = _sample_notes(app_ctx)
+    preview = service.preview("sample", SAMPLE_UPLOAD, format="csv")
+    _fail_second_sequence(monkeypatch)
+
+    with pytest.raises(BatchPartiallyCommittedError) as caught:
+        service.commit(preview.job_id)
+    with pytest.raises(ImportExpiredError):
+        service.commit(preview.job_id)
+
+    error = caught.value
+    assert error.code == "batch_partially_committed"
+    assert error.details is not None
+    assert error.details["created"] == [SAMPLE_PATHS[0]]
+    assert error.details["cause"] == "index_not_ready"
+    assert _sample_notes(app_ctx) == sorted([*before, SAMPLE_PATHS[0]])
+    assert not (store.root / preview.job_id).exists()
+    assert app_ctx.writer is not None
+    rollback = app_ctx.writer.rollback(str(error.details["batch_id"]))
+    assert rollback.reverted == [SAMPLE_PATHS[0]]
+    assert _sample_notes(app_ctx) == before
+
+
+def test_batch_commit_failure_before_any_row_raises_the_cause(
+    app_ctx: AppContext, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    service = _service(app_ctx)
+    before = _sample_notes(app_ctx)
+    preview = service.preview("sample", _csv("material", "a"), format="csv")
+
+    def unready(self: VaultWriter, *args: object, **kwargs: object) -> int:
+        raise IndexNotReadyError("the index is being rebuilt")
+
+    monkeypatch.setattr(VaultWriter, "next_sequence", unready)
+
+    with pytest.raises(IndexNotReadyError):
+        service.commit(preview.job_id)
+
+    assert _sample_notes(app_ctx) == before
 
 
 def test_batch_preview_expires_at_is_thirty_minutes_later(app_ctx: AppContext) -> None:

@@ -11,15 +11,20 @@ from __future__ import annotations
 import ast
 import hashlib
 import json
+import socket
 import subprocess
 import sys
-from collections.abc import AsyncIterator, Iterator
+import threading
+from collections.abc import AsyncIterator, Iterator, Sequence
 from pathlib import Path
 from typing import Final
 
+import anyio
 import httpx2
 import pytest
+import uvicorn
 from mcp import Client, StdioServerParameters
+from mcp.shared._httpx_utils import MCP_DEFAULT_SSE_READ_TIMEOUT, MCP_DEFAULT_TIMEOUT
 from mcp.types import CallToolResult, TextContent
 
 from backend.app_context import AppContext, build_context
@@ -28,9 +33,12 @@ from backend.core.ppt_format import (
     candidate_name,
     serialise_candidate,
 )
+from backend.mcp_server.mount import transport_security
 from backend.mcp_server.readers import (
     LocalVaultReader,
     RemoteVaultReader,
+    VaultReadError,
+    direct_http_client,
     json_chars,
     largest_fitting,
     plain_snippet,
@@ -39,9 +47,22 @@ from backend.mcp_server.readers import (
 from backend.mcp_server.schemas import (
     MAX_OUTPUT_CHARS,
     SNIPPET_MAX_CHARS,
+    Direction,
+    LineageOutput,
+    PendingCandidatesOutput,
+    QueryTableOutput,
+    ReadNoteOutput,
+    SearchHitOutput,
     SearchNotesOutput,
+    TableFilterInput,
+    TableSortInput,
 )
-from backend.mcp_server.server import TOOL_NAMES, build_mcp_server
+from backend.mcp_server.server import (
+    ALLOW_REMOTE_APP_FLAG,
+    TOOL_NAMES,
+    build_mcp_server,
+    parse_args,
+)
 from backend.settings import REPO_ROOT, Settings
 from backend.tests.conftest import INDEX_READY_TIMEOUT_S
 
@@ -50,6 +71,8 @@ CANDIDATE_FOLDER: Final = "00_Inbox/PPT_연결검토"
 DECK: Final = "LabMeeting-261006"
 SHA_A: Final = "a" * 64
 SHA_B: Final = "b" * 64
+# The seed vault's own pending candidate (docs 07 6.3), confidence 0.8.
+SEED_CANDIDATE_TARGET: Final = "Magic angle"
 DEVICE_PATH: Final = "14_Devices/G-JJ-003.md"
 SAMPLE_PATH: Final = "10_Samples/S-261006-01.md"
 CLIP_PATH: Final = "40_Literature/@seo2025moire.import.md"
@@ -635,6 +658,7 @@ async def test_list_pending_candidates_returns_valid_pending_by_confidence(
     assert isinstance(candidates, list)
     assert [item["target_note"] for item in candidates] == [
         "S-261006-02",
+        SEED_CANDIDATE_TARGET,
         "S-261006-01",
     ]
     first = candidates[0]
@@ -646,7 +670,7 @@ async def test_list_pending_candidates_returns_valid_pending_by_confidence(
     assert first["source_sha256"] == SHA_A
     assert first["content_hash"] == SHA_B
     assert first["path"].startswith(f"{CANDIDATE_FOLDER}/")
-    assert data["total"] == 2
+    assert data["total"] == 3
 
 
 @pytest.mark.anyio
@@ -660,7 +684,7 @@ async def test_list_pending_candidates_can_include_invalidated(client: Client) -
     candidates = data["candidates"]
     assert isinstance(candidates, list)
     assert len(candidates) == 1
-    assert data["total"] == 3
+    assert data["total"] == 4
 
 
 @pytest.mark.anyio
@@ -800,3 +824,227 @@ async def test_stdio_entry_point_answers_initialize_and_tools_list() -> None:
     assert info.server_info.name == "lab-second-brain"
     assert sorted(tool.name for tool in tools) == sorted(TOOL_NAMES)
     assert f"not reachable at {UNREACHABLE_APP}" in message
+
+
+# --- the stdio proxy talks to the app directly ----------------------------------------
+
+LOOPBACK_HOST: Final = "127.0.0.1"
+ANY_FREE_PORT: Final = 0
+LISTEN_BACKLOG: Final = 16
+CALL_TIMEOUT_S: Final = 20.0
+SERVER_STOP_TIMEOUT_S: Final = 10.0
+CLOSED_PROXY: Final = UNREACHABLE_APP
+PROXY_VARIABLES: Final = (
+    "HTTP_PROXY",
+    "HTTPS_PROXY",
+    "ALL_PROXY",
+    "http_proxy",
+    "https_proxy",
+    "all_proxy",
+)
+NO_PROXY_VARIABLES: Final = ("NO_PROXY", "no_proxy")
+STUB_HIT: Final = SearchHitOutput(
+    path=SAMPLE_PATH,
+    name="S-261006-01",
+    type="sample",
+    title="S-261006-01",
+    snippet="Raman",
+    score=1.0,
+    generated_by=None,
+)
+STUB_SEARCH: Final = SearchNotesOutput(results=[STUB_HIT], total=1)
+STUB_ONLY_SEARCHES: Final = "The stub app only answers search_notes."
+
+
+class _SearchOnlyReader:
+    """A ``VaultReadPort`` whose only answer is ``STUB_SEARCH``."""
+
+    async def search_notes(
+        self, query: str, type: str | None, limit: int
+    ) -> SearchNotesOutput:
+        return STUB_SEARCH
+
+    async def read_note(self, path: str, offset: int, max_chars: int) -> ReadNoteOutput:
+        raise VaultReadError(STUB_ONLY_SEARCHES)
+
+    async def query_table(
+        self,
+        type: str | None,
+        filters: Sequence[TableFilterInput],
+        columns: Sequence[str] | None,
+        sort: Sequence[TableSortInput],
+        limit: int,
+        offset: int,
+    ) -> QueryTableOutput:
+        raise VaultReadError(STUB_ONLY_SEARCHES)
+
+    async def get_lineage(
+        self, path: str, direction: Direction, depth: int
+    ) -> LineageOutput:
+        raise VaultReadError(STUB_ONLY_SEARCHES)
+
+    async def list_pending_candidates(
+        self, limit: int, offset: int, include_invalidated: bool
+    ) -> PendingCandidatesOutput:
+        raise VaultReadError(STUB_ONLY_SEARCHES)
+
+
+def _listening_socket() -> socket.socket:
+    listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    listener.bind((LOOPBACK_HOST, ANY_FREE_PORT))
+    listener.listen(LISTEN_BACKLOG)
+    return listener
+
+
+def _url_of(listener: socket.socket) -> str:
+    host, port = listener.getsockname()
+    return f"http://{host}:{port}"
+
+
+@pytest.fixture
+def stub_app_url() -> Iterator[str]:
+    """A real app on a loopback port that serves ``/mcp`` with ``_SearchOnlyReader``.
+
+    The socket listens before uvicorn starts, so connections wait in the backlog
+    until the app's lifespan (the MCP session manager) is up.
+    """
+    asgi = build_mcp_server(_SearchOnlyReader()).streamable_http_app(
+        streamable_http_path="/mcp",
+        transport_security=transport_security([LOOPBACK_HOST]),
+    )
+    server = uvicorn.Server(
+        uvicorn.Config(asgi, log_level="warning", lifespan="on", access_log=False)
+    )
+    listener = _listening_socket()
+    thread = threading.Thread(target=server.run, args=([listener],), daemon=True)
+    thread.start()
+    try:
+        yield _url_of(listener)
+    finally:
+        server.should_exit = True
+        thread.join(SERVER_STOP_TIMEOUT_S)
+        listener.close()
+
+
+@pytest.fixture
+def recording_proxy() -> Iterator[socket.socket]:
+    """A listener that accepts connections and never answers them."""
+    listener = _listening_socket()
+    try:
+        yield listener
+    finally:
+        listener.close()
+
+
+def _connections_seen(listener: socket.socket) -> int:
+    """Connections the kernel completed on ``listener`` (accepted here and closed)."""
+    listener.setblocking(False)
+    seen = 0
+    while True:
+        try:
+            connection, _ = listener.accept()
+        except BlockingIOError:
+            return seen
+        connection.close()
+        seen += 1
+
+
+@pytest.mark.anyio
+async def test_remote_reader_ignores_http_proxy_env_for_app_url(
+    stub_app_url: str,
+    recording_proxy: socket.socket,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    for name in PROXY_VARIABLES:
+        monkeypatch.setenv(name, _url_of(recording_proxy))
+    for name in NO_PROXY_VARIABLES:
+        monkeypatch.delenv(name, raising=False)
+
+    with anyio.fail_after(CALL_TIMEOUT_S):
+        output = await RemoteVaultReader(stub_app_url).search_notes("Raman", None, 5)
+
+    assert output == STUB_SEARCH
+    assert _connections_seen(recording_proxy) == 0
+
+
+def test_direct_http_client_ignores_environment_and_keeps_sdk_timeouts() -> None:
+    client = direct_http_client()
+
+    assert client.trust_env is False
+    assert client.follow_redirects is False
+    assert client.timeout == httpx2.Timeout(
+        MCP_DEFAULT_TIMEOUT, read=MCP_DEFAULT_SSE_READ_TIMEOUT
+    )
+
+
+@pytest.mark.anyio
+async def test_stdio_entry_point_ignores_proxy_environment(stub_app_url: str) -> None:
+    parameters = StdioServerParameters(
+        command=sys.executable,
+        args=["-m", "backend.mcp_server.server", "--app-url", stub_app_url],
+        cwd=str(REPO_ROOT),
+        env={name: CLOSED_PROXY for name in PROXY_VARIABLES},
+    )
+    async with Client(
+        parameters, mode="legacy", read_timeout_seconds=STDIO_TIMEOUT_S
+    ) as client:
+        data = _data(await client.call_tool("search_notes", {"query": "Raman"}))
+
+    assert SearchNotesOutput.model_validate(data) == STUB_SEARCH
+
+
+@pytest.mark.parametrize(
+    "app_url",
+    [
+        "http://127.0.0.1:8080",
+        "http://127.0.0.2:8080",
+        "http://localhost:8080",
+        "http://LOCALHOST:8080/",
+        "http://[::1]:8080",
+        "http://[::ffff:127.0.0.1]:8080",
+    ],
+)
+def test_parse_args_loopback_app_url_is_accepted(app_url: str) -> None:
+    assert parse_args(["--app-url", app_url]).app_url == app_url
+
+
+@pytest.mark.parametrize(
+    "app_url",
+    [
+        "http://192.168.0.10:8080",
+        "http://lab-server.example:8080",
+        "http://localhost.example:8080",
+        "http://0.0.0.0:8080",
+    ],
+)
+def test_parse_args_non_loopback_app_url_is_refused_with_message(
+    app_url: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    with pytest.raises(SystemExit) as raised:
+        parse_args(["--app-url", app_url])
+
+    assert raised.value.code != 0
+    error = capsys.readouterr().err
+    assert "--app-url" in error
+    assert ALLOW_REMOTE_APP_FLAG in error
+
+
+def test_parse_args_remote_app_url_with_explicit_flag_is_accepted() -> None:
+    app_url = "http://192.168.0.10:8080"
+
+    arguments = parse_args(["--app-url", app_url, ALLOW_REMOTE_APP_FLAG])
+
+    assert arguments.app_url == app_url
+
+
+@pytest.mark.parametrize(
+    "app_url", ["127.0.0.1:8080", "ftp://127.0.0.1:8080", "http://[::1:8080", "http://"]
+)
+def test_parse_args_malformed_app_url_is_refused_with_message(
+    app_url: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    with pytest.raises(SystemExit) as raised:
+        parse_args(["--app-url", app_url, ALLOW_REMOTE_APP_FLAG])
+
+    assert raised.value.code != 0
+    assert "--app-url must be an http:// or https:// URL" in capsys.readouterr().err

@@ -8,6 +8,9 @@ turns the stream into the five browser events of 04 3.3, builds the badges of
 
 The assistant only reads the vault. It has no ``VaultWriter``; its one write
 target is the ``assistant_*`` tables of ``app.sqlite`` on the state volume.
+Note files are read like the MCP reader reads them (``resolve_vault_path`` and
+``O_NOFOLLOW``, 02 1.1), and the module's import graph holds neither the writer
+nor Git (04 1.1, D-05): ``ServiceKey`` comes from ``backend.services``.
 Vault text reaches the model only inside ``search_result`` blocks; the system
 prompt is the constant ``QA_SYSTEM_PROMPT`` and the user ``text`` block holds
 the question alone (04 3.6). A citation counts only when its ``source`` is one
@@ -19,6 +22,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import re
 import sqlite3
 import threading
@@ -41,7 +45,6 @@ from typing import TYPE_CHECKING, Any, Final, Literal
 
 import anyio
 
-from backend.app_context import ServiceKey
 from backend.core.claude_client import (
     ClaudeCitationEvent,
     ClaudeError,
@@ -53,6 +56,7 @@ from backend.core.claude_client import (
 from backend.core.claude_prompts import (
     PROMPT_VERSION,
     Excerpt,
+    cap_block,
     excerpt_source,
     fit_excerpts,
     note_title,
@@ -65,6 +69,7 @@ from backend.core.claude_prompts import (
 from backend.core.clock import now_local
 from backend.core.lineage_service import LineageService, in_params, read_views
 from backend.core.note_file import NoteEncodingError, decode_note, split_note
+from backend.core.paths import VaultPathConfig, VaultPathError, resolve_vault_path
 from backend.core.ppt_format import (
     IMPORT_NOTE_TYPE,
     ImportNote,
@@ -78,7 +83,7 @@ from backend.core.vault_indexer import (
     IndexNotReadyError,
     extract_wikilinks,
 )
-from backend.core.vault_state import StateLayout, connect_app_database
+from backend.services import ServiceKey
 
 if TYPE_CHECKING:
     from backend.app_context import AppContext
@@ -223,12 +228,33 @@ def _group_properties(
     return tuple((key, tuple(values)) for key, values in grouped.items() if values)
 
 
+def read_note_text(paths: VaultPathConfig, path: str) -> str | None:
+    """A note file's text, read the way the MCP reader reads it (04 3.1, 02 1.1).
+
+    ``resolve_vault_path`` refuses dot folders (``.git``, ``.labsb``,
+    ``.obsidian``, ``.trash``) and a symlink anywhere on the way;
+    ``O_NOFOLLOW`` also refuses a final symlink swapped in after that check.
+    ``None`` when the note cannot be read safely or is not UTF-8.
+    """
+    try:
+        resolved = resolve_vault_path(path, purpose="read", config=paths)
+        descriptor = os.open(resolved.abs_path, os.O_RDONLY | os.O_NOFOLLOW)
+    except (VaultPathError, OSError):
+        return None
+    with open(descriptor, "rb") as handle:
+        data = handle.read()
+    try:
+        return decode_note(data)
+    except NoteEncodingError:
+        return None
+
+
 class NoteLookup:
     """Reads notes through the index views and the note files (never writes)."""
 
     def __init__(self, indexer: Indexer, notes_root: Path) -> None:
         self._indexer = indexer
-        self._root = notes_root
+        self._paths = VaultPathConfig(root=notes_root)
 
     @property
     def indexer(self) -> Indexer:
@@ -270,11 +296,8 @@ class NoteLookup:
         return found
 
     def read_text(self, path: str) -> str | None:
-        """The note's text, or ``None`` when it cannot be read as UTF-8."""
-        try:
-            return decode_note((self._root / path).read_bytes())
-        except (OSError, NoteEncodingError):
-            return None
+        """The note's text, or ``None`` when it cannot be read (``read_note_text``)."""
+        return read_note_text(self._paths, path)
 
     def import_note(self, path: str) -> ImportNote | None:
         """The parsed PPT import note, or ``None`` when it is not a valid one."""
@@ -359,11 +382,19 @@ def chosen_slides(note: ImportNote, terms: Sequence[str]) -> list[SlideSection]:
 
 
 def property_lines(info: NoteInfo) -> list[str]:
-    """``key: value`` lines of the first 40 keys; list items joined by commas."""
+    """``key: value`` lines of the first 40 keys; list items joined by commas.
+
+    Each key stays one block of block size: a longer line is cut (``cap_block``).
+    """
     return [
-        f"{key}: {PROPERTY_VALUE_SEPARATOR.join(values)}"
+        cap_block(f"{key}: {PROPERTY_VALUE_SEPARATOR.join(values)}")
         for key, values in info.properties[:PROPERTY_KEY_LIMIT]
     ]
+
+
+def lineage_line(relation: str, node_type: str, name: str, via: str) -> str:
+    """``parent (sample): S-1, via sample``, one block of block size at most."""
+    return cap_block(f"{relation} ({node_type}): {name}, via {via}")
 
 
 class AssistantRetriever:
@@ -479,7 +510,7 @@ class AssistantRetriever:
                 relation, other = "child", nodes[edge.target]
             else:
                 continue
-            lines.append(f"{relation} ({other.type}): {other.name}, via {edge.field}")
+            lines.append(lineage_line(relation, other.type, other.name, edge.field))
         return lines[:LINEAGE_EDGE_LIMIT]
 
     def _content_excerpts(self, info: NoteInfo, terms: Sequence[str]) -> list[Excerpt]:
@@ -722,6 +753,15 @@ _TURN_COLUMNS: Final = (
 )
 
 
+def _connect(db_path: Path) -> sqlite3.Connection:
+    """``app.sqlite`` with foreign keys on, so deleting a conversation drops its
+    turns. Opened here rather than through ``vault_state``, whose import graph
+    holds Git (04 1.1)."""
+    conn = sqlite3.connect(db_path)
+    conn.execute("PRAGMA foreign_keys = ON")
+    return conn
+
+
 class ConversationStore:
     """The ``assistant_conversations`` and ``assistant_turns`` tables."""
 
@@ -733,7 +773,7 @@ class ConversationStore:
         """One connection per operation (foreign keys on), committed on success."""
         if not self._db_path.is_file():
             raise ConversationStoreUnavailableError(str(self._db_path))
-        with closing(connect_app_database(self._db_path)) as conn:
+        with closing(_connect(self._db_path)) as conn:
             with conn:
                 yield conn
 
@@ -1201,7 +1241,7 @@ def build_service(ctx: AppContext) -> AssistantService:
     """The service over this app's ``app.sqlite``, index and ``ClaudeService``."""
     return AssistantService(
         claude=lambda: ctx.claude,
-        store=ConversationStore(StateLayout(ctx.settings.state_path).app_db),
+        store=ConversationStore(ctx.vault_state.app_db_path),
         retriever=lambda: _retriever_of(ctx),
     )
 

@@ -11,8 +11,10 @@ runner
    parent; the tail ends up in ``<job_dir>/log.txt``;
 2. lets modules under ``plugins/`` load from source only: byte-code caches
    (``__pycache__``) and sourceless ``.pyc``/extension files of the pack are
-   never read, and nothing is written there (``-B``,
-   ``PYTHONDONTWRITEBYTECODE=1``, ``PYTHONPYCACHEPREFIX`` set by the parent);
+   never read, and nothing is written anywhere (``-B`` and
+   ``PYTHONDONTWRITEBYTECODE=1`` set by the parent). Modules outside the pack
+   (the standard library, numpy, scipy, matplotlib, ``backend.plugin_api``)
+   load the normal way, from their installed byte code when it is there;
 3. reads the plugin file once, checks its SHA-256 against the request (the
    trust check of the parent ran just before) and executes those bytes;
 4. calls ``Plugin().run(ctx)`` and writes ``<job_dir>/result.json``.
@@ -51,7 +53,6 @@ REQUEST_FILE: Final = "request.json"
 RESULT_FILE: Final = "result.json"
 LOG_FILE: Final = "log.txt"
 OUTPUT_DIRNAME: Final = "out"
-PYCACHE_DIRNAME: Final = "pycache"
 
 EXIT_OK: Final = 0
 EXIT_FAILED: Final = 1

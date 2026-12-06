@@ -537,6 +537,27 @@ def test_resolve_closes_notification_when_cause_gone(
     assert service.get(other_note.id).state == "open"
 
 
+def test_resolve_param_closes_only_rows_naming_that_value(
+    service: NotificationService,
+) -> None:
+    first = service.notify(
+        "ppt_failed", {"code": "unreadable", "source_path": "TBG/a.pptx"}, "a"
+    )
+    second = service.notify(
+        "ppt_failed", {"code": "too_large", "source_path": "TBG/b.pptx"}, "b"
+    )
+    assert first is not None and second is not None
+    assert service.resolve_param("ppt_failed", "source_path", "TBG/a.pptx") == 1
+    assert service.get(first.id).state == "resolved"
+    assert service.get(second.id).state == "open"
+    assert service.resolve_param("ppt_failed", "source_path", "TBG/a.pptx") == 0
+
+
+def test_resolve_param_without_app_database_closes_nothing(tmp_path: Path) -> None:
+    missing = NotificationService(tmp_path / "absent" / "app.sqlite")
+    assert missing.resolve_param("ppt_failed", "source_path", "TBG/a.pptx") == 0
+
+
 # --- events (8.3) ---------------------------------------------------------------------
 
 
@@ -643,6 +664,12 @@ def test_list_refuses_unknown_state(service: NotificationService) -> None:
 def test_open_count_is_zero_without_app_database(tmp_path: Path) -> None:
     missing = NotificationService(tmp_path / "absent" / "app.sqlite")
     assert missing.open_count() == 0
+    assert not (tmp_path / "absent").exists()
+
+
+def test_resolve_without_app_database_closes_nothing(tmp_path: Path) -> None:
+    missing = NotificationService(tmp_path / "absent" / "app.sqlite")
+    assert missing.resolve("ppt_watch_unavailable", None) == 0
     assert not (tmp_path / "absent").exists()
 
 

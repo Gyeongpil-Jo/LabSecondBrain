@@ -26,6 +26,7 @@ from backend.core.safe_fetch import (
     ClipError,
     FetchedPage,
     SafeFetcher,
+    check_url,
     is_blocked_address,
 )
 
@@ -408,6 +409,43 @@ def test_fetch_malformed_url_returns_bad_input(url: str) -> None:
     assert error.code == "bad_input"
 
 
+@pytest.mark.parametrize(
+    "url",
+    [
+        "http://[::1",
+        "http://[evil/",
+        "http://[::1]:80x/",
+        "http://[not-an-address]/",
+        "http://exa＃mple.org/",
+        "http://example.org/\ud800",
+        "http://example.org/?q=\udfff",
+        "http://exa..mple.org/",
+        "http://" + "a" * 64 + ".example.org/",
+        "http://bücher..example/",
+    ],
+)
+def test_check_url_malformed_ipv6_is_bad_input(url: str) -> None:
+    with pytest.raises(ClipError) as caught:
+        check_url(url)
+    assert caught.value.code == "bad_input"
+
+
+@pytest.mark.parametrize(
+    "url", ["http://[::1", "http://[evil/", "http://exa..mple.org/"]
+)
+def test_fetch_malformed_url_never_raises_value_error(url: str) -> None:
+    error = _fetch_error(SafeFetcher(resolver=_no_lookup), url)
+    assert error.code == "bad_input"
+
+
+def test_fetch_resolver_unicode_error_returns_fetch_failed() -> None:
+    def failing(host: str, port: int) -> Sequence[str]:
+        raise UnicodeError("encoding with 'idna' codec failed")
+
+    error = _fetch_error(SafeFetcher(resolver=failing), "http://odd.test/")
+    assert error.code == "fetch_failed"
+
+
 # --- connecting -----------------------------------------------------------------------
 
 
@@ -539,6 +577,28 @@ def test_fetch_too_many_redirects_returns_fetch_failed(stub: StubServer) -> None
     loop = stub.add("/loop", Route(status=307, headers=(("Location", "/loop"),)))
     assert _fetch_error(_loopback_fetcher(), loop).code == "fetch_failed"
     assert len(stub.requests) == 6  # the first request and five redirects
+
+
+@pytest.mark.parametrize(
+    "location",
+    [
+        "http://[evil/",
+        "//[evil/",
+        "http://[::1",
+        "http://example.org:99999/",
+        "http://exa..mple.org/",
+        "http://" + "a" * 64 + ".example.org/",
+    ],
+)
+def test_fetch_malformed_redirect_location_is_fetch_failed(
+    stub: StubServer, location: str
+) -> None:
+    start = stub.add("/start", Route(status=302, headers=(("Location", location),)))
+
+    error = _fetch_error(_loopback_fetcher(resolver=_no_lookup), start)
+
+    assert error.code == "fetch_failed"
+    assert [r.path for r in stub.requests] == ["/start"]
 
 
 # --- response checks ------------------------------------------------------------------

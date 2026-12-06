@@ -4,12 +4,16 @@ from __future__ import annotations
 
 import logging
 import subprocess
+import threading
+import time
 from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Final
 
 import pytest
 
+from backend import app_context, services
 from backend.app_context import (
     NOTIFICATIONS,
     WORKERS,
@@ -22,12 +26,15 @@ from backend.app_context import (
     build_context,
     probe_tools,
 )
+from backend.core.guardrails import WriteOrigin
 from backend.core.knap_runner import KNAP_BIN, KnapRunner
+from backend.core.proc import KILL_GRACE_S
 from backend.core.profile_registry import ProfileNotFoundError
 from backend.core.vault_indexer import Indexer
 from backend.core.vault_state import InstanceLockedError, VaultAdoptionError
 from backend.settings import Settings, build_settings
 from backend.tests.conftest import INDEX_READY_TIMEOUT_S, app_environ
+from backend.workers.supervisor import STOP_GRACE_S
 
 
 @dataclass
@@ -135,6 +142,22 @@ def test_service_registry_lifecycle_order_is_registration_order() -> None:
     registry.register(CLIPPER, _Clipper("plain"))
 
     assert registry.lifecycles() == [first, second]
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "ServiceKey",
+        "ServiceRegistry",
+        "ServiceNotRegisteredError",
+        "ServiceAlreadyRegisteredError",
+        "ManagedService",
+    ],
+)
+def test_service_registry_names_are_reexported_from_services_module(
+    name: str,
+) -> None:
+    assert getattr(app_context, name) is getattr(services, name)
 
 
 @dataclass
@@ -268,6 +291,114 @@ def test_close_commits_human_edits(tmp_path: Path) -> None:
     subjects = _git(vault, "log", "--format=%s").splitlines()
     assert subjects[0].startswith("[human] edits")
     assert _git(vault, "status", "--porcelain") == ""
+
+
+# --- the final [human] commit when a job was abandoned (02 7.3, 03 1.3) --------------
+
+SHORT_WAIT_S: Final = 0.2
+JOIN_TIMEOUT_S: Final = 5.0
+COMPOSE_STOP_GRACE_S: Final = 30.0
+"""``stop_grace_period`` of docker-compose.yml (07 4.2, D-25)."""
+EDITED_NOTE: Final = "Edited in Obsidian.md"
+
+
+@dataclass
+class _AbandonedJob:
+    """An agent batch that keeps the writer's batch mutex until released."""
+
+    holding: threading.Event
+    release: threading.Event
+    thread: threading.Thread
+
+    def end(self) -> None:
+        self.release.set()
+        self.thread.join(JOIN_TIMEOUT_S)
+
+
+def _abandoned_job(ctx: AppContext) -> _AbandonedJob:
+    writer = ctx.writer
+    assert writer is not None
+    holding, release = threading.Event(), threading.Event()
+
+    def run() -> None:
+        with writer.batch(WriteOrigin.AGENT, "worker:ppt_watcher", "abandoned job"):
+            holding.set()
+            release.wait(JOIN_TIMEOUT_S)
+
+    thread = threading.Thread(target=run, daemon=True)
+    thread.start()
+    assert holding.wait(JOIN_TIMEOUT_S)
+    return _AbandonedJob(holding, release, thread)
+
+
+def _close_while_job_holds_mutex(
+    settings: Settings, caplog: pytest.LogCaptureFixture
+) -> float:
+    """Edit a file, close with the mutex held; returns how long close() took."""
+    ctx = build_context(settings)
+    (ctx.vault_state.vault_path / EDITED_NOTE).write_text("# edit\n", encoding="utf-8")
+    job = _abandoned_job(ctx)
+    try:
+        started = time.monotonic()
+        with caplog.at_level(logging.WARNING):
+            ctx.close()
+        return time.monotonic() - started
+    finally:
+        job.end()
+
+
+def test_close_with_batch_mutex_held_gives_up_after_bounded_wait_and_keeps_edits(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    monkeypatch.setattr(app_context, "FINAL_HUMAN_COMMIT_WAIT_S", SHORT_WAIT_S)
+    settings = _settings(tmp_path)
+
+    took = _close_while_job_holds_mutex(settings, caplog)
+
+    assert SHORT_WAIT_S <= took < JOIN_TIMEOUT_S
+    warnings = [r for r in caplog.records if r.levelno == logging.WARNING]
+    assert len(warnings) == 1
+    assert "[human]" in warnings[0].getMessage()
+    vault = settings.vault_path
+    assert not _git(vault, "log", "-1", "--format=%s").startswith("[human]")
+    status = _git(vault, "status", "--porcelain", "--untracked-files=all")
+    assert EDITED_NOTE in status
+
+
+def test_next_start_commits_edits_left_by_abandoned_final_commit(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    monkeypatch.setattr(app_context, "FINAL_HUMAN_COMMIT_WAIT_S", SHORT_WAIT_S)
+    settings = _settings(tmp_path)
+    _close_while_job_holds_mutex(settings, caplog)
+
+    restarted = build_context(settings)
+    try:
+        assert restarted.status().vault == "initialized"
+        assert restarted.status().git == "ok"
+        restarted.arm_human_commit_timer()
+        assert restarted.git.human_edits_pending
+        # The idle timer's action (02 7.3: tests call it instead of waiting).
+        restarted.commit_human_edits()
+    finally:
+        restarted.close()
+
+    vault = settings.vault_path
+    subject = _git(vault, "log", "-1", "--format=%s")
+    assert subject.startswith("[human] edits")
+    assert EDITED_NOTE in _git(vault, "show", "--name-only", "--format=", "HEAD")
+    assert _git(vault, "status", "--porcelain") == ""
+
+
+def test_final_human_commit_wait_fits_into_compose_stop_grace() -> None:
+    worst_case = STOP_GRACE_S + KILL_GRACE_S + app_context.FINAL_HUMAN_COMMIT_WAIT_S
+
+    assert 0 < app_context.FINAL_HUMAN_COMMIT_WAIT_S
+    assert worst_case < COMPOSE_STOP_GRACE_S
 
 
 # --- the start-up index build (docs 02 9.5) -------------------------------------------

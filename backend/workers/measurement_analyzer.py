@@ -22,12 +22,15 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import math
 import shutil
 import sqlite3
 import sys
 import threading
+import unicodedata
 import uuid
+from collections import defaultdict
 from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from contextlib import closing
 from dataclasses import dataclass, field, replace
@@ -46,7 +49,13 @@ from backend.core.note_file import (
     is_empty_value,
     parse_note,
 )
-from backend.core.notifications import NotificationAction, NotificationService
+from backend.core.notifications import (
+    MAX_LIST_LIMIT,
+    Notification,
+    NotificationAction,
+    NotificationService,
+    NotificationStoreUnavailableError,
+)
 from backend.core.paths import (
     ExternalPathError,
     ExternalRoot,
@@ -71,6 +80,7 @@ from backend.core.profile_model import (
 )
 from backend.core.profile_rules import field_types
 from backend.core.vault_state import StateLayout
+from backend.core.vault_writer import ALL_NOTES_LIMIT
 from backend.plugin_api import (
     MAX_PLOT_BYTES,
     AnalysisResult,
@@ -83,7 +93,6 @@ from backend.plugin_runner import (
     LOG_FILE,
     LOG_TAIL_CHARS,
     OUTPUT_DIRNAME,
-    PYCACHE_DIRNAME,
     REQUEST_FILE,
     RESULT_FILE,
 )
@@ -109,6 +118,8 @@ if TYPE_CHECKING:
     from backend.app_context import AppContext
     from backend.core.vault_indexer import IndexChange, Indexer
     from backend.core.vault_writer import VaultWriter, WriteBatch
+
+logger = logging.getLogger(__name__)
 
 # --- names ---
 
@@ -424,7 +435,6 @@ def prepare_job_dir(job_dir: Path, request: PluginRequest) -> None:
     """Create ``job_dir`` with ``request.json`` and an empty ``out/`` (03 3.3)."""
     output_dir = job_dir / OUTPUT_DIRNAME
     output_dir.mkdir(parents=True)
-    (job_dir / PYCACHE_DIRNAME).mkdir()
     text = json.dumps(request.to_json(output_dir), ensure_ascii=False)
     (job_dir / REQUEST_FILE).write_text(text, encoding=UTF8)
 
@@ -433,15 +443,13 @@ def launch_plugin(job_dir: Path, *, timeout_s: float) -> ToolResult:
     """Run the plugin runner on ``job_dir`` in a child process.
 
     ``run_tool`` rebuilds the child's environment from its allow-list (03 1.4), so
-    no API key reaches the plugin. Byte code is neither read from nor written to
-    the pack: ``-B``, ``PYTHONDONTWRITEBYTECODE`` and a ``PYTHONPYCACHEPREFIX``
-    inside ``job_dir``.
+    no API key reaches the plugin. ``-B`` and ``PYTHONDONTWRITEBYTECODE`` keep the
+    child from writing byte code anywhere. The runner compiles every module of
+    the pack from its source bytes; the installed libraries (numpy, scipy,
+    matplotlib) load from their installed byte code, so a run does not recompile
+    them.
     """
-    extra_env = {
-        **CHILD_ENV,
-        "PYTHONPATH": str(REPO_ROOT),
-        "PYTHONPYCACHEPREFIX": str(job_dir / PYCACHE_DIRNAME),
-    }
+    extra_env = {**CHILD_ENV, "PYTHONPATH": str(REPO_ROOT)}
     argv = [sys.executable, "-B", "-m", RUNNER_MODULE, str(job_dir)]
     return run_tool(argv, timeout_s=timeout_s, cwd=job_dir, extra_env=extra_env)
 
@@ -538,7 +546,13 @@ def plot_problem(output_dir: Path, file: object) -> str | None:
 
 
 def finite_number(value: object) -> bool:
-    return _is_number(value) and math.isfinite(float(value))  # type: ignore[arg-type]
+    """A number that is a finite float; an integer too large for one is not."""
+    if not _is_number(value):
+        return False
+    try:
+        return math.isfinite(float(value))  # type: ignore[arg-type]
+    except OverflowError:
+        return False
 
 
 def build_patch(
@@ -688,6 +702,86 @@ def _row_from_db(found: Sequence[object]) -> RunRow:
         batch_id=values["batch_id"],  # type: ignore[arg-type]
         log_tail=values["log_tail"],  # type: ignore[arg-type]
     )
+
+
+# --- the scan's note notifications (03 8.1, 8.2) ---
+
+
+@dataclass(frozen=True)
+class NoteNotice:
+    """A confirmation or warning the scan raises for one note.
+
+    ``detail`` adds what defines the cause beyond ``params`` (the path value of
+    a path warning), so a dismissal holds until the cause changes (8.1).
+    """
+
+    type: str
+    params: dict[str, JsonValue]
+    detail: str = ""
+
+    def fingerprint(self) -> str:
+        """The cause, not the note hash: saving the note again keeps one row."""
+        return json.dumps(
+            [self.params, self.detail], sort_keys=True, ensure_ascii=False
+        )
+
+
+def _nfc(text: str) -> str:
+    return unicodedata.normalize("NFC", text)
+
+
+def open_note_notifications(
+    notifier: NotificationService,
+) -> dict[tuple[str, str], list[Notification]]:
+    """Every open ``NOTE_NOTIFICATIONS`` row, by ``(type, path)``."""
+    found: defaultdict[tuple[str, str], list[Notification]] = defaultdict(list)
+    before: str | None = None
+    while True:
+        try:
+            page = notifier.list(limit=MAX_LIST_LIMIT, before=before)
+        except NotificationStoreUnavailableError:
+            return {}
+        for item in page:
+            if item.type in NOTE_NOTIFICATIONS and item.path is not None:
+                found[(item.type, item.path)].append(item)
+        if len(page) < MAX_LIST_LIMIT:
+            return dict(found)
+        before = page[-1].id
+
+
+class ScanNotices:
+    """The note confirmations of one scan, settled against the open rows."""
+
+    def __init__(self, notifier: NotificationService) -> None:
+        self._notifier = notifier
+        self._open = open_note_notifications(notifier)
+        self._seen: set[str] = set()
+
+    def settle(self, path: str, wanted: NoteNotice | None) -> None:
+        """Keep or raise ``wanted`` for ``path``; resolve every other open row."""
+        key = _nfc(path)
+        self._seen.add(key)
+        kept = False
+        for type_ in NOTE_NOTIFICATIONS:
+            rows = self._open.get((type_, key), [])
+            if wanted is not None and type_ == wanted.type and self._same(rows, wanted):
+                kept = True
+            elif rows:
+                self._notifier.resolve(type_, path)
+        if wanted is not None and not kept:
+            self._notifier.notify(
+                wanted.type, wanted.params, wanted.fingerprint(), path=path
+            )
+
+    @staticmethod
+    def _same(rows: Sequence[Notification], wanted: NoteNotice) -> bool:
+        return len(rows) == 1 and rows[0].params == wanted.params
+
+    def resolve_unseen(self) -> None:
+        """Close the rows of notes that are no longer pending targets."""
+        for type_, path in self._open:
+            if path not in self._seen:
+                self._notifier.resolve(type_, path)
 
 
 # --- the analyzer ---
@@ -954,7 +1048,7 @@ class MeasurementAnalyzer(BaseWorker):
         if indexer.status != "ready":
             return []
         entity = snapshot.analysis.entity
-        items = indexer.tree(kinds=("md",)).items
+        items = indexer.tree(kinds=("md",), limit=ALL_NOTES_LIMIT).items
         return sorted(item.path for item in items if item.type == entity)
 
     def pending(self) -> list[Inspection]:
@@ -964,52 +1058,60 @@ class MeasurementAnalyzer(BaseWorker):
     # --- the scan ---
 
     def scan(self, submit: Callable[[Job], object]) -> list[str]:
-        """Judge every pending note; submit an ``analyze`` job for each that passes."""
+        """Judge every pending note; submit an ``analyze`` job for each that passes.
+
+        The note confirmations follow the verdict: one open row per note and
+        cause, closed when the cause changes or the note leaves the pending list.
+        """
         submitted: list[str] = []
+        notifier = self._notifier()
+        notices = ScanNotices(notifier) if notifier is not None else None
         for inspection in self.pending():
             block = self._scan_block(inspection)
+            if notices is not None:
+                notices.settle(inspection.path, self._note_notice(inspection, block))
             if block is None:
                 path = inspection.path
                 submit(Job(JOB_ANALYZE, path, WriteOrigin.AGENT, PRIORITY_PERIODIC))
                 submitted.append(path)
-            else:
-                self._raise_scan_notification(inspection, block)
+            elif block == PLUGIN_UNTRUSTED:
+                self._raise_untrusted(inspection)
+        if notices is not None:
+            notices.resolve_unseen()
         return submitted
 
     def _notifier(self) -> NotificationService | None:
         service = self._ctx.services.find(NOTIFICATIONS)
         return service if isinstance(service, NotificationService) else None
 
-    def _raise_scan_notification(self, inspection: Inspection, block: str) -> None:
+    def _raise_untrusted(self, inspection: Inspection) -> None:
         notifier = self._notifier()
-        note = inspection.note
-        if notifier is None or note is None:
+        trust = inspection.trust
+        if notifier is None or trust is None:
             return
-        if block == PLUGIN_UNTRUSTED and inspection.trust is not None:
-            trust = inspection.trust
-            hashes = ",".join(sorted(f"{f.path}={f.sha256}" for f in trust.files))
-            notifier.notify(
-                N_UNTRUSTED, {"profile_id": trust.profile_id}, hashes, path=None
-            )
-            return
-        found = self._note_notification(inspection, block)
-        if found is not None:
-            type_, params = found
-            notifier.notify(type_, params, note.sha256, path=inspection.path)
+        hashes = ",".join(sorted(f"{f.path}={f.sha256}" for f in trust.files))
+        notifier.notify(
+            N_UNTRUSTED, {"profile_id": trust.profile_id}, hashes, path=None
+        )
 
-    def _note_notification(
-        self, inspection: Inspection, block: str
-    ) -> tuple[str, dict[str, JsonValue]] | None:
+    def _note_notice(
+        self, inspection: Inspection, block: str | None
+    ) -> NoteNotice | None:
+        """The note confirmation or warning of ``block`` (03 8.2), if it has one."""
         data_path = inspection.data_path
         field_name = data_path.field if data_path is not None else ""
+        if block is None:
+            return None
         if block == NEEDS_PATH:
-            return N_NEEDS_PATH, {"field": field_name}
+            return NoteNotice(N_NEEDS_PATH, {"field": field_name})
         if block.startswith("raw_"):
-            return N_PATH_INVALID, {"code": block, "field": field_name}
+            value = data_path.value if data_path is not None else None
+            params: dict[str, JsonValue] = {"code": block, "field": field_name}
+            return NoteNotice(N_PATH_INVALID, params, value or "")
         if block == MISSING_CONDITIONS:
-            return N_MISSING, {"fields": list(inspection.missing)}
+            return NoteNotice(N_MISSING, {"fields": list(inspection.missing)})
         if block == OVERWRITE:
-            return N_OVERWRITE, {"fields": list(inspection.filled_outputs)}
+            return NoteNotice(N_OVERWRITE, {"fields": list(inspection.filled_outputs)})
         return None
 
     # --- one run (03 3.3) ---
@@ -1037,9 +1139,27 @@ class MeasurementAnalyzer(BaseWorker):
         try:
             prepare_job_dir(job_dir, prepared.request)
             child = self._run_child(job_dir, prepared.plugin)
-            return self._finish(prepared, child, job_dir / OUTPUT_DIRNAME)
+            return self._finish_or_record(prepared, child, job_dir / OUTPUT_DIRNAME)
         finally:
             shutil.rmtree(job_dir, ignore_errors=True)
+
+    def _finish_or_record(
+        self, prepared: Prepared, child: ChildRun, output_dir: Path
+    ) -> RunRow:
+        """``_finish``; an unexpected error is a failed run, remembered like any other.
+
+        Without this the error would leave no run row and no failure memory, and
+        the next scan would start the plugin again (03 3.2 "같은 실패").
+        Suspension and verdict refusals keep their own meaning for the supervisor.
+        """
+        try:
+            return self._finish(prepared, child, output_dir)
+        except (JobFailedError, GuardrailViolationError, SnapshotFailedError):
+            raise
+        except Exception:  # noqa: BLE001 - any other error ends this run as failed
+            logger.exception("analysis of %s failed", prepared.inspection.path)
+            failed = ChildRun(None, PLUGIN_ERROR, child.log_tail, child.duration_ms)
+            return self._record_failure(prepared, failed, OUTCOME_FAILED, PLUGIN_ERROR)
 
     def _check_runnable(
         self, inspection: Inspection, origin: WriteOrigin, waive: Collection[str]
@@ -1225,14 +1345,27 @@ class MeasurementAnalyzer(BaseWorker):
         )
 
     def _inputs_changed(self, inspection: Inspection) -> bool:
-        """03 3.3 step 6: data path, selector or state differ from the first read."""
+        """03 3.3 step 6: an input or an output key differs from the first read.
+
+        The inputs are the data path, the selector and the state. The design
+        lists only those; the output fields and the quality are added so that a
+        value a person typed while the plugin ran is never overwritten without
+        the overwrite confirmation (worker-writes-6).
+        """
         analysis = inspection.analysis
         if analysis is None:
             return True
         current = self._read_note(inspection.path, inspection.entity)
         if current is None or not current.fm_ok:
             return True
-        keys = (analysis.data_path_field, analysis.selector_field, analysis.state_field)
+        outputs = inspection.plugin.output_fields if inspection.plugin else ()
+        keys = (
+            analysis.data_path_field,
+            analysis.selector_field,
+            analysis.state_field,
+            analysis.quality_field,
+            *outputs,
+        )
         before = inspection.note.values if inspection.note is not None else {}
         return any(before.get(key) != current.values.get(key) for key in keys)
 

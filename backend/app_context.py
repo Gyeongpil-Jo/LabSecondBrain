@@ -9,13 +9,16 @@ or opens it), then policy, and, once the vault is ``initialized`` or
 ``[human]`` commit and releases the instance lock.
 
 Step 3 services (supervisor, notifications, workers, MCP) live in
-``AppContext.services``, a typed registry, so they never add fields here.
+``AppContext.services``, a typed registry, so they never add fields here. The
+registry and ``ServiceKey`` are defined in ``backend.services`` (no writer in its
+import graph) and re-exported here, so existing imports keep working.
 
 ``apply_profile_change()`` is the one place that runs after the installed or
 active profiles changed (docs 02 3.4, 03 1.3, 05 3.12): it rebuilds the policy,
-hands it and the attachment folders to the writer, starts the index rebuild,
-publishes ``profiles.changed`` and calls the listeners added with
-``add_profile_listener()``.
+hands it and the attachment folders to the writer, recomputes the Git exclusion
+of generated attachment folders (02 7.2), starts the index rebuild, publishes
+``profiles.changed`` and calls the listeners added with
+``add_profile_listener()``. ``close()`` waits for a running rebuild.
 """
 
 from __future__ import annotations
@@ -27,15 +30,7 @@ import threading
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import (
-    Any,
-    Final,
-    Generic,
-    Protocol,
-    TypeVar,
-    cast,
-    runtime_checkable,
-)
+from typing import Final, Protocol, runtime_checkable
 
 from pydantic import BaseModel
 
@@ -61,9 +56,19 @@ from backend.core.vault_state import (
     VaultConfigError,
     VaultState,
     VaultStatus,
+    generated_attachment_folders,
     read_vault_config,
 )
 from backend.core.vault_writer import Notifier, VaultWriter
+
+# Re-exported ("X as X") so that every existing import from here keeps working.
+from backend.services import ManagedService as ManagedService
+from backend.services import (
+    ServiceAlreadyRegisteredError as ServiceAlreadyRegisteredError,
+)
+from backend.services import ServiceKey as ServiceKey
+from backend.services import ServiceNotRegisteredError as ServiceNotRegisteredError
+from backend.services import ServiceRegistry as ServiceRegistry
 from backend.settings import REPO_ROOT, Settings
 
 logger = logging.getLogger(__name__)
@@ -76,12 +81,17 @@ DEFUDDLE_PACKAGE_DIR: Final = NODE_TOOLS_DIR / "node_modules" / "defuddle"
 CLIP_BRIDGE_SCRIPT: Final = NODE_TOOLS_DIR / "clip-bridge.mjs"
 
 ATTACHMENTS_ROLE: Final = "attachments"
-GENERATED_ATTACHMENT_FOLDERS: Final = ("PPT_Imports", "Analysis_Plots")
-"""Sub-folders of ``{attachments}`` kept out of Git by default (docs 02 7.2)."""
 READY_CONDITIONS: Final = frozenset({"initialized", "read_only"})
+"""Vault conditions in which the vault services exist (docs 05 1.7)."""
 START_BUILD_ATTEMPTS: Final = 3
 """Start-up index builds tried in a row; after that the indexer's tick retries."""
-"""Vault conditions in which the vault services exist (docs 05 1.7)."""
+FINAL_HUMAN_COMMIT_WAIT_S: Final = 3.0
+"""How long ``close()`` waits for the writer's batch mutex before the final
+``[human]`` commit (02 7.3). A job abandoned after the supervisor's 20 s grace
+(03 1.3) may hold it forever; 20 s + 2 s process-group kill + this wait + the
+commit itself must stay inside compose's 30 s ``stop_grace_period`` (07 4.2).
+Edits left behind are committed after the next start (``arm_human_commit_timer``
+or the first ``[agent-snapshot]``)."""
 
 NODE_EXECUTABLE: Final = "node"
 PDFTOPPM_EXECUTABLE: Final = "pdftoppm"
@@ -94,94 +104,11 @@ REASON_VERSION_MISMATCH: Final = "version_mismatch"
 REASON_FAILED: Final = "failed"
 REASON_TIMEOUT: Final = "timeout"
 
-T = TypeVar("T")
-
 ProfileListener = Callable[[], None]
 """Called after a profile change; takes no arguments and returns nothing."""
 
 
-# --- typed service registry -----------------------------------------------------------
-
-
-@dataclass(frozen=True)
-class ServiceKey(Generic[T]):
-    """Names one service and the type it must have (a class or a Protocol)."""
-
-    name: str
-    type: type[T]
-
-
-class ServiceNotRegisteredError(LookupError):
-    def __init__(self, key: ServiceKey[Any]) -> None:
-        super().__init__(f"no service is registered under {key.name!r}")
-        self.key = key
-
-
-class ServiceAlreadyRegisteredError(ValueError):
-    def __init__(self, key: ServiceKey[Any]) -> None:
-        super().__init__(f"a service is already registered under {key.name!r}")
-        self.key = key
-
-
-@runtime_checkable
-class ManagedService(Protocol):
-    """A service the application lifespan starts and stops (docs 03 1.1)."""
-
-    async def start(self) -> None: ...
-
-    async def stop(self) -> None: ...
-
-
-class ServiceRegistry:
-    """Services added by later steps, looked up with their type.
-
-    ``register(key, service, lifecycle=True)`` also hands the service to the
-    lifespan, which starts services in registration order and stops them in
-    reverse order.
-    """
-
-    def __init__(self) -> None:
-        self._services: dict[str, object] = {}
-        self._lifecycles: list[ManagedService] = []
-        self._lock = threading.Lock()
-
-    def register(
-        self, key: ServiceKey[T], service: T, *, lifecycle: bool = False
-    ) -> None:
-        if not isinstance(service, key.type):
-            raise TypeError(
-                f"service for {key.name!r} must be a {key.type.__name__}, "
-                f"got {type(service).__name__}"
-            )
-        if lifecycle and not isinstance(service, ManagedService):
-            raise TypeError(f"service for {key.name!r} has no start() and stop()")
-        with self._lock:
-            if key.name in self._services:
-                raise ServiceAlreadyRegisteredError(key)
-            self._services[key.name] = service
-            if lifecycle:
-                self._lifecycles.append(cast(ManagedService, service))
-
-    def get(self, key: ServiceKey[T]) -> T:
-        service = self.find(key)
-        if service is None:
-            raise ServiceNotRegisteredError(key)
-        return service
-
-    def find(self, key: ServiceKey[T]) -> T | None:
-        with self._lock:
-            service = self._services.get(key.name)
-        return cast(T, service) if service is not None else None
-
-    def lifecycles(self) -> list[ManagedService]:
-        with self._lock:
-            return list(self._lifecycles)
-
-    def __contains__(self, key: object) -> bool:
-        if not isinstance(key, ServiceKey):
-            return False
-        with self._lock:
-            return key.name in self._services
+# --- service keys of this module (the registry lives in backend.services) ----------
 
 
 @runtime_checkable
@@ -290,7 +217,8 @@ class IndexRebuilds:
 
     ``AppContext.index_ready`` is cleared while a rebuild runs, so
     ``ctx.wait_index_ready()`` waits for it. Rebuilds run one at a time; the end
-    of the last one is announced with ``status.changed``.
+    of the last one is announced with ``status.changed``. ``join()`` waits for
+    every started rebuild (``AppContext.close()`` before it closes the index).
     """
 
     def __init__(self, ctx: AppContext) -> None:
@@ -298,15 +226,25 @@ class IndexRebuilds:
         self._run_lock = threading.Lock()
         self._count_lock = threading.Lock()
         self._running = 0
+        self._threads: list[threading.Thread] = []
 
     def start(self, indexer: Indexer) -> None:
-        with self._count_lock:
-            self._running += 1
-            self._ctx.index_ready.clear()
         thread = threading.Thread(
             target=self._run, args=(indexer,), name="index-rebuild", daemon=True
         )
+        with self._count_lock:
+            self._running += 1
+            self._ctx.index_ready.clear()
+            self._threads = [t for t in self._threads if t.is_alive()]
+            self._threads.append(thread)
         thread.start()
+
+    def join(self) -> None:
+        """Wait until every rebuild started so far has ended."""
+        with self._count_lock:
+            threads = list(self._threads)
+        for thread in threads:
+            thread.join()
 
     def _run(self, indexer: Indexer) -> None:
         try:
@@ -424,7 +362,8 @@ class AppContext:
         """Follow a change of the installed or active profiles.
 
         Rebuilds the policy from the profile union, hands it to the writer,
-        refreshes the writer's attachment folders, starts the index rebuild,
+        refreshes the writer's attachment folders and the Git exclusion of the
+        generated attachment folders (02 7.2), starts the index rebuild,
         publishes ``profiles.changed`` and then calls every listener. A listener
         that raises is logged and does not stop the others.
         """
@@ -434,9 +373,17 @@ class AppContext:
         if writer is not None:
             writer.set_policy(policy)
             writer.refresh_attachment_dirs()
+        self._refresh_git_excludes()
         self.start_index_rebuild()
         self.hub.publish_profiles_changed(self.registry.active_id())
         self._call_profile_listeners()
+
+    def _refresh_git_excludes(self) -> None:
+        """A failure is logged: the change itself must still reach the listeners."""
+        try:
+            self.vault_state.refresh_git_excludes(self.registry)
+        except Exception:
+            logger.exception("git exclusion of generated attachments not refreshed")
 
     def _call_profile_listeners(self) -> None:
         with self._lock:
@@ -589,10 +536,14 @@ class AppContext:
             )
         )
 
-    def commit_human_edits(self) -> None:
-        """The ``[human]`` commit, inside the writer's batch mutex when it exists."""
+    def commit_human_edits(self, *, wait_s: float | None = None) -> None:
+        """The ``[human]`` commit, inside the writer's batch mutex when it exists.
+
+        ``wait_s`` bounds the wait for that mutex (``VaultWriter``); ``None``
+        waits without limit (the idle timer).
+        """
         if self.writer is not None:
-            self.writer.commit_human_edits()
+            self.writer.commit_human_edits(wait_s=wait_s)
         else:
             self.git.commit_human_edits()
 
@@ -601,22 +552,30 @@ class AppContext:
         if not self.vault_state.writes_allowed():
             return
         try:
-            self.commit_human_edits()
+            self.commit_human_edits(wait_s=FINAL_HUMAN_COMMIT_WAIT_S)
         except GitError as error:
             logger.warning("final [human] commit failed: %s", error)
 
     # --- shutdown -----------------------------------------------------------------
 
     def close(self) -> None:
-        """Stop the index, commit human edits, release the instance lock."""
+        """Wait for index builds, stop the index, commit human edits, unlock.
+
+        A running profile-change rebuild is waited for, so the index is never
+        closed under it. The final commit waits at most
+        ``FINAL_HUMAN_COMMIT_WAIT_S`` for a batch still running.
+        """
         with self._lock:
             if self._closed:
                 return
             self._closed = True
             thread = self._index_thread
+            rebuilds = self._index_rebuilds
         try:
             if thread is not None:
                 thread.join()
+            if rebuilds is not None:
+                rebuilds.join()
             if self._unsubscribe_index is not None:
                 self._unsubscribe_index()
             if self.indexer is not None:
@@ -645,14 +604,6 @@ class _LateContext:
         """The idle timer's action (02 7.3)."""
         if self.ctx is not None:
             self.ctx.commit_human_edits()
-
-
-def _generated_attachment_folders(registry: ProfileRegistry) -> list[str]:
-    return [
-        f"{root}/{folder}/"
-        for root in registry.role_paths(ATTACHMENTS_ROLE)
-        for folder in GENERATED_ATTACHMENT_FOLDERS
-    ]
 
 
 def _stored_active_profile(vault_path: Path) -> str | None:
@@ -717,7 +668,9 @@ def build_context(
         sample_vault_path=SAMPLE_VAULT_DIR,
         seed_sample_vault=settings.seed_sample_vault,
         initial_profile=settings.active_profile,
-        generated_attachment_folders=_generated_attachment_folders(registry),
+        generated_attachment_folders=generated_attachment_folders(
+            registry.role_paths(ATTACHMENTS_ROLE)
+        ),
         watch_mode=settings.watch_mode,
     )
     vault_state.start()

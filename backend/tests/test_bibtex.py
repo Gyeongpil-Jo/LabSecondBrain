@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import time
+from collections.abc import Callable
+
 import pytest
 
 from backend.core.bibtex import (
@@ -140,3 +143,85 @@ def test_reference_from_entry_others_and_given_family_forms() -> None:
 
     assert reference.authors == ("Ada Lovelace", "Juan de la Cruz")
     assert reference.first_family == "Lovelace"
+
+
+# --- hostile input (review api-jobs-data-4) -------------------------------------------
+
+LINEAR_TIME_BUDGET_S = 1.0
+HOSTILE_SIZE = 200_000
+MANY_ENTRIES = 20_000
+
+
+def _elapsed(action: Callable[[], object]) -> float:
+    started = time.perf_counter()
+    action()
+    return time.perf_counter() - started
+
+
+def test_parse_bibtex_many_at_signs_runs_in_linear_time() -> None:
+    text = "\n" + "@" * HOSTILE_SIZE
+    found: list[object] = []
+
+    elapsed = _elapsed(lambda: found.extend(parse_bibtex(text)))
+
+    assert found == []
+    assert elapsed < LINEAR_TIME_BUDGET_S
+
+
+def test_names_with_long_whitespace_run_runs_in_linear_time() -> None:
+    text = "@misc{x, author = {A" + " " * HOSTILE_SIZE + "B}}"
+    entry = parse_bibtex(text)[0]
+    found: list[Reference] = []
+
+    elapsed = _elapsed(lambda: found.append(reference_from_entry(entry)))
+
+    assert found[0].authors == ("A B",)
+    assert elapsed < LINEAR_TIME_BUDGET_S
+
+
+def test_names_with_long_whitespace_runs_still_split_on_and() -> None:
+    entry = parse_bibtex(
+        "@misc{x, author = {Ada  Lovelace" + " " * 50 + "and   Juan Cruz}}"
+    )[0]
+
+    assert reference_from_entry(entry).authors == ("Ada Lovelace", "Juan Cruz")
+
+
+def _many_entries() -> str:
+    return "\n".join(
+        f"@article{{k{index}, title = {{T{index}}}, year = 2020}}"
+        for index in range(MANY_ENTRIES)
+    )
+
+
+HOSTILE_TEXTS = {
+    "deeply_nested_braces": (
+        "@misc{x, title = {" + "{" * HOSTILE_SIZE + "}" * HOSTILE_SIZE + "}}"
+    ),
+    "unbalanced_braces": "@misc{x, title = " + "{" * HOSTILE_SIZE,
+    "long_field": "@misc{x, title = {" + "word " * HOSTILE_SIZE + "}}",
+    "many_lines_before_error": "\n" * HOSTILE_SIZE + "@misc{x, title = {open",
+    "many_entries": _many_entries(),
+}
+
+
+@pytest.mark.parametrize("name", sorted(HOSTILE_TEXTS))
+def test_parse_bibtex_hostile_input_runs_in_linear_time(name: str) -> None:
+    text = HOSTILE_TEXTS[name]
+
+    def parse_and_map() -> None:
+        try:
+            entries = parse_bibtex(text)
+        except BibtexError:
+            return
+        for entry in entries:
+            reference_from_entry(entry)
+
+    assert _elapsed(parse_and_map) < LINEAR_TIME_BUDGET_S
+
+
+def test_parse_bibtex_error_after_many_lines_names_its_line() -> None:
+    with pytest.raises(BibtexError) as caught:
+        parse_bibtex("@misc{a, title = {ok}}\n" * 3 + "\n@misc{b, title = {open")
+
+    assert caught.value.line == 5

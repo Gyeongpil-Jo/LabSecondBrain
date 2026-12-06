@@ -30,6 +30,7 @@ import anyio
 import httpx2
 from mcp import Client
 from mcp.client.streamable_http import streamable_http_client
+from mcp.shared._httpx_utils import MCP_DEFAULT_SSE_READ_TIMEOUT, MCP_DEFAULT_TIMEOUT
 from mcp.shared.exceptions import MCPError
 from mcp.types import CallToolResult, TextContent
 from pydantic import BaseModel, ValidationError
@@ -633,6 +634,22 @@ class LocalVaultReader:
 HttpClientFactory = Callable[[], httpx2.AsyncClient]
 """Builds the HTTP client of one call; the reader closes it afterwards."""
 
+
+def direct_http_client() -> httpx2.AsyncClient:
+    """An HTTP client to the local app that never goes through a proxy.
+
+    ``trust_env=False`` ignores ``HTTP(S)_PROXY``, ``ALL_PROXY``, ``NO_PROXY`` and
+    the system proxy settings: the app is always on this machine, and a proxy
+    would see every query, note path and note body. Timeouts are the SDK's
+    defaults (``create_mcp_http_client``); redirects stay off as there, because
+    the MCP transport follows same-origin redirects itself.
+    """
+    return httpx2.AsyncClient(
+        timeout=httpx2.Timeout(MCP_DEFAULT_TIMEOUT, read=MCP_DEFAULT_SSE_READ_TIMEOUT),
+        trust_env=False,
+    )
+
+
 _UNREACHABLE_ERRORS: Final = (OSError, httpx2.HTTPError, MCPError, ExceptionGroup)
 
 
@@ -648,14 +665,16 @@ class RemoteVaultReader:
     """Calls the tools of a running app's ``/mcp`` (04 5.4, D-20).
 
     One MCP client per call, so a restarted app is picked up. The result is
-    checked against the same output model the local reader returns.
+    checked against the same output model the local reader returns. Without a
+    ``http_client_factory`` every call uses ``direct_http_client()``, so no proxy
+    from the environment or the system settings ever sees the calls.
     """
 
     def __init__(
         self, app_url: str, *, http_client_factory: HttpClientFactory | None = None
     ) -> None:
         self._app_url = app_url.rstrip("/")
-        self._http_client_factory = http_client_factory
+        self._http_client_factory = http_client_factory or direct_http_client
 
     async def search_notes(
         self, query: str, type: str | None, limit: int
@@ -724,11 +743,7 @@ class RemoteVaultReader:
     @asynccontextmanager
     async def _client(self) -> AsyncIterator[Client]:
         async with AsyncExitStack() as stack:
-            http_client = None
-            if self._http_client_factory is not None:
-                http_client = await stack.enter_async_context(
-                    self._http_client_factory()
-                )
+            http_client = await stack.enter_async_context(self._http_client_factory())
             transport = streamable_http_client(
                 f"{self._app_url}{MCP_PATH}", http_client=http_client
             )

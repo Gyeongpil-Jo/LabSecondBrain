@@ -10,24 +10,18 @@ from pathlib import Path
 import pytest
 
 from backend.app_context import NOTIFICATIONS, build_context
-from backend.core import assistant, notifications
 from backend.core.assistant import ASSISTANT, AssistantService
 from backend.core.guardrails import WriteOrigin
 from backend.core.notifications import NotificationService
-from backend.main import create_app
-from backend.mcp_server import mount
-from backend.mcp_server.mount import MCP_HTTP, McpHttpService, mount_mcp
+from backend.main import (
+    DEFAULT_ROUTE_INSTALLERS,
+    DEFAULT_SERVICE_INSTALLERS,
+    create_app,
+)
+from backend.mcp_server.mount import MCP_HTTP, McpHttpService
 from backend.plugin_api import JsonValue
 from backend.settings import Settings, build_settings
 from backend.tests.conftest import INDEX_READY_TIMEOUT_S, app_environ, open_api_client
-from backend.workers import (
-    knowledge_linker,
-    measurement_analyzer,
-    ppt_watcher,
-    supervisor,
-    vault_auditor,
-    web_clipper,
-)
 from backend.workers.jobs import JOBS, Job, JobService
 from backend.workers.knowledge_linker import KNOWLEDGE_LINKER, KnowledgeLinker
 from backend.workers.measurement_analyzer import (
@@ -43,18 +37,8 @@ from backend.workers.supervisor import (
 from backend.workers.vault_auditor import VAULT_AUDITOR, VaultAuditor
 from backend.workers.web_clipper import WEB_CLIPPER, WebClipper
 
-WAVE_3_INSTALLERS = (
-    notifications.install,
-    supervisor.install,
-    measurement_analyzer.install,
-    ppt_watcher.install,
-    knowledge_linker.install,
-    vault_auditor.install,
-    web_clipper.install,
-    assistant.install,
-    mount.install,
-)
-"""wave-3 preface install order: notifications, supervisor, workers, assistant, MCP."""
+WAVE_3_INSTALLERS = DEFAULT_SERVICE_INSTALLERS
+"""What the served app installs (wave-3 order, checked in test_app_assembly.py)."""
 WAVE_3_WORKERS = {
     "measurement_analyzer",
     "ppt_watcher",
@@ -88,7 +72,7 @@ def test_app_with_wave3_installers_starts_and_stops_cleanly(
     caplog.set_level(logging.WARNING)
     app = create_app(
         app_settings,
-        route_installers=[mount_mcp],
+        route_installers=DEFAULT_ROUTE_INSTALLERS,
         service_installers=WAVE_3_INSTALLERS,
     )
 

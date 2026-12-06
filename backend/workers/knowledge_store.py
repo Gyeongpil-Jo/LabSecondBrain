@@ -16,7 +16,7 @@ import errno
 import hashlib
 import os
 import unicodedata
-from collections.abc import Iterable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 from functools import cached_property
 from typing import Final
@@ -261,12 +261,33 @@ def parse_knowledge_file(file: NoteFile) -> KnowledgeFile | None:
     )
 
 
-class VaultSnapshot:
-    """The typed notes of the index at one moment, read from disk on demand."""
+PathTest = Callable[[str], bool]
+"""Answers a yes/no question about a vault path."""
 
-    def __init__(self, indexer: Indexer, paths: VaultPathConfig) -> None:
+
+def _anywhere(path: str) -> bool:
+    return True
+
+
+class VaultSnapshot:
+    """The typed notes of the index at one moment, read from disk on demand.
+
+    ``knowledge_place`` says whether a path is where the linker may write a
+    knowledge note (the policy's ``ppt_knowledge`` class). When several notes
+    claim one deck, as after a person copied one, the note in such a place
+    named ``<deck>.knowledge.md`` wins over a copy (03 4.2, 5.6).
+    """
+
+    def __init__(
+        self,
+        indexer: Indexer,
+        paths: VaultPathConfig,
+        *,
+        knowledge_place: PathTest = _anywhere,
+    ) -> None:
         self.indexer = indexer
         self.paths = paths
+        self._knowledge_place = knowledge_place
         items = indexer.tree(kinds=("md",), limit=ALL_NOTES_LIMIT).items
         self._items = {item.path: item for item in items}
         self._by_type: dict[str, list[TreeItem]] = {}
@@ -312,14 +333,22 @@ class VaultSnapshot:
 
     @cached_property
     def knowledge_files(self) -> dict[str, KnowledgeFile]:
-        """Knowledge notes by ``source_path``; the first path wins a duplicate."""
-        found: dict[str, KnowledgeFile] = {}
+        """Knowledge notes by ``source_path``; the machine-placed one wins."""
+        claims: dict[str, list[KnowledgeFile]] = {}
         for item in self.items_of_type(KNOWLEDGE_NOTE_TYPE):
             file = self.read(item.path)
             parsed = parse_knowledge_file(file) if file is not None else None
             if parsed is not None:
-                found.setdefault(nfc(parsed.source_path), parsed)
-        return found
+                claims.setdefault(nfc(parsed.source_path), []).append(parsed)
+        return {
+            source: min(found, key=self._knowledge_rank)
+            for source, found in claims.items()
+        }
+
+    def _knowledge_rank(self, file: KnowledgeFile) -> tuple[bool, bool, str]:
+        """Writable place first, then the ``.knowledge.md`` name, then path order."""
+        named = file.path.casefold().endswith(KNOWLEDGE_NOTE_SUFFIX)
+        return not self._knowledge_place(file.path), not named, file.path
 
     def knowledge_file(self, source_path: str) -> KnowledgeFile | None:
         return self.knowledge_files.get(nfc(source_path))
