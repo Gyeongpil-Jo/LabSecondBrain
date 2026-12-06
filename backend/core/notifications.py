@@ -659,14 +659,20 @@ class NotificationService:
             logger.info("pending entry of %s is already gone", notification.id)
 
     def resolve(self, type: str, path: str | None) -> int:
-        """Close the open rows of ``(type, path)``: their cause is gone."""
+        """Close the open rows of ``(type, path)``: their cause is gone.
+
+        0 before ``app.sqlite`` exists: no row can be open then.
+        """
         clean_path = _nfc(path) if path is not None else None
-        with self._lock, self._transaction() as conn:
-            rows = conn.execute(
-                "SELECT id FROM notifications WHERE state = 'open' AND type = ? "
-                "AND path IS ?",
-                (type, clean_path),
-            ).fetchall()
+        try:
+            with self._lock, self._transaction() as conn:
+                rows = conn.execute(
+                    "SELECT id FROM notifications WHERE state = 'open' AND type = ? "
+                    "AND path IS ?",
+                    (type, clean_path),
+                ).fetchall()
+        except NotificationStoreUnavailableError:
+            return 0
         closed = [self._close(row[0], STATE_RESOLVED) for row in rows]
         return sum(1 for item in closed if item is not None)
 
