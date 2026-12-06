@@ -2,11 +2,14 @@
 // under backend/tests/data/; the frontend keeps no copy.
 
 import { existsSync, readFileSync } from 'node:fs'
-import { isAbsolute, relative, resolve } from 'node:path'
+import { dirname, isAbsolute, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-/** frontend/src/test/ -> <repo>/backend/tests/data/ */
-export const SHARED_DATA_DIR = fileURLToPath(new URL('../../../backend/tests/data/', import.meta.url))
+/**
+ * frontend/src/test/ -> <repo>/backend/tests/data/. Resolved with node:path, not the
+ * global URL: under jsdom that is jsdom's URL, which resolves against http://localhost.
+ */
+export const SHARED_DATA_DIR = resolve(dirname(fileURLToPath(import.meta.url)), '../../../backend/tests/data') + sep
 
 /** Absolute path of a shared data file. `rel` is relative to backend/tests/data and may not leave it. */
 export function sharedPath(rel: string): string {

@@ -257,10 +257,10 @@ describe('NoteCombobox', () => {
 
 describe('EmptyState and ErrorPanel', () => {
   it('test_empty_state_action_link_and_error_panel_code_message_with_retry', async () => {
-    mockApi({ 'GET /api/x': envelope(409, 'note_conflict', { requestId: 'req-1' }) })
+    mockApi({ 'GET /api/notes/file': envelope(409, 'note_conflict', { requestId: 'req-1' }) })
     let error: unknown
     try {
-      await apiGet('/api/x')
+      await apiGet('/api/notes/file')
     } catch (caught) {
       error = caught
     }

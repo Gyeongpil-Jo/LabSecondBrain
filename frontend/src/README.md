@@ -138,6 +138,25 @@ Request parameter types: `PageParams`,
   `sse(chunks, status?)`, `sseFrame(event, data)`, `networkError()`, `hang()`, `sequence(...replies)`.
   `expectRoute({ route, call, reply?, query?, params?, body?, ifMatch? })` checks one API function's request.
   Types: `Reply`, `RecordedRequest`, `RouteHandler`, `Routes`, `MockApi`, `RouteExpectation`.
+  Backend route guard: a mocked `/api` route key that matches no backend route throws at once (in `mockApi()` or
+  `set()`), and a request to an `/api` path with no backend route fails the test when it finishes, even if the app
+  swallowed the 404. Use real routes in mocks, never placeholders such as `/api/x`. `/ws/events`, `/assets/...` and
+  root files are not checked.
+- `routes.ts`: the backend route list and its matching. `backendRoutes()` reads
+  `backend/tests/data/api/routes.json` (`{ method, path }[]`, FastAPI path syntax such as `/api/jobs/{job_id}`);
+  `isApiPath(path)`, `patternSegments(mockPath)`, `requestSegments(pathname)`,
+  `findBackendRoute(method, segments, routes?)`, `unknownRouteMessage(what, method, path)`, `BACKEND_ROUTES_FILE`,
+  `REGENERATE_ROUTES_COMMAND`. Types `BackendRoute`, `PathSegment`. A backend `{name}` matches one non-empty
+  segment, `{name:path}` the rest; a mock `:id` matches only a backend parameter. When the backend adds or renames
+  a route, `backend/tests/test_api_route_list.py` fails until the list is regenerated from the repository root:
+
+  ```sh
+  PYTHONPATH=. .venv/bin/python -m backend.tests.test_api_route_list
+  ```
+
+- `src/api/backendRoutes.test.ts` reads every `src/api/*.ts` with the TypeScript syntax tree and checks each
+  `apiGet` / `apiSend` / `fetch` path and `/api` URL literal against the same list. A call whose path or method it
+  cannot read fails the test; write paths as literals, template literals, local constants or local helpers.
 - `ws.ts`: `installFakeWebSocket(): { sockets, latest() }`; `FakeWebSocket` with `open()`, `receive(frame)`,
   `serverClose(code?, reason?)`, `sent`, `closedByClient`.
 - `shared.ts`: `loadShared(rel)`, `loadSharedJson<T>(rel)`, `sharedPath(rel)`, `SHARED_DATA_DIR`.

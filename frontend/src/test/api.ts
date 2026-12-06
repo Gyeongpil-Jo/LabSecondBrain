@@ -2,6 +2,11 @@
 // src/test/setup.ts calls vi.unstubAllGlobals() after each test, so the real
 // global comes back without a manual restore.
 //
+// Backend route guard (test/routes.ts): a mocked /api route key that matches no
+// route of backend/tests/data/api/routes.json throws at once, and a request to an
+// /api path with no backend route fails the test when it finishes. Other paths
+// (/ws/events, /assets/..., root files) are not checked.
+//
 //   const api = mockApi({
 //     'GET /api/status': json(status),
 //     'PUT /api/notes/file': (req) => (req.headers.get('If-Match') ? json(saved) : envelope(428, 'precondition_required')),
@@ -10,7 +15,8 @@
 //   ...
 //   expect(api.calls('PUT /api/notes/file')[0]?.body).toEqual({ text: 'x' })
 
-import { expect, vi, type Mock } from 'vitest'
+import { expect, onTestFinished, vi, type Mock } from 'vitest'
+import { findBackendRoute, isApiPath, patternSegments, requestSegments, unknownRouteMessage } from '@/test/routes'
 
 /** A response description. A fresh Response is built for every call, so a route can answer more than once. */
 export type Reply =
@@ -146,6 +152,9 @@ function compileRoute(key: string, reply: Reply | RouteHandler): CompiledRoute {
   if (match?.[1] === undefined || match[2] === undefined) {
     throw new Error(`mockApi: route key must look like 'GET /api/path', got '${key}'`)
   }
+  if (isApiPath(match[2]) && findBackendRoute(match[1], patternSegments(match[2])) === undefined) {
+    throw new Error(`mockApi: ${unknownRouteMessage('mocked route', match[1], match[2])}`)
+  }
   const names: string[] = []
   const source = match[2]
     .split('/')
@@ -215,6 +224,12 @@ export function mockApi(initial: Routes = {}): MockApi {
   const requests: RecordedRequest[] = []
   const unhandled: RecordedRequest[] = []
   const byRoute = new Map<RecordedRequest, string>()
+  const offContract: RecordedRequest[] = []
+  onTestFinished(() => {
+    if (offContract.length === 0) return
+    const lines = new Set(offContract.map((request) => unknownRouteMessage('request', request.method, request.path)))
+    throw new Error(`mockApi: ${[...lines].join('\nmockApi: ')}`)
+  })
 
   const fetchMock = vi.fn<typeof fetch>(async (input, init) => {
     const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
@@ -234,6 +249,9 @@ export function mockApi(initial: Routes = {}): MockApi {
       signal,
     }
     requests.push(request)
+    if (isApiPath(request.path) && findBackendRoute(method, requestSegments(request.path)) === undefined) {
+      offContract.push(request)
+    }
     if (signal?.aborted) throw abortError(signal)
     if (found === null) {
       unhandled.push(request)
