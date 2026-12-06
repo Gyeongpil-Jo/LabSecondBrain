@@ -1,1 +1,135 @@
-/* editor styles: filled by a later step (06 1.2). Imported from index.css. */
+/* Editor styles (06 5.1). CodeMirror uses syntaxHighlighting(classHighlighter), which
+   only emits tok-* class names; the colours live here and come from the theme tokens
+   (06 2.5), so a theme switch recolours the editor without reconfiguring it. */
+
+@layer components {
+  .lsb-code-editor {
+    min-height: 12rem;
+  }
+
+  .lsb-code-editor .cm-editor {
+    height: 100%;
+    font-size: 0.875rem;
+  }
+
+  .lsb-code-editor .cm-editor.cm-focused {
+    outline: none;
+  }
+
+  .lsb-code-editor .cm-scroller {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    line-height: 1.6;
+  }
+
+  .lsb-code-editor .cm-activeLine,
+  .lsb-code-editor .cm-activeLineGutter {
+    background-color: color-mix(in srgb, var(--accent) 6%, transparent);
+  }
+
+  .lsb-code-editor .cm-selectionBackground,
+  .lsb-code-editor .cm-focused .cm-selectionBackground {
+    background-color: color-mix(in srgb, var(--accent) 22%, transparent);
+  }
+
+  .lsb-code-editor .cm-selectionMatch {
+    background-color: color-mix(in srgb, var(--mark) 45%, transparent);
+  }
+
+  .lsb-code-editor .cm-tooltip-autocomplete > ul > li[aria-selected] {
+    background-color: var(--accent);
+    color: var(--accent-fg);
+  }
+
+  .lsb-code-editor .cm-completionDetail {
+    color: var(--muted);
+    font-style: normal;
+    margin-left: 0.5rem;
+  }
+
+  /* Diagnostics (@codemirror/lint). */
+  .lsb-code-editor .cm-lintRange-error {
+    background-image: none;
+    text-decoration: underline wavy var(--critical);
+  }
+
+  .lsb-code-editor .cm-lintRange-warning {
+    background-image: none;
+    text-decoration: underline wavy var(--warning);
+  }
+
+  .lsb-code-editor .cm-diagnostic-error {
+    border-left-color: var(--critical);
+  }
+
+  .lsb-code-editor .cm-diagnostic-warning {
+    border-left-color: var(--warning);
+  }
+
+  /* Syntax tokens. */
+  .tok-heading {
+    font-weight: 700;
+    color: var(--fg);
+  }
+
+  .tok-strong {
+    font-weight: 700;
+  }
+
+  .tok-emphasis {
+    font-style: italic;
+  }
+
+  .tok-strikethrough {
+    text-decoration: line-through;
+  }
+
+  .tok-link,
+  .tok-url {
+    color: var(--accent);
+  }
+
+  .tok-meta,
+  .tok-punctuation,
+  .tok-comment {
+    color: var(--muted);
+  }
+
+  .tok-keyword,
+  .cm-knap-keyword {
+    color: var(--canvas-color-6);
+  }
+
+  .tok-propertyName,
+  .cm-knap-variable {
+    color: var(--canvas-color-5);
+  }
+
+  .tok-string,
+  .tok-string2,
+  .cm-knap-string {
+    color: var(--canvas-color-4);
+  }
+
+  .tok-number,
+  .tok-bool,
+  .tok-atom,
+  .cm-knap-number,
+  .cm-knap-atom {
+    color: var(--canvas-color-2);
+  }
+
+  .cm-knap-variable-2 {
+    color: var(--canvas-color-1);
+  }
+
+  .cm-knap-comment {
+    font-style: italic;
+    color: var(--muted);
+  }
+
+  .cm-knap-bracket,
+  .cm-knap-operator,
+  .cm-knap-punctuation {
+    color: var(--muted);
+  }
+}

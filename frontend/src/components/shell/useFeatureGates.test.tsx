@@ -10,6 +10,7 @@ import {
 } from '@/components/shell/testing'
 import { FEATURE_GATE_NAMES, featureGates, useFeatureGates } from '@/components/shell/useFeatureGates'
 import { initUi } from '@/lib/store'
+import { mockApi } from '@/test/api'
 import { Component as AssistantPage } from '@/pages/Assistant'
 import { Component as WorkspacePage } from '@/pages/Workspace'
 
@@ -24,6 +25,7 @@ beforeEach(() => {
 
 describe('useFeatureGates', () => {
   it('test_shell_claude_disabled_disables_assistant_input_only', () => {
+    mockApi({})
     const client = createTestQueryClient()
     seedShell(client, claudeOff)
     const wrapper = ({ children }: { children: ReactNode }) => (
@@ -43,10 +45,12 @@ describe('useFeatureGates', () => {
     page.unmount()
 
     renderWithProviders(<WorkspacePage />, { client })
-    expect(screen.getByRole('heading', { name: 'Workspace' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'New note (Quick Capture)' })).toBeEnabled()
+    expect(screen.getByRole('button', { name: 'Clip a web page' })).toBeEnabled()
   })
 
   it('test_assistant_input_enabled_when_claude_enabled', () => {
+    mockApi({})
     const client = createTestQueryClient()
     seedShell(client)
     renderWithProviders(<AssistantPage />, { client })
