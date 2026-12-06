@@ -18,6 +18,23 @@ HTTP and WebSocket contract: `05-api.md`.
 - Colours only through the tokens of 06 2.5 (`bg-surface`, `text-fg`, `text-muted`, `border-border`,
   `text-accent`, `text-critical`, `bg-warning/10`, ...); prefer the class helpers in `components/common/styles.ts`.
 
+## Working rules for the screen cards
+
+Several screen cards run at the same time; each one stays inside its own files.
+
+- Messages: add keys only to your area's `i18n/parts/<area>.ts` (`markdown`, `editor`, `workspace`, `tables`,
+  `lineage`, `approvals`, `assistant`, `overview`, `settings`, `capture`). Each file exports `<area>En` (`as const`,
+  the source of keys) and `<area>Ko: Widen<typeof <area>En>` (`Widen` from `i18n/parts/types.ts`). They are mounted
+  as the `<area>` namespace, so a new key is `t('<area>.<key>')` without touching `en.ts` / `ko.ts`; give both
+  languages the same placeholders (`i18n.test.ts` checks it). `lineage` also holds the `lineage.<code>` messages:
+  do not reuse a code name as a screen key.
+- Styles: put area CSS in the area's file under `styles/` (`markdown.css`, `pele.css`, `editor.css`, `canvas.css`,
+  `tables.css`, `assistant.css`, `capture.css`), all imported from `styles/index.css`. Colours still come only from
+  the tokens.
+- Links after a save: `vault.changed` skips the app's own writes, so after a successful save the saving screen
+  invalidates `keys.links(path)` itself (and updates `notes.file` / `canvas.file` from the response). Links of other
+  notes are refreshed by the batched 500 ms window.
+
 ## src/api
 
 ### client.ts
@@ -68,6 +85,8 @@ Names given here to inline responses: `VaultAdoption`, `NoteTree`, `NoteLinks`, 
   `ListInvalidation`.
 - A save does not invalidate its own `notes.file` / `links(path)` / `canvas.file` (own-write skip, 06 2.3): the
   saving screen updates or invalidates those itself.
+- `vault.changed` invalidates the changed paths' own keys at once; list-like vault keys and every key of the `links`
+  area (backlinks of other notes change too) are invalidated together once per `LIST_BATCH_MS` window.
 
 ### sse.ts
 
@@ -196,4 +215,5 @@ modal, others report a notice). Types `NavigationTarget`, `OpenByNameResult`.
 `errorMessage(language, error)`, `hasCodeMessage(namespace, code)`, `localize(text, language)` (for `LocalizedText`),
 `isMessageKey(key)`, `placeholdersOf(text)`, `LANGUAGES`. Types: `Language` (`'ko'|'en'`), `Messages`,
 `MessageKey`, `PlainMessageKey`, `ParamsOf`, `ParamValue`, `MessageParams`, `TranslateArgs`, `Translate`.
-New strings go into both `ko.ts` and `en.ts` with the same placeholders (`i18n.test.ts` checks it).
+Shell and shared strings go into both `ko.ts` and `en.ts` with the same placeholders (`i18n.test.ts` checks it);
+screen strings go into `i18n/parts/<area>.ts` (see "Working rules for the screen cards").

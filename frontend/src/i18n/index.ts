@@ -9,12 +9,12 @@ import type { CodeNamespace } from '@/api/codes'
 import type { LocalizedText } from '@/api/types'
 import { en } from '@/i18n/en'
 import { ko } from '@/i18n/ko'
+import type { Widen } from '@/i18n/parts/types'
 import { useUi } from '@/lib/store'
 
 export type Language = 'ko' | 'en'
 export const LANGUAGES: readonly Language[] = ['ko', 'en']
 
-type Widen<T> = { readonly [K in keyof T]: T[K] extends string ? string : Widen<T[K]> }
 /** Shape every catalogue has: the keys of en.ts with any string values. */
 export type Messages = Widen<typeof en>
 

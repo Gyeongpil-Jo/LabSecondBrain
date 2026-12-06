@@ -159,6 +159,36 @@ describe('applyServerEvent', () => {
     expect(spy.mock.calls.length).toBe(perPathCalls + 1)
   })
 
+  it('test_ws_vault_changed_batches_links_of_other_notes', () => {
+    // A change in a.md can alter the backlinks shown for b.md, so the links area joins the list window.
+    seed(client, [
+      [keys.links('b.md'), { outlinks: [], backlinks: [], truncated: false }],
+      [keys.relatedSlides('b.md'), { items: [] }],
+      [keys.noteFile('b.md'), note('b.md', 'b')],
+      [keys.profiles(), {}],
+    ])
+    applyServerEvent(
+      client,
+      {
+        type: 'vault.changed',
+        ts: TS,
+        data: {
+          overflow: false,
+          changes: [{ path: 'a.md', change: 'modified', origin: null, batch_id: null, sha256: 'a2' }],
+        },
+      },
+      lists,
+    )
+    expect(invalidated(client, keys.links('b.md'))).toBe(false)
+    vi.advanceTimersByTime(LIST_BATCH_MS - 1)
+    expect(invalidated(client, keys.links('b.md'))).toBe(false)
+    vi.advanceTimersByTime(1)
+    expect(invalidated(client, keys.links('b.md'))).toBe(true)
+    expect(invalidated(client, keys.relatedSlides('b.md'))).toBe(true)
+    expect(invalidated(client, keys.noteFile('b.md'))).toBe(false)
+    expect(invalidated(client, keys.profiles())).toBe(false)
+  })
+
   it('test_ws_vault_changed_overflow_invalidates_every_vault_area_now', () => {
     seed(client, [
       [keys.noteFile('a.md'), note('a.md', 'x')],

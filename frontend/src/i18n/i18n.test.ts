@@ -12,6 +12,30 @@ import {
   type Messages,
 } from '@/i18n'
 import { ko } from '@/i18n/ko'
+import { approvalsEn, approvalsKo } from '@/i18n/parts/approvals'
+import { assistantEn, assistantKo } from '@/i18n/parts/assistant'
+import { captureEn, captureKo } from '@/i18n/parts/capture'
+import { editorEn, editorKo } from '@/i18n/parts/editor'
+import { lineageEn, lineageKo } from '@/i18n/parts/lineage'
+import { markdownEn, markdownKo } from '@/i18n/parts/markdown'
+import { overviewEn, overviewKo } from '@/i18n/parts/overview'
+import { settingsEn, settingsKo } from '@/i18n/parts/settings'
+import { tablesEn, tablesKo } from '@/i18n/parts/tables'
+import { workspaceEn, workspaceKo } from '@/i18n/parts/workspace'
+
+/** Every screen-area part file (i18n/parts/<area>.ts), keyed by its namespace in en.ts / ko.ts. */
+const PARTS: Readonly<Record<string, readonly [en: object, ko: object]>> = {
+  markdown: [markdownEn, markdownKo],
+  editor: [editorEn, editorKo],
+  workspace: [workspaceEn, workspaceKo],
+  tables: [tablesEn, tablesKo],
+  lineage: [lineageEn, lineageKo],
+  approvals: [approvalsEn, approvalsKo],
+  assistant: [assistantEn, assistantKo],
+  overview: [overviewEn, overviewKo],
+  settings: [settingsEn, settingsKo],
+  capture: [captureEn, captureKo],
+}
 
 function leafKeys(node: object, prefix = ''): string[] {
   return Object.entries(node).flatMap(([key, value]) =>
@@ -31,6 +55,28 @@ describe('i18n', () => {
     for (const key of enKeys) {
       expect(placeholdersOf(get(ko, key) ?? ''), key).toEqual(placeholdersOf(get(en, key) ?? ''))
     }
+  })
+
+  it('test_i18n_parts_are_wired_as_namespaces_with_same_keys_and_placeholders', () => {
+    for (const [area, [partEn, partKo]] of Object.entries(PARTS)) {
+      expect((en as Record<string, unknown>)[area], `en.${area}`).toBe(partEn)
+      expect((ko as Record<string, unknown>)[area], `ko.${area}`).toBe(partKo)
+      const enKeys = leafKeys(partEn)
+      expect(leafKeys(partKo).sort(), area).toEqual([...enKeys].sort())
+      for (const key of enKeys) {
+        const full = `${area}.${key}`
+        expect(placeholdersOf(get(ko, full) ?? ''), full).toEqual(placeholdersOf(get(en, full) ?? ''))
+      }
+      expect(get(en, `${area}.title`), `en ${area}.title`).toMatch(/\S/)
+      expect(get(ko, `${area}.title`), `ko ${area}.title`).toMatch(/\S/)
+    }
+  })
+
+  it('test_i18n_part_keys_are_message_keys', () => {
+    const key: MessageKey = 'tables.title'
+    expect(translate('en', key)).toBe('Tables')
+    expect(translate('ko', 'workspace.title')).toBe('작업 공간')
+    expect(codeMessage('en', 'lineage', 'missing_parent')).toBe('A required parent link is empty.')
   })
 
   it('test_i18n_every_known_code_has_message', () => {

@@ -1,14 +1,19 @@
 // English messages: the source of every message key (06 2.6). Values may hold
 // {placeholders}; ko.ts must use the same ones (checked by a unit test).
+// Screen areas keep their messages in i18n/parts/<area>.ts; they are mounted
+// below as namespaces of the same name, so keys added there need no edit here.
 
-import type {
-  ClaudeErrorCode,
-  ClipWarningCode,
-  ErrorCode,
-  LineageCode,
-  MermaidCode,
-  NotificationType,
-} from '@/api/codes'
+import type { ClaudeErrorCode, ClipWarningCode, ErrorCode, MermaidCode, NotificationType } from '@/api/codes'
+import { approvalsEn } from '@/i18n/parts/approvals'
+import { assistantEn } from '@/i18n/parts/assistant'
+import { captureEn } from '@/i18n/parts/capture'
+import { editorEn } from '@/i18n/parts/editor'
+import { lineageEn } from '@/i18n/parts/lineage'
+import { markdownEn } from '@/i18n/parts/markdown'
+import { overviewEn } from '@/i18n/parts/overview'
+import { settingsEn } from '@/i18n/parts/settings'
+import { tablesEn } from '@/i18n/parts/tables'
+import { workspaceEn } from '@/i18n/parts/workspace'
 
 /** error.<code>: 05 1.2 and the client_* codes of 06 2.2. `unknown` is the fallback for codes not listed. */
 const error = {
@@ -205,19 +210,6 @@ const claude = {
   conversation_busy: 'Start a new conversation.',
   internal: 'Internal error. Check the server log.',
 } as const satisfies Record<ClaudeErrorCode, string>
-
-/** lineage.<code>: 01 5. */
-const lineage = {
-  missing_parent: 'A required parent link is empty.',
-  broken_parent: 'The parent note does not exist.',
-  wrong_parent_type: 'The parent note has the wrong type.',
-  bad_cardinality: 'A single-value link holds a list.',
-  inverse_mismatch: 'The reverse link list does not match the child links.',
-  required_field_missing: 'A required field is empty.',
-  enum_violation: 'A value is not in the allowed list.',
-  name_pattern_mismatch: 'The note name does not match the id pattern.',
-  no_plugin: 'No analysis plugin handles this note.',
-} as const satisfies Record<LineageCode, string>
 
 /** clipWarning.<code>: 03 7.4. */
 const clipWarning = {
@@ -437,7 +429,17 @@ export const en = {
   error,
   notification,
   claude,
-  lineage,
   clipWarning,
   mermaid,
+  // Screen areas (i18n/parts). lineage also holds the lineage.<code> messages (01 5).
+  markdown: markdownEn,
+  editor: editorEn,
+  workspace: workspaceEn,
+  tables: tablesEn,
+  lineage: lineageEn,
+  approvals: approvalsEn,
+  assistant: assistantEn,
+  overview: overviewEn,
+  settings: settingsEn,
+  capture: captureEn,
 } as const

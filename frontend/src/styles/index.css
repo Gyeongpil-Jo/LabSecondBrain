@@ -9,6 +9,9 @@
 @import './editor.css';
 @import './pele.css';
 @import './canvas.css';
+@import './tables.css';
+@import './assistant.css';
+@import './capture.css';
 
 @plugin '@tailwindcss/typography';
 

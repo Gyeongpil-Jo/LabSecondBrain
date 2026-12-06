@@ -27,7 +27,7 @@ export const RECONNECT_DELAYS_MS = [1_000, 2_000, 4_000, 8_000, 15_000] as const
 export const RECONNECT_JITTER = 0.2
 /** After this long without an open socket the shell shows "realtime disconnected". */
 export const DISCONNECTED_LONG_MS = 5_000
-/** List-like vault keys are invalidated once per window after vault.changed. */
+/** List-like vault keys and the links area are invalidated once per window after vault.changed. */
 export const LIST_BATCH_MS = 500
 export const EVENTS_PATH = '/ws/events'
 
@@ -102,12 +102,22 @@ export interface ListInvalidation {
   cancel(): void
 }
 
+/**
+ * Keys refreshed by the batched window: the list-like vault keys of 06 2.3 plus
+ * every key of the links area, because a change in note A alters the backlinks
+ * (and related slides) shown for note B. The changed path's own links keys are
+ * also invalidated at once by the per-path rule.
+ */
+function isBatchedKey(queryKey: QueryKey): boolean {
+  return isVaultListKey(queryKey) || keyArea(queryKey) === 'links'
+}
+
 export function createListInvalidation(client: QueryClient, delayMs: number = LIST_BATCH_MS): ListInvalidation {
   let timer: ReturnType<typeof setTimeout> | null = null
   const flush = (): void => {
     if (timer !== null) clearTimeout(timer)
     timer = null
-    void client.invalidateQueries({ predicate: (query) => isVaultListKey(query.queryKey) })
+    void client.invalidateQueries({ predicate: (query) => isBatchedKey(query.queryKey) })
   }
   return {
     schedule() {
@@ -222,7 +232,15 @@ function closeNotification(client: QueryClient, data: NotificationClosedEvent['d
 
 /**
  * Applies one server event to the query cache according to the table of 06 2.3.
- * List-like vault keys go through `lists`, which batches them per 500 ms window.
+ *
+ * vault.changed: per change that is not the app's own write, the path's
+ * notes.file, links and canvas.file keys are invalidated at once. List-like
+ * vault keys (tree, search, name suggestions, approvals, measurements, tables,
+ * lineage, canvas list, audit, git) and the whole links area go through
+ * `lists`, which batches them per 500 ms window. The links area is batched
+ * too because backlinks of other notes change (an addition to the 06 2.3
+ * table). Own writes skip the per-path step, so the saving screen invalidates
+ * keys.links(path) itself after a successful save.
  */
 export function applyServerEvent(client: QueryClient, event: ServerEvent, lists: ListInvalidation): AppliedEvent {
   switch (event.type) {

@@ -1,7 +1,19 @@
 // Korean messages. `Messages` makes a missing or extra key a compile error;
 // the placeholders are compared with en.ts by a unit test (06 2.6).
+// Screen areas keep their Korean messages next to the English ones in
+// i18n/parts/<area>.ts and are mounted below under the same namespace names.
 
 import type { Messages } from '@/i18n'
+import { approvalsKo } from '@/i18n/parts/approvals'
+import { assistantKo } from '@/i18n/parts/assistant'
+import { captureKo } from '@/i18n/parts/capture'
+import { editorKo } from '@/i18n/parts/editor'
+import { lineageKo } from '@/i18n/parts/lineage'
+import { markdownKo } from '@/i18n/parts/markdown'
+import { overviewKo } from '@/i18n/parts/overview'
+import { settingsKo } from '@/i18n/parts/settings'
+import { tablesKo } from '@/i18n/parts/tables'
+import { workspaceKo } from '@/i18n/parts/workspace'
 
 export const ko: Messages = {
   app: { title: 'Lab Second Brain', loading: '불러오는 중…' },
@@ -375,17 +387,6 @@ export const ko: Messages = {
     conversation_busy: '새 대화를 시작하세요.',
     internal: '내부 오류입니다. 로그를 확인하세요.',
   },
-  lineage: {
-    missing_parent: '필수 부모 링크가 비어 있습니다.',
-    broken_parent: '부모 노트가 없습니다.',
-    wrong_parent_type: '부모 노트의 타입이 맞지 않습니다.',
-    bad_cardinality: '값이 하나인 링크에 목록이 있습니다.',
-    inverse_mismatch: '역참조 목록이 실제 자식 링크와 다릅니다.',
-    required_field_missing: '필수 필드가 비어 있습니다.',
-    enum_violation: '허용 목록에 없는 값입니다.',
-    name_pattern_mismatch: '노트 이름이 id 형식에 맞지 않습니다.',
-    no_plugin: '이 노트를 맡는 분석 플러그인이 없습니다.',
-  },
   clipWarning: {
     no_authors: '저자를 찾지 못했습니다.',
     no_date: '발행일을 찾지 못했습니다.',
@@ -400,4 +401,15 @@ export const ko: Messages = {
     limit: '다이어그램이 너무 큽니다.',
     internal: '다이어그램을 그리지 못했습니다.',
   },
+  // Screen areas (i18n/parts). lineage also holds the lineage.<code> messages (01 5).
+  markdown: markdownKo,
+  editor: editorKo,
+  workspace: workspaceKo,
+  tables: tablesKo,
+  lineage: lineageKo,
+  approvals: approvalsKo,
+  assistant: assistantKo,
+  overview: overviewKo,
+  settings: settingsKo,
+  capture: captureKo,
 }
