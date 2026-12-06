@@ -63,7 +63,7 @@ from backend.core.vault_state import (
     VaultStatus,
     read_vault_config,
 )
-from backend.core.vault_writer import VaultWriter
+from backend.core.vault_writer import Notifier, VaultWriter
 from backend.settings import REPO_ROOT, Settings
 
 logger = logging.getLogger(__name__)
@@ -476,6 +476,13 @@ class AppContext:
         self.indexer = indexer
         self._unsubscribe_index = indexer.subscribe(self.hub.publish_vault_change)
         self.writer = _build_writer(self)
+        self._attach_notifier()
+
+    def _attach_notifier(self) -> None:
+        """Let a writer built after start-up raise through the installed service."""
+        notifier = self.services.find(NOTIFICATIONS)
+        if self.writer is not None and isinstance(notifier, Notifier):
+            self.writer.set_notifier(notifier)
 
     def _sync_active_profile(self) -> None:
         """Make the registry follow ``vault.yaml`` after seeding or adoption."""

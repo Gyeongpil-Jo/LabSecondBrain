@@ -43,7 +43,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
-from typing import Final, Literal, Protocol
+from typing import Final, Literal, Protocol, runtime_checkable
 
 from backend.core.audit_log import (
     AuditEntry,
@@ -265,6 +265,7 @@ class BatchClosedError(RuntimeError):
 # --- collaborators -----------------------------------------------------------------
 
 
+@runtime_checkable
 class Notifier(Protocol):
     """``NotificationService.notify`` (03 8.1), the only call the writer makes."""
 
