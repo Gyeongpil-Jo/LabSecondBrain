@@ -676,6 +676,25 @@ class NotificationService:
         closed = [self._close(row[0], STATE_RESOLVED) for row in rows]
         return sum(1 for item in closed if item is not None)
 
+    def resolve_param(self, type: str, key: str, value: str) -> int:
+        """Close the open rows of ``type`` whose ``params[key]`` is ``value``.
+
+        For pathless kinds (``ppt_failed``) whose cause is named in a param; 0 before
+        ``app.sqlite`` exists.
+        """
+        try:
+            with self._lock, self._transaction() as conn:
+                rows = conn.execute(
+                    "SELECT id, params_json FROM notifications "
+                    "WHERE state = 'open' AND type = ?",
+                    (type,),
+                ).fetchall()
+        except NotificationStoreUnavailableError:
+            return 0
+        matching = [row[0] for row in rows if json.loads(row[1]).get(key) == value]
+        closed = [self._close(item, STATE_RESOLVED) for item in matching]
+        return sum(1 for item in closed if item is not None)
+
     def _close(self, notification_id: str, state: str) -> Notification | None:
         """Close an open row; ``None`` when it was not open any more."""
         now = _timestamp()

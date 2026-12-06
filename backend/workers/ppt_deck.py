@@ -15,6 +15,7 @@ from __future__ import annotations
 import hashlib
 import shutil
 import zipfile
+import zlib
 from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
@@ -50,6 +51,18 @@ CODE_UNPACKED_TOO_LARGE: Final = "unpacked_too_large"
 CODE_TOO_MANY_SLIDES: Final = "too_many_slides"
 CODE_UNREADABLE: Final = "unreadable"
 CODE_EXTRACTION_FAILED: Final = "extraction_failed"
+
+# What unpacking a broken member raises: a bad deflate stream (zlib.error), an
+# unsupported compression method (NotImplementedError), an encrypted member
+# (RuntimeError), a CRC mismatch (BadZipFile) or a short file (EOFError).
+MEMBER_READ_ERRORS: Final = (
+    zipfile.BadZipFile,
+    OSError,
+    EOFError,
+    zlib.error,
+    NotImplementedError,
+    RuntimeError,
+)
 
 
 class DeckError(Exception):
@@ -129,10 +142,15 @@ def _open_zip(path: Path) -> zipfile.ZipFile:
         raise DeckError(CODE_UNREADABLE) from None
 
 
+def check_file_size(size: int) -> None:
+    """Refuse a deck over 200 MiB on disk (03 4.2 step 3)."""
+    if size > MAX_FILE_BYTES:
+        raise DeckError(CODE_TOO_LARGE)
+
+
 def check_limits(path: Path) -> None:
     """Refuse decks over 200 MiB on disk or 1 GiB unpacked (03 4.2 step 3)."""
-    if path.stat().st_size > MAX_FILE_BYTES:
-        raise DeckError(CODE_TOO_LARGE)
+    check_file_size(path.stat().st_size)
     with _open_zip(path) as archive:
         unpacked = sum(item.file_size for item in archive.infolist())
     if unpacked > MAX_UNPACKED_BYTES:
@@ -172,7 +190,7 @@ def content_hash(path: Path) -> str:
                 line = f"{item.filename}{NAME_HASH_SEPARATOR}"
                 outer.update(line.encode("utf-8"))
                 outer.update(_member_sha256(archive, item).encode("ascii"))
-    except (zipfile.BadZipFile, OSError, EOFError):
+    except MEMBER_READ_ERRORS:
         raise DeckError(CODE_UNREADABLE) from None
     return outer.hexdigest()
 
@@ -234,7 +252,10 @@ def extract_slides(path: Path) -> tuple[SlideContent, ...]:
     Charts and SmartArt keep their text to themselves (03 4.2 step 5).
     """
     presentation = _open_presentation(path)
-    slides = list(presentation.slides)  # type: ignore[attr-defined]
+    try:
+        slides = list(presentation.slides)  # type: ignore[attr-defined]
+    except Exception:  # a slide part python-pptx cannot load
+        raise DeckError(CODE_EXTRACTION_FAILED) from None
     if len(slides) > MAX_SLIDES:
         raise DeckError(CODE_TOO_MANY_SLIDES)
     try:
