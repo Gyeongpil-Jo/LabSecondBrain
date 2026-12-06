@@ -170,6 +170,7 @@ class ErrorCode(StrEnum):
     SNAPSHOT_FAILED = "snapshot_failed"
     KNAP_UNAVAILABLE = "knap_unavailable"
     BRIDGE_UNAVAILABLE = "bridge_unavailable"
+    WORKERS_UNAVAILABLE = "workers_unavailable"
     FRONTEND_NOT_BUILT = "frontend_not_built"
     # 504
     TIMEOUT = "timeout"
@@ -305,6 +306,7 @@ _STATUS_ROWS: Final[tuple[tuple[HTTPStatus, tuple[ErrorCode, ...]], ...]] = (
             ErrorCode.SNAPSHOT_FAILED,
             ErrorCode.KNAP_UNAVAILABLE,
             ErrorCode.BRIDGE_UNAVAILABLE,
+            ErrorCode.WORKERS_UNAVAILABLE,
             ErrorCode.FRONTEND_NOT_BUILT,
         ),
     ),
