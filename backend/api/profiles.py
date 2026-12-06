@@ -130,7 +130,7 @@ def _write_conflict(error: ProfileWriteConflictError) -> ApiError:
             "path": error.path,
             "expected_sha256": error.expected_sha256,
             "actual_sha256": error.actual_sha256,
-            "actual_mtime": None,
+            "actual_mtime": error.actual_mtime,
             "current": current,
         },
     )
@@ -255,10 +255,16 @@ def plugin_trust(profile_id: str, ctx: Ctx) -> dict[str, object]:
 
 @router.post("/{profile_id}/trust")
 def confirm_trust(profile_id: str, body: TrustBody, ctx: Ctx) -> dict[str, object]:
-    """Record the shown plugin files; a changed list is 409 (01 11)."""
+    """Record the shown plugin files; a changed list is 409 (01 11).
+
+    A pack whose ``plugins/`` holds more than plain ``.py`` modules cannot be
+    trusted: 422 ``profile_invalid`` with the report.
+    """
     shown = [PluginFile(path=item.path, sha256=item.sha256) for item in body.files]
     try:
         trust = ctx.registry.confirm_trust(profile_id, shown)
+    except ProfileInvalidError as error:
+        raise _invalid(error) from error
     except PluginFilesChangedError as error:
         files = _files_json(error.files)
         raise ApiError(

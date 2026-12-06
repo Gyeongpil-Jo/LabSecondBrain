@@ -16,7 +16,8 @@ Workers are not processes. The supervisor owns:
   snapshot ends ``suspended``; periodic jobs are then not queued until
   ``writes_healthy()`` holds again at a tick.
 - **shutdown** (03 1.3): no new jobs, ticks stop, the queue is dropped, the
-  running job gets ``grace_s`` and is abandoned after that.
+  running job gets ``grace_s``; after that the child process groups its
+  thread started are ended and the job is abandoned.
 
 The worker contract is ``Worker``: a ``name``, the job ``kinds`` it runs,
 ``enabled()``, ``on_tick(tick)`` returning jobs to queue, and ``run(job,
@@ -43,6 +44,7 @@ from backend.app_context import WORKERS, AppContext, ServiceKey
 from backend.core.clock import now_local
 from backend.core.git_manager import SnapshotFailedError
 from backend.core.guardrails import GuardrailViolationError
+from backend.core.proc import end_tool_process_groups
 from backend.workers.jobs import (
     JOB_KINDS,
     PRIORITIES,
@@ -349,7 +351,9 @@ class WorkerSupervisor:
     def stop_runner(self, grace_s: float = STOP_GRACE_S) -> bool:
         """Refuse new jobs, drop the queue, wait ``grace_s`` for the running job.
 
-        Returns ``False`` when the job was still running and is abandoned.
+        Returns ``False`` when the job was still running: the tool process
+        groups its thread started are ended (03 1.3, 1.4) and the job is
+        abandoned.
         """
         with self._cond:
             self._closing = True
@@ -361,10 +365,13 @@ class WorkerSupervisor:
         thread.join(grace_s)
         if thread.is_alive():
             running = self._running
+            ended = end_tool_process_groups(thread_id=thread.ident)
             logger.warning(
-                "job %s did not finish within %.0f s and is abandoned",
+                "job %s did not finish within %.0f s and is abandoned"
+                " (%d tool process groups ended)",
                 running.handle.id if running is not None else "?",
                 grace_s,
+                ended,
             )
             return False
         return True

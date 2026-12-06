@@ -11,15 +11,20 @@ import json
 import os
 import re
 import shutil
+import stat
 import tempfile
+from datetime import datetime
 from pathlib import Path
 from typing import Final
 
-from backend.core.profile_model import LocalizedText, PluginFile
+from backend.core.clock import now_local
+from backend.core.profile_model import LocalizedText, PluginFile, ProfileError
 from backend.core.profile_rules import (
     PLUGINS_DIR,
     PROFILE_FILE,
     TEMPLATES_DIR,
+    error,
+    pack_file,
     template_name,
 )
 
@@ -58,6 +63,13 @@ def discover_packs(root: Path | None) -> list[Path]:
         and child.is_dir()
         and (child / PROFILE_FILE).is_file()
     ]
+
+
+def local_mtime(path: Path) -> str:
+    """A file's mtime as ISO-8601 with the offset of the app clock's zone (05 1.1)."""
+    zone = now_local().tzinfo
+    seconds = path.stat().st_mtime
+    return datetime.fromtimestamp(seconds, tz=zone).isoformat(timespec="seconds")
 
 
 def file_kind(rel: str) -> str | None:
@@ -116,10 +128,14 @@ def plugin_files(root: Path) -> tuple[PluginFile, ...]:
 
 
 def pack_files(root: Path) -> list[tuple[str, Path]]:
-    """``profile.yaml``, the files in ``templates/`` and the plugin modules."""
-    found = [(PROFILE_FILE, root / PROFILE_FILE)]
-    templates = root / TEMPLATES_DIR
-    if templates.is_dir() and not templates.is_symlink():
+    """``profile.yaml``, the files in ``templates/`` and the plugin modules.
+
+    Nothing reached through a symlink is listed (``pack_file``).
+    """
+    profile = pack_file(root, PROFILE_FILE)
+    found = [(PROFILE_FILE, profile)] if profile is not None else []
+    templates = pack_file(root, TEMPLATES_DIR)
+    if templates is not None and templates.is_dir():
         found += [
             (f"{TEMPLATES_DIR}/{path.name}", path)
             for path in sorted(templates.iterdir())
@@ -127,6 +143,50 @@ def pack_files(root: Path) -> list[tuple[str, Path]]:
         ]
     found += [(rel, root / rel) for rel in plugin_paths(root)]
     return found
+
+
+def plugin_tree_errors(root: Path, *, python_only: bool) -> list[ProfileError]:
+    """What in ``plugins/`` Python could load without it being hashed (01 7, 11).
+
+    Every pack: ``plugins`` must be a real folder, and no folder or file under
+    it may be a symlink or anything but a regular file. With ``python_only``
+    (user packs) every file must be a ``.py`` module, ``__pycache__`` included,
+    because the trust list hashes ``.py`` files only. Built-in packs skip
+    ``__pycache__``: their code is part of the image and needs no trust.
+    """
+    plugins = root / PLUGINS_DIR
+    if not os.path.lexists(plugins):
+        return []
+    if plugins.is_symlink() or not plugins.is_dir():
+        return [error("schema_error", PLUGINS_DIR, "plugins must be a real folder")]
+    problems: list[ProfileError] = []
+    for directory, dirnames, filenames in os.walk(plugins):
+        kept: list[str] = []
+        for name in sorted(dirnames):
+            path = Path(directory, name)
+            if path.is_symlink():
+                problems.append(_plugin_error(root, path, "is a symlink"))
+            elif python_only or name != PYCACHE_DIRNAME:
+                kept.append(name)
+        dirnames[:] = kept
+        for name in sorted(filenames):
+            problem = _plugin_file_problem(Path(directory, name), python_only)
+            if problem is not None:
+                problems.append(_plugin_error(root, Path(directory, name), problem))
+    return problems
+
+
+def _plugin_file_problem(path: Path, python_only: bool) -> str | None:
+    if not stat.S_ISREG(path.lstat().st_mode):
+        return "is not a regular file"
+    if python_only and not path.name.endswith(PLUGIN_SUFFIX):
+        return "is not a .py module"
+    return None
+
+
+def _plugin_error(root: Path, path: Path, problem: str) -> ProfileError:
+    rel = path.relative_to(root).as_posix()
+    return error("schema_error", rel, f"{rel} {problem}")
 
 
 def _walkable(directory: str, dirnames: list[str]) -> list[str]:

@@ -7,6 +7,7 @@ so the checkers, the validator and the registry can all import it.
 from __future__ import annotations
 
 import ast
+import os
 import re
 import unicodedata
 from collections.abc import Mapping
@@ -121,9 +122,26 @@ UniqueKeySafeLoader.add_constructor(
 # --- pack files -----------------------------------------------------------------
 
 
+def pack_file(root: Path, rel: str) -> Path | None:
+    """``root/rel`` when it stays inside the pack, else ``None``.
+
+    No component between ``root`` and the file may be a symlink, and the real
+    path must be the real pack root followed by ``rel`` unchanged (so ``..`` and
+    linked folders such as ``templates -> ../../vault`` are refused). The file
+    itself need not exist, so a new template can be checked before it is written.
+    """
+    real_root = Path(os.path.realpath(root))
+    if Path(os.path.realpath(root / rel)) != real_root / rel:
+        return None
+    return root / rel
+
+
 @dataclass(frozen=True)
 class PackView:
-    """A pack directory, optionally overlaid with unsaved drafts (01 1.2 ``files``)."""
+    """A pack directory, optionally overlaid with unsaved drafts (01 1.2 ``files``).
+
+    Disk reads go through ``pack_file``: nothing is read through a symlink.
+    """
 
     root: Path
     overlay: Mapping[str, str] = field(default_factory=dict)
@@ -131,16 +149,16 @@ class PackView:
     def read_bytes(self, rel: str) -> bytes | None:
         if rel in self.overlay:
             return self.overlay[rel].encode("utf-8")
-        path = self.root / rel
-        if path.is_symlink() or not path.is_file():
+        path = pack_file(self.root, rel)
+        if path is None or not path.is_file():
             return None
         return path.read_bytes()
 
     def is_file(self, rel: str) -> bool:
         if rel in self.overlay:
             return True
-        path = self.root / rel
-        return path.is_file() and not path.is_symlink()
+        path = pack_file(self.root, rel)
+        return path is not None and path.is_file()
 
 
 def template_name(rel: str) -> str | None:

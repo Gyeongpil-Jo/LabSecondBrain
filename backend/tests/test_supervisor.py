@@ -3,9 +3,12 @@
 from __future__ import annotations
 
 import asyncio
+import os
+import sys
 import threading
 import time
 from collections.abc import Callable
+from pathlib import Path
 
 import pytest
 
@@ -18,6 +21,7 @@ from backend.core.guardrails import (
     violation,
     writes_suspended_error,
 )
+from backend.core.proc import run_tool, running_tool_groups
 from backend.tests.worker_fakes import (
     WAIT_TIMEOUT_S,
     EventRecorder,
@@ -29,6 +33,7 @@ from backend.tests.worker_fakes import (
     wait_for_job,
     wait_idle,
 )
+from backend.workers import supervisor as supervisor_module
 from backend.workers.jobs import (
     JOBS,
     PRIORITY_PERIODIC,
@@ -79,6 +84,14 @@ def _wait_until(
     while not predicate():
         assert time.monotonic() < deadline, "condition not reached"
         time.sleep(0.01)
+
+
+def _process_exists(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    return True
 
 
 @pytest.fixture
@@ -516,6 +529,55 @@ def test_stop_abandons_job_after_grace(jobs: JobService) -> None:
     gate.set()
 
     assert stopped is False
+
+
+def test_stop_after_grace_ends_child_process_groups_of_abandoned_job(
+    jobs: JobService, tmp_path: Path
+) -> None:
+    pid_file = tmp_path / "tool.pid"
+    code = (
+        "import os, pathlib, sys, time\n"
+        "pathlib.Path(sys.argv[1]).write_text(str(os.getpid()))\n"
+        "time.sleep(60)\n"
+    )
+
+    def run_long_tool(job: Job, context: JobContext) -> JobOutcome:
+        run_tool([sys.executable, "-c", code, str(pid_file)], timeout_s=60)
+        return JobOutcome.succeeded(None)
+
+    worker = FakeWorker("vault_auditor", {"vault_audit"}, handler=run_long_tool)
+    supervisor = make_supervisor(jobs)
+    supervisor.register(worker)
+    supervisor.start_runner()
+    supervisor.submit(make_job("vault_audit"))
+    _wait_until(lambda: pid_file.exists() and pid_file.read_text().strip() != "")
+    pid = int(pid_file.read_text())
+
+    stopped = supervisor.stop_runner(SHORT_GRACE_S)
+
+    assert stopped is False
+    _wait_until(lambda: not _process_exists(pid))
+    assert running_tool_groups() == frozenset()
+
+
+def test_stop_within_grace_leaves_other_tool_groups_alone(
+    jobs: JobService, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    calls: list[int | None] = []
+
+    def record(*, thread_id: int | None = None, grace_s: float = 0.0) -> int:
+        calls.append(thread_id)
+        return 0
+
+    monkeypatch.setattr(supervisor_module, "end_tool_process_groups", record)
+    supervisor = make_supervisor(jobs)
+    supervisor.register(FakeWorker("vault_auditor", {"vault_audit"}))
+    supervisor.start_runner()
+    supervisor.submit(make_job("vault_audit"))
+    assert supervisor.wait_idle(WAIT_TIMEOUT_S)
+
+    assert supervisor.stop_runner(WAIT_TIMEOUT_S) is True
+    assert calls == []
 
 
 def test_stopped_supervisor_refuses_new_jobs_and_drops_the_queue(

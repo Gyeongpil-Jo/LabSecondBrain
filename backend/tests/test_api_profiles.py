@@ -9,6 +9,8 @@ from __future__ import annotations
 
 import hashlib
 import time
+from datetime import datetime
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 import pytest
@@ -417,4 +419,98 @@ def test_profile_file_save_with_new_attachments_folder_reaches_writer(
     writer = api_client.ctx.writer
     assert writer is not None
     assert "_media" in writer.paths.attachment_dirs
+    _wait_index_ready(api_client)
+
+
+# --- pack confinement and server paths (review api-security-1, -5) -----------------
+
+
+def _link_folder_out(pack: Path, folder: str, outside: Path) -> None:
+    (pack / folder).rename(outside)
+    (pack / folder).symlink_to(outside, target_is_directory=True)
+
+
+def test_user_pack_with_symlinked_plugins_dir_cannot_skip_trust(
+    api_client: ApiTestClient, user_profiles_dir: Path
+) -> None:
+    assert _clone(api_client).status_code == 201
+    pack = user_profiles_dir / CLONE_ID
+    _link_folder_out(pack, "plugins", pack / "lib")
+    assert api_client.post("/api/profiles/reload").status_code == 200
+
+    plugins = api_client.get(f"/api/profiles/{CLONE_ID}/plugins").json()
+    switched = api_client.put("/api/profiles/active", json={"profile_id": CLONE_ID})
+
+    assert plugins["trust"] == "required"
+    assert switched.status_code in (409, 422)
+    assert _code(switched) in ("plugin_trust_required", "profile_invalid")
+    assert api_client.get("/api/profiles").json()["active"] == EVIDENCE_LAB
+    _wait_index_ready(api_client)
+
+
+def test_save_file_through_symlinked_templates_dir_is_refused(
+    api_client: ApiTestClient, user_profiles_dir: Path, tmp_path: Path
+) -> None:
+    assert _clone(api_client).status_code == 201
+    outside = tmp_path / "linked_templates"
+    _link_folder_out(user_profiles_dir / CLONE_ID, "templates", outside)
+    path = "templates/x.knap.md"
+
+    saved = api_client.put(
+        _file_url(CLONE_ID), params={"path": path}, json={"text": "# x\n"}
+    )
+    read = api_client.get(_file_url(CLONE_ID), params={"path": path})
+    existing = api_client.get(
+        _file_url(CLONE_ID), params={"path": "templates/sample.knap.md"}
+    )
+
+    assert saved.status_code in (403, 404)
+    assert _code(saved) in ("file_not_editable", "path_not_found")
+    assert not (outside / "x.knap.md").exists()
+    assert read.status_code == 404
+    assert existing.status_code == 404
+    _wait_index_ready(api_client)
+
+
+def test_profile_file_conflict_carries_actual_mtime(
+    api_client: ApiTestClient, user_profiles_dir: Path
+) -> None:
+    assert _clone(api_client).status_code == 201
+    current = _read_yaml(api_client, CLONE_ID).json()
+
+    stale = api_client.put(
+        _file_url(CLONE_ID),
+        params={"path": PROFILE_YAML},
+        json={"text": current["text"]},
+        headers={"If-Match": f'"{"0" * 64}"'},
+    )
+
+    mtime = stale.json()["error"]["details"]["actual_mtime"]
+    assert isinstance(mtime, str)
+    on_disk = (user_profiles_dir / CLONE_ID / PROFILE_YAML).stat().st_mtime
+    assert datetime.fromisoformat(mtime).timestamp() == int(on_disk)
+    _wait_index_ready(api_client)
+
+
+def test_profile_payloads_carry_no_server_path(
+    api_client: ApiTestClient, user_profiles_dir: Path
+) -> None:
+    assert _clone(api_client).status_code == 201
+    current = _read_yaml(api_client, CLONE_ID).json()
+    server_root = str(user_profiles_dir.parent)
+
+    invalid = api_client.put(
+        _file_url(CLONE_ID),
+        params={"path": PROFILE_YAML},
+        json={"text": "schema_version: 1\nid: my-lab\n"},
+        headers={"If-Match": f'"{current["sha256"]}"'},
+    )
+    validated = api_client.post(f"/api/profiles/{CLONE_ID}/validate", json={})
+    listing = api_client.get("/api/profiles")
+    detail = api_client.get(f"/api/profiles/{CLONE_ID}")
+
+    assert invalid.json()["error"]["details"]["report"]["dir"] == CLONE_ID
+    assert validated.json()["dir"] == CLONE_ID
+    for response in (invalid, validated, listing, detail):
+        assert server_root not in response.text
     _wait_index_ready(api_client)
