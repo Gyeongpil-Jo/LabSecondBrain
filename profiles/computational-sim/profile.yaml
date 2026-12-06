@@ -1,0 +1,259 @@
+# computational-sim: simulation lineage notes (docs 01 chapter 10, designed on the
+# principles of schema.md: flat YAML, one note per run or artefact, quoted wikilinks).
+# The four common entities (literature_import, literature, concept, project) and the
+# literature block are shared byte-for-byte with the other built-in profiles (01 8.4).
+schema_version: 1
+id: computational-sim
+name: {ko: 계산 시뮬레이션, en: Computational simulation}
+description:
+  ko: 코드, 프로토콜, 계 구성, 입력, 런, 분석을 계보로 잇는 계산 연구 프로파일입니다.
+  en: Computational research profile that links codebases, protocols, systems, inputs, runs and analyses as a lineage.
+
+folders:
+  inbox: 00_Inbox
+  ppt_review: 00_Inbox/PPT_연결검토
+  analysis: 30_Analysis
+  ppt_imports: 30_Analysis/PPT_Imports
+  ppt_knowledge: 30_Analysis/PPT_Knowledge
+  literature: 40_Literature
+  concepts: 50_Concepts
+  projects: 70_Projects
+  dashboards: 90_Dashboards
+  templates: 99_Templates
+  attachments: _attachments
+
+entities:
+  codebase:
+    label: {ko: 코드베이스, en: Codebase}
+    folder: 15_Codebases
+    id_pattern: "^CODE-[A-Za-z0-9_-]+$"
+    id_example: CODE-lammps
+    template: codebase.knap.md
+    fields:
+      - {key: repo_url, type: text, label: {ko: 저장소 주소, en: Repository URL}}
+      - {key: version, type: text, label: {ko: 버전(태그 또는 커밋), en: Version (tag or commit)}}
+      - {key: language, type: text, label: {ko: 언어, en: Language}}
+
+  sim_protocol:
+    label: {ko: 시뮬레이션 프로토콜, en: Simulation protocol}
+    folder: 16_Sim_Protocols
+    id_pattern: "^SPR-[A-Za-z0-9]+-v[0-9]+$"
+    id_example: SPR-nvt-v1
+    template: sim_protocol.knap.md
+    required_fields: [version]
+    fields:
+      - {key: version, type: text, label: {ko: 버전, en: Version}}
+      - {key: method, type: text, label: {ko: 방법, en: Method}}
+      - {key: changes, type: list, label: {ko: 바뀐 점, en: Changes}}
+
+  system:
+    label: {ko: 계, en: System}
+    folder: 17_Systems
+    id_pattern: "^SYS-[0-9]{3,}$"
+    id_example: SYS-001
+    filename_template: "SYS-{seq:03d}"
+    sequence: {scope: []}
+    template: system.knap.md
+    status_enum: [prepared, in_use, retired]
+    fields:
+      - {key: codebase, type: link, label: {ko: 코드베이스, en: Codebase}, link_to: [codebase]}
+      - {key: protocol, type: link, label: {ko: 프로토콜, en: Protocol}, link_to: [sim_protocol]}
+      - {key: composition, type: text, label: {ko: 조성, en: Composition}}
+      - {key: n_atoms, type: number, label: {ko: 원자 수, en: Atoms}}
+      - {key: status, type: enum, label: {ko: 상태, en: Status}, default: prepared}
+    parent_link_fields:
+      - {field: codebase, parent: codebase, cardinality: one, required: false}
+      - {field: protocol, parent: sim_protocol, cardinality: one, required: false}
+
+  sim_input:
+    label: {ko: 입력, en: Input}
+    folder: 18_Sim_Inputs
+    id_pattern: "^INP-[0-9]{6}-[0-9]{2,}$"
+    id_example: INP-261101-01
+    filename_template: "INP-{date:YYMMDD}-{seq:02d}"
+    sequence: {scope: [date]}
+    template: sim_input.knap.md
+    required_fields: [system, date]
+    fields:
+      - {key: system, type: link, label: {ko: 계, en: System}, link_to: [system]}
+      - {key: date, type: date, label: {ko: 작성일, en: Date}, default: "$today"}
+      - {key: ensemble, type: text, label: {ko: 앙상블, en: Ensemble}}
+      - {key: temperature_K, type: number, label: {ko: 온도, en: Temperature}, unit: K}
+      - {key: timestep_fs, type: number, label: {ko: 시간 간격, en: Timestep}, unit: fs}
+      - {key: n_steps, type: number, label: {ko: 스텝 수, en: Steps}}
+      - {key: input_path, type: path, label: {ko: 입력 파일 경로, en: Input file path}}
+    parent_link_fields:
+      - {field: system, parent: system, cardinality: one, required: true}
+
+  sim_run:
+    label: {ko: 시뮬레이션 런, en: Simulation run}
+    folder: 25_Sim_Runs
+    id_pattern: "^SIM-[0-9]{6}-[0-9]{2,}$"
+    id_example: SIM-261101-01
+    filename_template: "SIM-{date:YYMMDD}-{seq:02d}"
+    sequence: {scope: [date]}
+    template: sim_run.knap.md
+    required_fields: [input, date, kind, status]
+    status_enum: [raw, processed]
+    fields:
+      - {key: input, type: link, label: {ko: 입력, en: Input}, link_to: [sim_input]}
+      - {key: date, type: date, label: {ko: 실행일, en: Date}, default: "$today"}
+      - {key: kind, type: enum, label: {ko: 종류, en: Kind}, values: [md, mc, scf]}
+      - {key: host, type: text, label: {ko: 계산 호스트, en: Host}}
+      - {key: job_id, type: text, label: {ko: 작업 ID, en: Job ID}}
+      - {key: walltime_h, type: number, label: {ko: 실행 시간, en: Walltime}, unit: h}
+      - {key: data_path, type: path, label: {ko: 데이터 경로, en: Data path}}
+      - {key: observable, type: text, label: {ko: 요약할 관측량, en: Observable}}
+      - {key: obs_mean, type: number, label: {ko: 관측량 평균, en: Observable mean}, owner: plugin}
+      - {key: obs_std, type: number, label: {ko: 관측량 표준편차, en: Observable std}, owner: plugin}
+      - {key: obs_drift, type: number, label: {ko: 관측량 드리프트, en: Observable drift},
+         owner: plugin}
+      - {key: obs_sem, type: number, label: {ko: 블록 표준오차, en: Block standard error},
+         owner: plugin}
+      - {key: equil_time, type: number, label: {ko: 평형 시점, en: Equilibration time},
+         owner: plugin}
+      - {key: status, type: enum, label: {ko: 분석 상태, en: Status}, owner: system, default: raw}
+      - {key: quality, type: enum, label: {ko: 품질, en: Quality}, values: [ok, check], owner: system}
+    parent_link_fields:
+      - {field: input, parent: sim_input, cardinality: one, required: true}
+
+  sim_analysis:
+    label: {ko: 시뮬레이션 분석, en: Simulation analysis}
+    folder: 35_Sim_Analysis
+    id_pattern: "^SAN-[0-9]{6}-[0-9]{2,}$"
+    id_example: SAN-261105-01
+    filename_template: "SAN-{date:YYMMDD}-{seq:02d}"
+    sequence: {scope: [date]}
+    template: sim_analysis.knap.md
+    required_fields: [runs, date]
+    fields:
+      - {key: runs, type: link_list, label: {ko: 런, en: Runs}, link_to: [sim_run]}
+      - {key: date, type: date, label: {ko: 작성일, en: Date}, default: "$today"}
+    parent_link_fields:
+      - {field: runs, parent: sim_run, cardinality: many, required: true}
+
+  # --- common entities (01 8.4): identical in all three built-in profiles ---
+  literature_import:
+    label: {ko: 문헌 가져오기, en: Literature import}
+    folder: "{literature}"
+    id_pattern: '^@[a-z][a-z0-9_-]{2,63}\.import$'
+    id_example: "@kim2026twist.import"
+    filename_template: "@{citekey}.import"
+    template: literature_import.knap.md
+    quick_capture: false
+    required_fields: [citekey, title, status]
+    status_enum: [imported, annotated, distilled, applied]
+    fields:
+      - {key: citekey, type: text, label: {ko: 인용 키, en: Citekey}, owner: system}
+      - {key: title, type: text, label: {ko: 제목, en: Title}, owner: system}
+      - {key: authors, type: list, label: {ko: 저자, en: Authors}, owner: system}
+      - {key: year, type: number, label: {ko: 연도, en: Year}, owner: system}
+      - {key: venue, type: text, label: {ko: 게재처, en: Venue}, owner: system}
+      - {key: doi, type: text, label: {ko: DOI, en: DOI}, owner: system}
+      - {key: url, type: text, label: {ko: URL, en: URL}, owner: system}
+      - {key: status, type: enum, label: {ko: 처리 상태, en: Status}, default: imported, in_form: false}
+
+  literature:
+    label: {ko: 문헌 해석, en: Literature note}
+    folder: "{literature}"
+    id_pattern: "^@[a-z][a-z0-9_-]{2,63}$"
+    id_example: "@kim2026twist"
+    filename_template: "@{citekey}"
+    template: literature.knap.md
+    required_fields: [citekey]
+    fields:
+      - {key: citekey, type: text, label: {ko: 인용 키, en: Citekey}}
+      - {key: topics, type: link_list, label: {ko: 주제, en: Topics}, link_to: [concept]}
+      - {key: projects, type: link_list, label: {ko: 프로젝트, en: Projects}, link_to: [project]}
+
+  concept:
+    label: {ko: 개념, en: Concept}
+    folder: "{concepts}"
+    id_example: Fraunhofer pattern
+    template: concept.knap.md
+    fields:
+      - {key: aliases, type: list, label: {ko: 별칭, en: Aliases}}
+
+  project:
+    label: {ko: 프로젝트 허브, en: Project hub}
+    folder: "{projects}"
+    id_example: 트위스트 이중층 그래핀
+    template: project.knap.md
+    status_enum: [active, paused, done]
+    fields:
+      - {key: status, type: enum, label: {ko: 상태, en: Status}, default: active}
+      - {key: key_literature, type: link_list, label: {ko: 핵심 문헌, en: Key literature},
+         link_to: [literature]}
+      - {key: key_measurements, type: link_list, label: {ko: 핵심 측정, en: Key measurements},
+         link_to: any}
+      - {key: key_analyses, type: link_list, label: {ko: 핵심 분석, en: Key analyses}, link_to: any}
+      - {key: key_concepts, type: link_list, label: {ko: 핵심 개념, en: Key concepts}, link_to: [concept]}
+      - {key: ideas, type: link_list, label: {ko: 아이디어, en: Ideas}, link_to: any}
+
+lineage_chain: [codebase, sim_protocol, system, sim_input, sim_run, sim_analysis]
+
+literature:
+  import_entity: literature_import
+  note_entity: literature
+  citekey: {pattern: "^[a-z][a-z0-9_-]{2,63}$", generate: "{author}{year}{word}"}
+
+query_presets:
+  - id: pending_runs
+    title: {ko: 분석 대기 런, en: Pending runs}
+    kind: table
+    spec:
+      entity: sim_run
+      where: "status == raw"
+      columns: [name, kind, input, date, data_path]
+      sort: [{by: date, dir: desc}]
+  - id: quality_overview
+    title: {ko: 품질별 런 수, en: Runs by quality}
+    kind: table
+    spec:
+      entity: sim_run
+      group_by: quality
+      aggregates: [{fn: count, as: runs}]
+    view: {type: bar, x: quality, y: runs}
+  - id: walltime_by_host
+    title: {ko: 호스트별 평균 실행 시간, en: Average walltime by host}
+    kind: table
+    spec:
+      entity: sim_run
+      group_by: host
+      aggregates: [{fn: avg, field: walltime_h, as: hours}]
+    view: {type: bar, x: host, y: hours}
+  - id: system_lineage
+    title: {ko: 계 계보, en: System lineage}
+    kind: lineage
+    params:
+      - {name: system, label: {ko: 계, en: System}, type: note, note_types: [system], required: true}
+    spec: {root_param: system, direction: descendants}
+
+analysis:
+  entity: sim_run
+  selector_field: kind
+  state_field: status
+  pending_value: raw
+  done_value: processed
+  quality_field: quality
+  data_path_field: data_path
+
+analysis_plugins:
+  - id: trajectory_summary
+    when: [md, mc]
+    module: trajectory_summary
+    output_fields: [obs_mean, obs_std, obs_drift, obs_sem, equil_time]
+    params:
+      time_column: time
+      observable: energy
+      min_frames: 100
+      equil_tol: 0.25
+      max_discard: 0.5
+      n_blocks: 5
+      max_drift_sigma: 1.0
+      max_rel_sem: 0.02
+      max_bad_row_fraction: 0.01
+    timeout_s: 60
+
+ppt_target_entities:
+  - {entity: system}
