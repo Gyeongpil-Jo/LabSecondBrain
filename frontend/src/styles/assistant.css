@@ -1,2 +1,38 @@
-/* Assistant screen (06 6.7). Imported from index.css; only the card for this area adds rules here.
-   Colours only through the tokens of 06 2.5. */
+/* Assistant screen (06 6.7). Imported from index.css; colours only through the tokens of 06 2.5. */
+
+/* The thread follows the answer itself (ChatThread); the browser must not re-anchor the scroll position. */
+.assistant-thread {
+  overflow-anchor: none;
+}
+
+.assistant-question {
+  max-width: 85%;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.assistant-answer {
+  overflow-wrap: anywhere;
+}
+
+/* The cursor after an answer that is still arriving. */
+.assistant-caret {
+  display: inline-block;
+  width: 0.5em;
+  height: 1em;
+  border-radius: 1px;
+  background-color: var(--muted);
+  animation: assistant-caret-blink 1s steps(2, start) infinite;
+}
+
+@keyframes assistant-caret-blink {
+  to {
+    visibility: hidden;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .assistant-caret {
+    animation: none;
+  }
+}
