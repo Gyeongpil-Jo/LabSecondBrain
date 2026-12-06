@@ -1,0 +1,830 @@
+{
+ "valid": {
+  "empty_object": {},
+  "nodes_only": {
+   "nodes": []
+  },
+  "edges_only": {
+   "edges": []
+  },
+  "both_empty": {
+   "nodes": [],
+   "edges": []
+  },
+  "text_empty_string": {
+   "nodes": [
+    {
+     "id": "a1b2c3d4e5f67890",
+     "type": "text",
+     "x": 0,
+     "y": 0,
+     "width": 250,
+     "height": 60,
+     "text": ""
+    }
+   ]
+  },
+  "text_multiline_unicode_quotes": {
+   "nodes": [
+    {
+     "id": "a1b2c3d4e5f67890",
+     "type": "text",
+     "x": 0,
+     "y": 0,
+     "width": 250,
+     "height": 60,
+     "text": "# 제목\n\n\"인용\" \\theta ✅"
+    }
+   ]
+  },
+  "preset_colors": {
+   "nodes": [
+    {
+     "id": "n1",
+     "type": "text",
+     "x": 0,
+     "y": 0,
+     "width": 250,
+     "height": 60,
+     "text": "hi",
+     "color": "1"
+    },
+    {
+     "id": "n2",
+     "type": "text",
+     "x": 0,
+     "y": 0,
+     "width": 250,
+     "height": 60,
+     "text": "hi",
+     "color": "2"
+    },
+    {
+     "id": "n3",
+     "type": "text",
+     "x": 0,
+     "y": 0,
+     "width": 250,
+     "height": 60,
+     "text": "hi",
+     "color": "3"
+    },
+    {
+     "id": "n4",
+     "type": "text",
+     "x": 0,
+     "y": 0,
+     "width": 250,
+     "height": 60,
+     "text": "hi",
+     "color": "4"
+    },
+    {
+     "id": "n5",
+     "type": "text",
+     "x": 0,
+     "y": 0,
+     "width": 250,
+     "height": 60,
+     "text": "hi",
+     "color": "5"
+    },
+    {
+     "id": "n6",
+     "type": "text",
+     "x": 0,
+     "y": 0,
+     "width": 250,
+     "height": 60,
+     "text": "hi",
+     "color": "6"
+    }
+   ]
+  },
+  "hex_upper": {
+   "nodes": [
+    {
+     "id": "a1b2c3d4e5f67890",
+     "type": "text",
+     "x": 0,
+     "y": 0,
+     "width": 250,
+     "height": 60,
+     "text": "hi",
+     "color": "#FF0000"
+    }
+   ]
+  },
+  "hex_lower": {
+   "nodes": [
+    {
+     "id": "a1b2c3d4e5f67890",
+     "type": "text",
+     "x": 0,
+     "y": 0,
+     "width": 250,
+     "height": 60,
+     "text": "hi",
+     "color": "#ff0000"
+    }
+   ]
+  },
+  "negative_coords": {
+   "nodes": [
+    {
+     "id": "a1b2c3d4e5f67890",
+     "type": "text",
+     "x": -300,
+     "y": -460,
+     "width": 250,
+     "height": 60,
+     "text": "hi"
+    }
+   ]
+  },
+  "file_min": {
+   "nodes": [
+    {
+     "id": "a1b2c3d4e5f67890",
+     "type": "file",
+     "x": 0,
+     "y": 0,
+     "width": 250,
+     "height": 60,
+     "file": "10_Samples/S-001.md"
+    }
+   ]
+  },
+  "file_subpath_heading": {
+   "nodes": [
+    {
+     "id": "a1b2c3d4e5f67890",
+     "type": "file",
+     "x": 0,
+     "y": 0,
+     "width": 250,
+     "height": 60,
+     "file": "a.md",
+     "subpath": "#Key Insights"
+    }
+   ]
+  },
+  "file_subpath_block": {
+   "nodes": [
+    {
+     "id": "a1b2c3d4e5f67890",
+     "type": "file",
+     "x": 0,
+     "y": 0,
+     "width": 250,
+     "height": 60,
+     "file": "a.md",
+     "subpath": "#^block-id"
+    }
+   ]
+  },
+  "link": {
+   "nodes": [
+    {
+     "id": "a1b2c3d4e5f67890",
+     "type": "link",
+     "x": 0,
+     "y": 0,
+     "width": 250,
+     "height": 60,
+     "url": "https://obsidian.md"
+    }
+   ]
+  },
+  "group_bare": {
+   "nodes": [
+    {
+     "id": "a1b2c3d4e5f67890",
+     "type": "group",
+     "x": 0,
+     "y": 0,
+     "width": 250,
+     "height": 60
+    }
+   ]
+  },
+  "group_full_cover": {
+   "nodes": [
+    {
+     "id": "a1b2c3d4e5f67890",
+     "type": "group",
+     "x": 0,
+     "y": 0,
+     "width": 250,
+     "height": 60,
+     "label": "L",
+     "background": "_attachments/bg.png",
+     "backgroundStyle": "cover"
+    }
+   ]
+  },
+  "group_ratio": {
+   "nodes": [
+    {
+     "id": "a1b2c3d4e5f67890",
+     "type": "group",
+     "x": 0,
+     "y": 0,
+     "width": 250,
+     "height": 60,
+     "backgroundStyle": "ratio"
+    }
+   ]
+  },
+  "group_repeat": {
+   "nodes": [
+    {
+     "id": "a1b2c3d4e5f67890",
+     "type": "group",
+     "x": 0,
+     "y": 0,
+     "width": 250,
+     "height": 60,
+     "backgroundStyle": "repeat"
+    }
+   ]
+  },
+  "edge_minimal": {
+   "nodes": [
+    {
+     "id": "a",
+     "type": "text",
+     "x": 0,
+     "y": 0,
+     "width": 250,
+     "height": 60,
+     "text": "hi"
+    },
+    {
+     "id": "b",
+     "type": "text",
+     "x": 0,
+     "y": 0,
+     "width": 250,
+     "height": 60,
+     "text": "hi"
+    }
+   ],
+   "edges": [
+    {
+     "id": "e",
+     "fromNode": "a",
+     "toNode": "b"
+    }
+   ]
+  },
+  "edge_full": {
+   "nodes": [
+    {
+     "id": "a",
+     "type": "text",
+     "x": 0,
+     "y": 0,
+     "width": 250,
+     "height": 60,
+     "text": "hi"
+    },
+    {
+     "id": "b",
+     "type": "text",
+     "x": 0,
+     "y": 0,
+     "width": 250,
+     "height": 60,
+     "text": "hi"
+    }
+   ],
+   "edges": [
+    {
+     "id": "e",
+     "fromNode": "a",
+     "fromSide": "right",
+     "fromEnd": "arrow",
+     "toNode": "b",
+     "toSide": "left",
+     "toEnd": "none",
+     "color": "#00AAFF",
+     "label": "derived from"
+    }
+   ]
+  },
+  "edge_self_loop": {
+   "nodes": [
+    {
+     "id": "a",
+     "type": "text",
+     "x": 0,
+     "y": 0,
+     "width": 250,
+     "height": 60,
+     "text": "hi"
+    }
+   ],
+   "edges": [
+    {
+     "id": "e",
+     "fromNode": "a",
+     "toNode": "a"
+    }
+   ]
+  },
+  "unknown_keys_everywhere": {
+   "nodes": [
+    {
+     "id": "a",
+     "type": "text",
+     "x": 0,
+     "y": 0,
+     "width": 250,
+     "height": 60,
+     "text": "hi",
+     "styleAttributes": {},
+     "x_lsb": {
+      "entity": "device"
+     }
+    }
+   ],
+   "edges": [
+    {
+     "id": "e",
+     "fromNode": "a",
+     "toNode": "a",
+     "styleAttributes": {
+      "path": "dotted"
+     }
+    }
+   ],
+   "metadata": {
+    "version": "1.0-1.0",
+    "frontmatter": {}
+   }
+  }
+ },
+ "invalid": {
+  "node_missing_id": {
+   "nodes": [
+    {
+     "type": "text",
+     "x": 0,
+     "y": 0,
+     "width": 250,
+     "height": 60,
+     "text": "hi"
+    }
+   ]
+  },
+  "node_missing_type": {
+   "nodes": [
+    {
+     "id": "a1b2c3d4e5f67890",
+     "x": 0,
+     "y": 0,
+     "width": 250,
+     "height": 60,
+     "text": "hi"
+    }
+   ]
+  },
+  "node_missing_x": {
+   "nodes": [
+    {
+     "id": "a1b2c3d4e5f67890",
+     "type": "text",
+     "y": 0,
+     "width": 250,
+     "height": 60,
+     "text": "hi"
+    }
+   ]
+  },
+  "node_missing_y": {
+   "nodes": [
+    {
+     "id": "a1b2c3d4e5f67890",
+     "type": "text",
+     "x": 0,
+     "width": 250,
+     "height": 60,
+     "text": "hi"
+    }
+   ]
+  },
+  "node_missing_width": {
+   "nodes": [
+    {
+     "id": "a1b2c3d4e5f67890",
+     "type": "text",
+     "x": 0,
+     "y": 0,
+     "height": 60,
+     "text": "hi"
+    }
+   ]
+  },
+  "node_missing_height": {
+   "nodes": [
+    {
+     "id": "a1b2c3d4e5f67890",
+     "type": "text",
+     "x": 0,
+     "y": 0,
+     "width": 250,
+     "text": "hi"
+    }
+   ]
+  },
+  "node_unknown_type": {
+   "nodes": [
+    {
+     "id": "a1b2c3d4e5f67890",
+     "type": "note",
+     "x": 0,
+     "y": 0,
+     "width": 250,
+     "height": 60,
+     "text": "hi"
+    }
+   ]
+  },
+  "node_x_string": {
+   "nodes": [
+    {
+     "id": "a1b2c3d4e5f67890",
+     "type": "text",
+     "x": "10",
+     "y": 0,
+     "width": 250,
+     "height": 60,
+     "text": "hi"
+    }
+   ]
+  },
+  "node_x_fraction": {
+   "nodes": [
+    {
+     "id": "a1b2c3d4e5f67890",
+     "type": "text",
+     "x": 10.5,
+     "y": 0,
+     "width": 250,
+     "height": 60,
+     "text": "hi"
+    }
+   ]
+  },
+  "node_id_number": {
+   "nodes": [
+    {
+     "id": 7,
+     "type": "text",
+     "x": 0,
+     "y": 0,
+     "width": 250,
+     "height": 60,
+     "text": "hi"
+    }
+   ]
+  },
+  "node_id_empty": {
+   "nodes": [
+    {
+     "id": "",
+     "type": "text",
+     "x": 0,
+     "y": 0,
+     "width": 250,
+     "height": 60,
+     "text": "hi"
+    }
+   ]
+  },
+  "text_missing_text": {
+   "nodes": [
+    {
+     "id": "a1b2c3d4e5f67890",
+     "type": "text",
+     "x": 0,
+     "y": 0,
+     "width": 250,
+     "height": 60
+    }
+   ]
+  },
+  "text_not_string": {
+   "nodes": [
+    {
+     "id": "a1b2c3d4e5f67890",
+     "type": "text",
+     "x": 0,
+     "y": 0,
+     "width": 250,
+     "height": 60,
+     "text": [
+      "a"
+     ]
+    }
+   ]
+  },
+  "file_missing_file": {
+   "nodes": [
+    {
+     "id": "a1b2c3d4e5f67890",
+     "type": "file",
+     "x": 0,
+     "y": 0,
+     "width": 250,
+     "height": 60
+    }
+   ]
+  },
+  "file_subpath_without_hash": {
+   "nodes": [
+    {
+     "id": "a1b2c3d4e5f67890",
+     "type": "file",
+     "x": 0,
+     "y": 0,
+     "width": 250,
+     "height": 60,
+     "file": "a.md",
+     "subpath": "Heading"
+    }
+   ]
+  },
+  "link_missing_url": {
+   "nodes": [
+    {
+     "id": "a1b2c3d4e5f67890",
+     "type": "link",
+     "x": 0,
+     "y": 0,
+     "width": 250,
+     "height": 60
+    }
+   ]
+  },
+  "group_bad_background_style": {
+   "nodes": [
+    {
+     "id": "a1b2c3d4e5f67890",
+     "type": "group",
+     "x": 0,
+     "y": 0,
+     "width": 250,
+     "height": 60,
+     "backgroundStyle": "contain"
+    }
+   ]
+  },
+  "group_label_not_string": {
+   "nodes": [
+    {
+     "id": "a1b2c3d4e5f67890",
+     "type": "group",
+     "x": 0,
+     "y": 0,
+     "width": 250,
+     "height": 60,
+     "label": 3
+    }
+   ]
+  },
+  "color_preset_0": {
+   "nodes": [
+    {
+     "id": "a1b2c3d4e5f67890",
+     "type": "text",
+     "x": 0,
+     "y": 0,
+     "width": 250,
+     "height": 60,
+     "text": "hi",
+     "color": "0"
+    }
+   ]
+  },
+  "color_preset_7": {
+   "nodes": [
+    {
+     "id": "a1b2c3d4e5f67890",
+     "type": "text",
+     "x": 0,
+     "y": 0,
+     "width": 250,
+     "height": 60,
+     "text": "hi",
+     "color": "7"
+    }
+   ]
+  },
+  "color_number": {
+   "nodes": [
+    {
+     "id": "a1b2c3d4e5f67890",
+     "type": "text",
+     "x": 0,
+     "y": 0,
+     "width": 250,
+     "height": 60,
+     "text": "hi",
+     "color": 1
+    }
+   ]
+  },
+  "color_name": {
+   "nodes": [
+    {
+     "id": "a1b2c3d4e5f67890",
+     "type": "text",
+     "x": 0,
+     "y": 0,
+     "width": 250,
+     "height": 60,
+     "text": "hi",
+     "color": "red"
+    }
+   ]
+  },
+  "color_hex_3_digits": {
+   "nodes": [
+    {
+     "id": "a1b2c3d4e5f67890",
+     "type": "text",
+     "x": 0,
+     "y": 0,
+     "width": 250,
+     "height": 60,
+     "text": "hi",
+     "color": "#F00"
+    }
+   ]
+  },
+  "color_hex_no_hash": {
+   "nodes": [
+    {
+     "id": "a1b2c3d4e5f67890",
+     "type": "text",
+     "x": 0,
+     "y": 0,
+     "width": 250,
+     "height": 60,
+     "text": "hi",
+     "color": "FF0000"
+    }
+   ]
+  },
+  "edge_missing_id": {
+   "nodes": [
+    {
+     "id": "a",
+     "type": "text",
+     "x": 0,
+     "y": 0,
+     "width": 250,
+     "height": 60,
+     "text": "hi"
+    }
+   ],
+   "edges": [
+    {
+     "fromNode": "a",
+     "toNode": "a"
+    }
+   ]
+  },
+  "edge_missing_fromNode": {
+   "nodes": [
+    {
+     "id": "a",
+     "type": "text",
+     "x": 0,
+     "y": 0,
+     "width": 250,
+     "height": 60,
+     "text": "hi"
+    }
+   ],
+   "edges": [
+    {
+     "id": "e",
+     "toNode": "a"
+    }
+   ]
+  },
+  "edge_missing_toNode": {
+   "nodes": [
+    {
+     "id": "a",
+     "type": "text",
+     "x": 0,
+     "y": 0,
+     "width": 250,
+     "height": 60,
+     "text": "hi"
+    }
+   ],
+   "edges": [
+    {
+     "id": "e",
+     "fromNode": "a"
+    }
+   ]
+  },
+  "edge_bad_side": {
+   "nodes": [
+    {
+     "id": "a",
+     "type": "text",
+     "x": 0,
+     "y": 0,
+     "width": 250,
+     "height": 60,
+     "text": "hi"
+    }
+   ],
+   "edges": [
+    {
+     "id": "e",
+     "fromNode": "a",
+     "toNode": "a",
+     "fromSide": "center"
+    }
+   ]
+  },
+  "edge_bad_end": {
+   "nodes": [
+    {
+     "id": "a",
+     "type": "text",
+     "x": 0,
+     "y": 0,
+     "width": 250,
+     "height": 60,
+     "text": "hi"
+    }
+   ],
+   "edges": [
+    {
+     "id": "e",
+     "fromNode": "a",
+     "toNode": "a",
+     "toEnd": "circle"
+    }
+   ]
+  },
+  "edge_bad_color": {
+   "nodes": [
+    {
+     "id": "a",
+     "type": "text",
+     "x": 0,
+     "y": 0,
+     "width": 250,
+     "height": 60,
+     "text": "hi"
+    }
+   ],
+   "edges": [
+    {
+     "id": "e",
+     "fromNode": "a",
+     "toNode": "a",
+     "color": "blue"
+    }
+   ]
+  },
+  "edge_label_not_string": {
+   "nodes": [
+    {
+     "id": "a",
+     "type": "text",
+     "x": 0,
+     "y": 0,
+     "width": 250,
+     "height": 60,
+     "text": "hi"
+    }
+   ],
+   "edges": [
+    {
+     "id": "e",
+     "fromNode": "a",
+     "toNode": "a",
+     "label": 1
+    }
+   ]
+  },
+  "nodes_not_array": {
+   "nodes": {}
+  },
+  "edges_not_array": {
+   "edges": "x"
+  },
+  "top_level_array": []
+ }
+}
