@@ -4,7 +4,7 @@
 측정 원본 데이터 분석, 발표자료(PPT)의 근거 연결 검토, 시료와 소자의 계보 보기, 교차 질의 표, 근거를 인용하는 Q&A를 한 화면 묶음에서 한다. 연구 분야마다 다른 노트 유형, 폴더, 템플릿, 분석 코드는 교체할 수 있는 프로파일 팩으로 나뉘어 있다.
 자동으로 쓰는 모든 변경은 볼트의 Git 커밋으로 남고, 배치 하나씩 미리 보고 되돌릴 수 있다.
 
-![작업 공간: 프로젝트 노트의 편집기와 미리보기, Mermaid 그림](docs/presentation/shots/11-workspace-mermaid.png)
+![개요 화면: 샘플 볼트로 처음 띄운 뒤의 점검 요약 카드(분석 대기, 품질 확인, 승인 대기, 계보 경고 등), 볼트 점검 실행과 PPT 폴더 재스캔 버튼, 자동 작업이 남긴 Git 스냅샷 목록과 행마다의 롤백 버튼, 주간 점검 보고서와 열린 알림](docs/presentation/shots/01-overview.png)
 
 문서: 설계 개요 [`docs/superpowers/specs/2026-12-06-lab-second-brain-web-design.md`](docs/superpowers/specs/2026-12-06-lab-second-brain-web-design.md)와 같은 이름의 폴더(01~07), 요구 사항 원문 [`docs/requirements/develop.md`](docs/requirements/develop.md), 스키마 기준 [`docs/requirements/schema.md`](docs/requirements/schema.md).
 
@@ -43,12 +43,13 @@ docker compose up -d --build
 - 첫 기동 뒤 몇 초 안에 샘플 덱 `sample_ppt_watch/TBG/LabMeeting-261006.pptx`의 가져오기, 지식 연결, 주간 점검 보고서가 자동으로 만들어지고, 약 1분 뒤 `status: raw`인 샘플 Raman 측정 2건(`Raman-261007-01`, `Raman-261007-02`)이 자동으로 분석된다. 측정 2건이 1분쯤 늦는 것은 분석기가 방금 바뀐 노트(10초 이내)를 다음 틱(60초 주기)으로 미루기 때문이다.
 - 멈출 때는 `docker compose down`이다. 볼트와 상태 볼륨은 그대로 남는다.
 
-Apple Silicon(arm64), Docker Desktop 29.9.3, Compose v5.7.0에서 잰 값(2026-12-07)은 다음과 같다. 빈 캐시에서의 첫 빌드 시간은 아직 이 README의 출처 문서에 없어 적지 않는다. 첫 빌드는 기반 이미지와 LibreOffice, 한글 글꼴을 내려받는다.
+Apple Silicon(arm64, CPU 8개), Docker Desktop 29.9.3, Compose v5.7.0에서 잰 값은 다음과 같다. 첫 빌드는 기반 이미지와 Debian 패키지(LibreOffice와 한글 글꼴 포함 184 MB), npm과 PyPI 패키지까지 모두 약 300 MB를 내려받으므로 네트워크가 느리면 표의 76초보다 오래 걸린다. amd64에서는 아직 재지 않았다.
 
 | 항목 | 값 |
 |---|---|
+| 빈 캐시에서 첫 `docker compose build`(2026-12-06) | 약 76초. 가장 긴 단계는 apt 설치 46초와 Python 패키지 설치 42초이고 둘은 함께 돈다 |
 | 배포 이미지 `lab-second-brain-web:local` | `docker image ls` 기준 디스크 1.9 GB, 내용 482 MB. 풀린 층의 합 1.415 GB |
-| 캐시가 있을 때 `docker compose build` | 12초 |
+| 캐시가 있을 때 `docker compose build`(2026-12-07) | 12초 |
 | 빈 볼트에서 `docker compose up -d --wait`가 healthy를 돌려줄 때까지 | 2.8초 |
 | 첫 틱(PPT 가져오기, 지식 동기화, 점검)이 끝날 때까지 | `up` 뒤 약 6초 |
 | 샘플 Raman 2건의 분석 커밋 | `up` 뒤 64초, 65초 |
@@ -58,10 +59,10 @@ Apple Silicon(arm64), Docker Desktop 29.9.3, Compose v5.7.0에서 잰 값(2026-1
 메뉴 글자는 화면 언어가 한국어일 때의 것이다. 화면 언어는 브라우저 언어를 따르고, 셸의 "English" 버튼이나 명령 팔레트(macOS는 ⌘K, 그 밖은 Ctrl+K)의 "언어 바꾸기(한국어 / English)"로 바꾼다.
 
 1. **노트 편집.** "작업 공간"의 "파일" 탭에서 `70_Projects/트위스트 이중층 그래핀.md`를 연다. 미리보기에 Mermaid 그림과 모아레 주기 수식이 그려진다. 본문의 `[[Raman-261006-01]]`을 누르면 그 측정 노트로 가고, 오른쪽 "노트의 링크" 패널의 백링크에 프로젝트 노트가 보인다. 한 줄을 고치고 "저장"(⌘S 또는 Ctrl+S)을 누른다. 사람의 저장은 마지막 저장 뒤 10분이 지나거나 앱이 멈출 때 `[human] edits (<n> files)` 커밋으로 묶인다.
-2. **Quick-Capture.** 작업 공간 머리줄의 "새 노트(Quick Capture)"나 명령 팔레트의 "새 노트(빠른 생성)"를 연다. "빠른 생성" 창의 "새 노트"에서 "시료"를 고르면 프로파일이 정한 폼이 나온다. 미리보기에 만들어질 이름(`S-<오늘 YYMMDD>-<순번>`)과 경로(`10_Samples/`)가 보이고, "만들기"를 누르면 노트가 생기고 열린다. 필수 값을 비워도 저장은 막히지 않고 그 자리에 `⟦?⟧`가 들어가며 화면이 어떤 키를 채웠는지 알려 준다.
-3. **새 측정 노트를 만들어 분석.** 같은 창에서 "측정"을 고르고 "기법" `Raman`, "시료" `S-261006-01`, "원본 경로" `raman/practice.csv`를 넣고 "만들기"를 누른다. 원본 경로는 원본 루트 기준 상대 경로이고, 폼 아래에 호스트 쪽 전체 경로가 함께 보인다. 1분쯤 뒤 자동으로 분석되며, 바로 돌리려면 "표" 화면의 "타입별 표"에서 "노트 타입"을 측정으로 고르고 그 행의 "분석 실행"을 누른다. 끝나면 `status`가 `processed`가 되고 `peak_position`, `peak_width`, `intensity_ratio`가 채워진다. 행의 상세를 열면 결과 서랍에 플롯과 값이 나온다. 플롯은 `_attachments/Analysis_Plots/`에 저장되고 노트 본문은 바뀌지 않는다.
+2. **Quick-Capture.** 작업 공간 머리줄의 "새 노트(Quick Capture)"나 명령 팔레트의 "새 노트(빠른 생성)"를 연다. "빠른 생성" 창의 "새 노트"에서 "시료"를 고르면 프로파일이 정한 폼이 나온다. 이름에 쓰이는 "제작일"은 오늘로 미리 채워져 있어서, 미리보기에 만들어질 이름(`S-<오늘 YYMMDD>-<순번>`)과 경로(`10_Samples/`)가 바로 보이고, "만들기"를 누르면 노트가 생기고 열린다. 이름에 쓰이지 않는 필수 값은 비워도 저장이 막히지 않고 그 자리에 `⟦?⟧`가 들어가며 화면이 어떤 키를 채웠는지 알려 준다.
+3. **새 측정 노트를 만들어 분석.** 같은 창에서 "측정"을 고른다. 측정 노트의 이름과 폴더에는 "기법"이 들어가므로, 기법을 고르기 전에는 미리보기가 나오지 않고 "노트 이름과 이름에 쓰이는 필드를 채우세요." 안내만 보이며 "만들기"도 꺼져 있다. "기법" `Raman`을 고르면 미리보기에 이름(`Raman-<오늘 YYMMDD>-<순번>`)과 경로(`20_Measurements/Raman/`)가 나온다. "시료" `S-261006-01`, "원본 경로" `raman/practice.csv`를 넣고 "만들기"를 누른다. 원본 경로는 원본 루트 기준 상대 경로이고, 폼 아래에 호스트 쪽 전체 경로가 함께 보인다. 1분쯤 뒤 자동으로 분석되며, 바로 돌리려면 "표" 화면의 "타입별 표"에서 "노트 타입"을 측정으로 고르고 그 행의 "분석 실행"을 누른다. 끝나면 `status`가 `processed`가 되고 `peak_position`, `peak_width`, `intensity_ratio`가 채워진다. 행의 상세를 열면 결과 서랍에 플롯과 값이 나온다. 플롯은 `_attachments/Analysis_Plots/`에 저장되고 노트 본문은 바뀌지 않는다.
 4. **PPT 근거 후보 승인.** "승인" 화면의 "대기" 탭에 샘플 후보 하나(대상 노트 `Magic angle`, `LabMeeting-261006`의 Slide 05)가 있다. 왼쪽에 슬라이드 그림과 텍스트, 강조된 근거 문장이, 오른쪽에 대상 노트와 "모델 출력"(이유, 신뢰도)이 보인다. "승인"을 누르면 지식 노트 `30_Analysis/PPT_Knowledge/LabMeeting-261006.knowledge.md`가 다시 생성되어 자동 연결 2건(`Raman 2D band`, `@seo2025moire`)에 이 연결이 더해진다. 가져오기 노트는 `30_Analysis/PPT_Imports/TBG/S-261006-01/LabMeeting-261006.import.md`이고, 숨김 슬라이드를 포함한 6장의 그림이 들어 있다.
-5. **계보 보기.** "설정"의 "프로파일" 탭에서 "소자 계보 ELN"(`device-lineage-eln`)을 "활성화"한다. 볼트의 노트는 바뀌지 않고 색인만 다시 만들어진다. "계보" 화면의 "계보도"에서 소자 `G-JJ-003`을 고르고 "이 계보만 보기"를 누르면 플레이크, 프로토콜, 스택, 쿨다운, 런으로 이어진 계보가 보인다. "보기"를 "캔버스"로 바꾸면 `90_Dashboards/Device lineage.canvas`를 열어 노드를 옮기고 저장할 수 있고, "표" 화면의 프리셋 "짧은 소자의 IcRn 상위"가 같은 데이터의 교차 질의다. 끝나면 "근거 연결형 연구 노트"(`evidence-lab`)를 다시 활성화한다.
+5. **계보 보기.** "설정"의 "프로파일" 탭에서 "소자 계보 ELN"(`device-lineage-eln`)을 "활성화"한다. 볼트의 노트는 바뀌지 않고 색인만 다시 만들어진다. "계보" 화면의 "계보도"에서 소자 `G-JJ-003`을 고르고 "이 계보만 보기"를 누르면 플레이크, 프로토콜, 스택, 쿨다운, 런으로 이어진 계보가 보인다. "보기"를 "캔버스"로 바꾸면 `90_Dashboards/Device lineage.canvas`를 열어 노드를 옮기고 저장할 수 있다. 노드 하나를 옮겨 저장하면 파일에서 그 노드의 줄 하나만 바뀐다(`git -C data/vault diff`로 볼 수 있다). 또 "표" 화면의 프리셋 "짧은 소자의 IcRn 상위"가 같은 데이터의 교차 질의다. 끝나면 "근거 연결형 연구 노트"(`evidence-lab`)를 다시 활성화한다.
 
 ## 내 데이터 연결
 
@@ -123,6 +124,8 @@ USER_PROFILES_PATH=./data/user_profiles
 - **어시스턴트** (`/assistant`): 볼트의 노트와 슬라이드를 근거로 답하는 Q&A다. 답변에는 인용한 노트, 슬라이드, 원본 경로의 배지가 붙고 누르면 근거가 열린다. 대화 기록은 상태 볼륨에 저장된다. Claude 키가 있어야 질문할 수 있다.
 - **설정** (`/settings`): "프로파일"(활성화, 복제, 파일 편집과 검증, 플러그인 확인), "가드레일"(쓰기 정책과 감사 로그), "Git"(볼트 저장소 상태와 push 명령 안내), "Claude·MCP"(모델과 상태, MCP 연결 명령), "환경"(시간대, 감시 방식, 허용 호스트, 네 호스트 폴더, 도구 상태, 테마와 언어) 탭이다. 키와 모델을 바꾸는 입력란은 없다.
 - **명령 팔레트** (macOS ⌘K, 그 밖 Ctrl+K): 화면 이동, 노트 이름 검색과 열기, 열린 노트나 캔버스 저장, 새 노트(빠른 생성), 웹 페이지 클립, 일괄 가져오기(CSV, JSON, BibTeX), 볼트 점검 실행, PPT 폴더 재스캔, 테마와 언어 바꾸기를 한곳에서 한다. 지금 쓸 수 없는 명령은 흐리게 이유와 함께 보인다.
+
+![작업 공간: 왼쪽 파일 트리, 가운데 프로젝트 노트의 편집기와 미리보기(수식과 Mermaid 그림), 오른쪽 백링크, 아웃링크, 관련 슬라이드, 계보 패널](docs/presentation/shots/11-workspace-mermaid.png)
 
 ## Claude와 MCP
 
@@ -360,7 +363,8 @@ uv pip compile backend/requirements-dev.in -c backend/requirements.txt \
 | 1a 백엔드 | `.venv/bin/pytest backend/tests -rs` | 노트 모델과 패처, 정책, `VaultWriter`, Git 스냅샷과 롤백, 색인, 프로파일 검증, 워커, API, MCP. 진짜 `git`, `knap`, 클립 브리지를 쓰고 Claude는 모의 전송이다. 네트워크는 막혀 있다 |
 | 1b 프런트엔드 | `npm --prefix frontend test` | OFM 렌더링, 위키링크, 캔버스 매핑, 표, 편집기, API 클라이언트(vitest, jsdom) |
 | 2 API 종단 | `.venv/bin/pytest e2e -m e2e -rs` | 빌드한 이미지를 compose로 띄워 여섯 시나리오와 패키징 검사를 키 없이 돈다 |
-| 3 화면 스모크 | `.venv/bin/pytest e2e -m ui -rs` | 같은 컨테이너에 헤드리스 Chromium으로 접속해 화면을 확인하고 캡처한다 |
+| 3 화면 스모크 | `.venv/bin/pytest e2e -m ui -rs` | 같은 컨테이너에 헤드리스 Chromium으로 접속해 화면을 확인하고 캡처한다. 브라우저 콘솔 오류와 CSP 위반이 0건이어야 한다 |
+| 4 사람 | [`docs/manual-checklist.md`](docs/manual-checklist.md) | 자동 테스트가 보지 못하는 것(그림의 모양, 읽기 쉬움, 화면의 움직임)을 사람이 샘플 볼트로 처음 띄운 상태에서 순서대로 확인한다. 선택 항목만 API 키가 필요하다 |
 
 - `requires_soffice` 마커가 붙은 테스트는 LibreOffice가 없으면 건너뛴다. `live` 테스트는 `LSB_LIVE_CLAUDE=1`과 키가 있을 때만 실제 Claude API를 부른다.
 - 백엔드에 `/api` 경로를 더하거나 이름을 바꾸면 `PYTHONPATH=. .venv/bin/python -m backend.tests.test_api_route_list`로 `backend/tests/data/api/routes.json`을 다시 만들어 함께 커밋한다.
