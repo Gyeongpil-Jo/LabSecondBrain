@@ -4,7 +4,7 @@
 
 ## 측정 조건
 
-- **앱 저장소**: 브랜치 `step-5-docker`, 커밋 `be9f9cf`(main의 Step 3, Step 4와 마지막 수정 wave 7을 합친 커밋). 잴 때 작업 트리에는 종단 테스트 두 파일(`e2e/test_ui_smoke.py`, `e2e/test_api_05_lineage_canvas.py`)의 수정만 커밋 전이었다. 앱 코드와 이미지에 들어가는 파일은 `be9f9cf` 그대로다. 이 파일과 캡처를 넣은 문서 커밋은 코드를 바꾸지 않는다.
+- **앱 저장소**: 브랜치 `step-5-docker`, 커밋 `be9f9cf`(main의 Step 3, Step 4와 마지막 수정 wave 7을 합친 커밋). 잴 때 작업 트리에는 종단 테스트 두 파일(`e2e/test_ui_smoke.py`, `e2e/test_api_05_lineage_canvas.py`)의 수정만 커밋 전이었다. 앱 코드와 이미지에 들어가는 파일은 `be9f9cf` 그대로다. 이 파일과 캡처를 넣은 문서 커밋은 코드를 바꾸지 않는다. 시간과 크기(N-05~N-11)는 `be9f9cf`에서 잰 값이다. 테스트 수(N-01~N-04)는 모든 브랜치를 합친 최종 커밋 `f7ddb2b`에서 다시 돌려 확인했다(2026-12-07 10:43~11:20: 백엔드 4,689건, 프런트엔드 677건, 종단 65건, 화면 스모크 14건, 이미지 안 4,691건). `be9f9cf`와 `f7ddb2b` 사이에 앱 코드 변경은 없다. 바뀐 것은 테스트 세 파일(백엔드 `test_frontend_index_html.py`, 종단 `e2e/test_ui_smoke.py`와 `e2e/test_api_05_lineage_canvas.py`), CI 설정, 문서다(`git diff --stat be9f9cf f7ddb2b`).
 - **기계**: Apple M2(arm64), macOS 27.2.1, Docker Desktop(엔진 29.9.3), Compose 5.7.0.
 - **날짜**: 2026-12-07(KST) 10:15~10:39. 시각은 표의 "잰 때" 열에 적었다.
 - **조건**: API 키는 비웠다(`ANTHROPIC_API_KEY=`). 컨테이너는 종단 테스트와 같은 방식으로 띄웠다. 프로젝트 `lsb-e2e`, `e2e/compose.env`, 포트 18080, 볼트는 `data/e2e/vault`이고 첫 기동마다 빈 볼트에서 시드를 복사한다.
@@ -20,7 +20,7 @@
 |---|---|---|---|---|---|---|---|
 | — | `{{발표자}}` | 발표자 이름 | 사용자가 정한다 | 재는 값이 아니다 | — | — | 1 |
 | — | `{{날짜}}` | 발표 날짜 | 사용자가 정한다 | 재는 값이 아니다 | — | — | 1 |
-| N-01 | `{{backend_tests}}` | 백엔드 테스트의 통과 수/전체 수 | 4,691건 통과, 실패 0 | 이미지 안: 4,691 passed, 5 skipped / 4,696(건), 420 s. 건너뛴 5건은 실호출 Claude 4건(키 필요)과 대소문자를 구분하는 임시 파일 시스템 1건이다. 호스트(같은 코드, wave 7의 통합 실행): 4,688 passed, 8 skipped. 건너뛴 8건은 실호출 4, 파일 시스템 1, LibreOffice가 필요한 3건이고, 이 3건은 이미지 안에서 통과한다(3 passed, 0 skipped) | M6 | 2026-12-07 10:15~10:31(이미지 안), wave 7(호스트) | 20 |
+| N-01 | `{{backend_tests}}` | 백엔드 테스트의 통과 수/전체 수 | 4,691건 통과, 실패 0 | 이미지 안(최종 커밋 `f7ddb2b`, 마운트 셋): 4,691 passed, 5 skipped / 4,696(건), 417 s. 건너뛴 5건은 실호출 Claude 4건(키 필요)과 대소문자를 구분하는 임시 파일 시스템 1건이다. 호스트(같은 커밋): 4,689 passed, 8 skipped / 4,697(건), 881 s. 건너뛴 8건은 실호출 4, 파일 시스템 1, LibreOffice가 필요한 3건이고, 이 3건은 이미지 안에서 통과한다(3 passed, 0 skipped) | M6 | 2026-12-07 10:43~11:20(`f7ddb2b`) | 20 |
 | N-02 | `{{frontend_tests}}` | 프런트엔드 테스트의 통과 수 | 677건 통과(파일 94개) | 요약 줄 `Test Files 94 passed (94)`, `Tests 677 passed \| 2 expected fail (679)`, 19.5 s. expected fail 2건은 테스트 도구가 경로 목록에 없는 요청을 잡아내는지 보는 `it.fails` 사례다(`src/test/api.test.ts`) | M7 | 2026-12-07 10:16 | 20 |
 | N-03 | `{{e2e_tests}}` | API 종단 테스트의 통과 수 | 65건 모두 통과 | 65 passed / 65(건), 0 skipped, 0 xfail, 85.3 s | M1 | 2026-12-07 10:31~10:32 | 20 |
 | N-03 | `{{ui_tests}}` | 화면 스모크 테스트의 통과 수 | 14건 모두 통과 | 14 passed / 14(건), 0 skipped, 0 xfail, 106.8 s | M2 | 2026-12-07 10:32~10:34 | 20 |
@@ -89,18 +89,19 @@
   docker image ls lab-second-brain-web
   ```
 
-- **M6, 백엔드 테스트(이미지 안)**: dev 이미지 안에서 07 4.1의 세 읽기 전용 마운트와 `--network none`으로 돌렸다. 먼저 LibreOffice가 필요한 테스트만 돌리면 `3 passed, 4693 deselected in 11.23s`다. 전체를 세 마운트로 돌리면 `1 failed, 4690 passed, 5 skipped in 430.11s`였다. 실패한 것은 `test_frontend_index_html.py::test_index_html_has_no_inline_script[frontend/index.html]`이고, 원인은 `FileNotFoundError: '/app/frontend/index.html'`이다. 이 테스트(wave 7에서 추가)는 Vite 원본 `frontend/index.html`을 늘 읽는데, 런타임 이미지에는 빌드 결과 `frontend/dist`만 들어 있다. 앱 결함이 아니라 실행 환경의 차이다. 빌드된 `frontend/dist/index.html` 쪽 사례는 이미지 안에서 통과한다. 원본 파일 하나를 읽기 전용으로 더 마운트하면 `4691 passed, 5 skipped in 420.06s`(종료 코드 0)이고, 표의 값은 이 실행이다. CI의 이미지 안 단계는 `-m requires_soffice`만 돌리므로 이 차이의 영향을 받지 않는다.
+- **M6, 백엔드 테스트(이미지 안)**: dev 이미지 안에서 07 4.1의 세 읽기 전용 마운트와 `--network none`으로 돌렸다. 표의 값은 최종 커밋 `f7ddb2b`로 다시 만든 이미지에서 잰 것이다: `4691 passed, 5 skipped in 416.51s`(종료 코드 0). LibreOffice가 필요한 테스트만 돌리면 `3 passed, 4693 deselected in 11.24s`다.
 
   ```bash
   docker run --rm --network none \
     -v "$PWD/sample_raw_data:/app/sample_raw_data:ro" \
     -v "$PWD/sample_ppt_watch:/app/sample_ppt_watch:ro" \
     -v "$PWD/env.example:/app/env.example:ro" \
-    -v "$PWD/frontend/index.html:/app/frontend/index.html:ro" \
     lab-second-brain-web:dev pytest backend/tests -p no:cacheprovider -q -rs
   ```
 
-  호스트 값(4,688 passed, 8 skipped, 906.82 s)은 같은 코드에서 마지막 수정 wave 7이 `.venv/bin/pytest backend/tests -rs -q -p no:cacheprovider`로 잰 것이다(`.research/spec-review/wave-7.md`). 이번 실행에서 호스트 전체 테스트는 다시 돌리지 않았다.
+  경과: 커밋 `be9f9cf`에서는 같은 명령이 `1 failed, 4690 passed, 5 skipped in 430.11s`였다. 실패한 것은 `test_frontend_index_html.py::test_index_html_has_no_inline_script[frontend/index.html]`이고 원인은 `FileNotFoundError: '/app/frontend/index.html'`이다. 이 테스트(wave 7에서 추가)가 Vite 원본 `frontend/index.html`을 늘 읽었는데, 런타임 이미지에는 빌드 결과 `frontend/dist`만 들어 있다. 앱 결함이 아니라 테스트가 실행 환경을 가정한 것이다. 그때는 원본 파일을 네 번째로 마운트해 `4691 passed, 5 skipped in 420.06s`를 얻었다. 그 뒤 커밋 `1452295`가 테스트를 "원본과 빌드 중 있는 쪽을 모두 검사하고, 둘 다 없을 때만 실패"로 고쳤으므로 지금은 마운트 셋으로 통과한다. 이미지 안에서는 원본 쪽 사례 하나가 빠지고 존재 확인 테스트 하나가 늘어 통과 수가 4,691로 같다.
+
+  호스트 값(`4689 passed, 8 skipped in 880.95s`)은 같은 커밋 `f7ddb2b`에서 `.venv/bin/pytest backend/tests -rs -q -p no:cacheprovider`로 잰 것이다. wave 7 때의 4,688건에서 존재 확인 테스트 하나가 늘었다.
 
 - **M7, 프런트엔드 테스트**: 프런트엔드 패키지가 설치된 `step-4-frontend` 작업 트리에서 돌렸다. 그 트리의 커밋 `08d8efb`와 `be9f9cf`는 `frontend/`와 `backend/`에 차이가 없다(`git diff --stat 08d8efb be9f9cf -- frontend backend`가 비어 있다). 종료 코드 0, 21 s.
 
