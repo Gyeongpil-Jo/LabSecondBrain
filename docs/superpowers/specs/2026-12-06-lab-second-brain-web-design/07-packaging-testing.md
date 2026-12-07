@@ -444,7 +444,7 @@ volumes:
 
 ### 6.3 샘플 데이터 계약
 
-샘플 데이터는 두 세트다(D-33). 기본 세트 `md`는 실제 단백질 MD 데이터로 만든 새 사용자의 첫 화면이고, `tbg` 세트는 회귀 테스트의 입력이다. 세트는 `SEED_SAMPLE_SET`과 2장의 기본값 넷이 고른다. 식별자와 파일 이름은 `01`의 규칙을 따르고, 아래 수는 `test_sample_data.py`가 검사한다. (검토 필요)
+샘플 데이터는 두 세트다(D-33). 기본 세트 `md`는 실제 단백질 MD 데이터로 만든 새 사용자의 첫 화면이고, `tbg` 세트는 회귀 테스트의 입력이다. 세트는 `SEED_SAMPLE_SET`과 2장의 기본값 넷이 고른다. 식별자와 파일 이름은 `01`의 규칙을 따르고, 아래 수는 `tbg`는 `test_sample_data.py`, `md`는 `test_sample_data_md.py`가 검사한다. (검토 필요)
 
 | 세트 | 시드 폴더 | 원본 폴더 | PPT 폴더 | 처음 활성 프로파일 | 쓰는 곳 |
 |---|---|---|---|---|---|
@@ -455,7 +455,7 @@ volumes:
 
 **데이터 출처와 라이선스.** 원본은 Zenodo 레코드 [10.5281/zenodo.7533587](https://doi.org/10.5281/zenodo.7533587)(만든 사람 Matti Javanainen, Tommi Kajander)이고 라이선스는 CC BY 4.0이다. 계와 결과는 Chernyaeva et al., "Reduced binding of apoE4 to complement factor H promotes amyloid-beta oligomerization and neuroinflammation", *EMBO Reports* 24(7): e56467 (2023), doi:10.15252/embr.202256467에 실렸다. CC BY 4.0은 복제, 재배포, 가공을 허용하는 대신 저작자, 출처, 라이선스, 그리고 원본을 바꿨다는 사실을 적도록 요구한다. 그래서 이 데이터를 담는 곳(가공한 CSV가 있는 `sample_raw_data_md/`, 시드의 문헌 노트, README의 라이선스 절)에 위 레코드, 만든 사람, 라이선스 이름과 링크, "원본 `.edr`과 궤적에서 열을 뽑아 반올림한 가공본"이라는 문장을 적는다. 앱 코드의 MIT 라이선스는 이 데이터에 적용되지 않는다.
 
-**계와 실행 조건.** apoE2(1–165)와 보체 인자 H의 CCP5–7 도메인의 복합체이고, HADDOCK 도킹 모델의 cluster 5 structure 4(논문에서 가장 안정한 모델)에서 시작한다. TIP3P 물 약 55,000개, Cl⁻ 반대 이온 3개, 추가 염은 없다. GROMACS 2021, NPT 298 K(Nose–Hoover, τ 1 ps), 1 bar(Parrinello–Rahman, τ 5 ps), 시간 간격 2 fs, 수소 결합 LINCS 제약, PME, 250 ns이고 에너지는 100 ps마다 기록했다(2,501 프레임). 런은 역장만 다른 둘이다: `c36_clust5_4`(CHARMM36m), `ff14sb_clust5_4`(Amber ff14SB).
+**계와 실행 조건.** apoE2(모델에 든 잔기는 성숙 번호 23–162, 140 잔기)와 보체 인자 H의 CCP5–7 도메인(186 잔기)의 복합체이고, HADDOCK 도킹 모델의 cluster 5 structure 4(논문에서 가장 안정한 모델)에서 시작한다. TIP3P 물 약 55,000개, Cl⁻ 반대 이온 3개, 추가 염은 없다. GROMACS 2021, NPT 298 K(Nose–Hoover, τ 1 ps), 1 bar(Parrinello–Rahman, τ 5 ps), 시간 간격 2 fs, 수소 결합 LINCS 제약, PME, 250 ns이고 에너지는 100 ps마다 기록했다(2,501 프레임). `.mdp`의 `nsteps`는 500 ns에 해당하지만 공개된 파일은 250 ns까지라, 입력 노트의 `n_steps`는 125,000,000이다. 런은 역장만 다른 둘이다: `c36_clust5_4`(CHARMM36m), `ff14sb_clust5_4`(Amber ff14SB).
 
 **쓰는 원본 파일.** 받는 주소는 `https://zenodo.org/api/records/7533587/files/<이름>/content`다.
 
@@ -485,15 +485,17 @@ volumes:
 | `rmsd_fh_fit_apoe_nm` | nm | apoE2 골격을 맞춘 뒤의 FH5–7 골격 RMSD(논문의 지표) |
 | `rg_nm` | nm | 단백질의 회전 반경 |
 
-`trajectory_summary`(`01` 10장)가 이 CSV를 읽는다. MD 런 노트의 `observable`은 `potential_kJmol`이고, 새 출력 여덟 개의 열 이름은 플러그인 `params`의 `*_column`이 정한다. `rmsd_fh_fit_apoe_nm`은 출력 필드가 없고 사람이 분석 노트에서 쓴다.
+`trajectory_summary`(`01` 10장)가 이 CSV를 읽는다. MD 런 노트의 `observable`은 `potential_kJmol`이다(골격 RMSD를 관측량으로 두면 두 런 모두 품질이 `check`라서, 구조의 수렴은 분석 노트가 따로 본다). 새 출력 여덟 개의 열 이름은 플러그인 `params`의 `*_column`이 정한다. `rmsd_fh_fit_apoe_nm`은 출력 필드가 없고 사람이 분석 노트에서 쓴다.
 
 | 위치 | 반드시 있는 것 | 쓰는 곳 |
 |---|---|---|
-| `sample_vault_md/`의 `computational-sim` 노트 | 코드베이스 1(`CODE-gromacs`), 프로토콜 1(`SPR-npt298-v1`), 시스템 2(`SYS-001` CHARMM36m, `SYS-002` ff14SB), 입력 2(`INP-261110-01`, `INP-261110-02`), 런 2(`kind: md`, `observable: potential_kJmol`. `SIM-261112-01`은 c36 런이고 플러그인이 CSV에서 계산한 값을 담은 `processed`, `SIM-261112-02`는 ff14SB 런이고 `raw`라서 첫 기동 뒤 자동으로 분석된다), 분석 1(`SAN-261115-01`, 두 역장의 비교). `status: raw`는 `SIM-261112-02`뿐이다 | 첫 화면, 계보 보기, 자동 분석 |
-| `sample_vault_md/`의 공통 엔티티(D-06) | 프로젝트 허브 1(`apoE2–FH 복합체 안정성`), 문헌 2(`literature_import` `@chernyaeva2023apoe.import`, 사람이 쓴 `literature` `@chernyaeva2023apoe`. 둘 다 위 출처와 라이선스를 적는다), 개념 4(`RMSD`, `Radius of gyration`, `Heat capacity from fluctuations`, `Isothermal compressibility`) | 첫 화면 |
+| `sample_vault_md/`의 `computational-sim` 노트 | 코드베이스 1(`CODE-gromacs`), 프로토콜 1(`SPR-npt298-v1`), 시스템 2(`SYS-001` CHARMM36m, `SYS-002` ff14SB), 입력 2(`INP-261110-01`, `INP-261110-02`), 런 2(`kind: md`, `observable: potential_kJmol`. `SIM-261112-01`은 c36 런이고 플러그인이 CSV에서 계산한 값을 담은 `processed`, `SIM-261112-02`는 ff14SB 런이고 `raw`라서 첫 기동 뒤 자동으로 분석된다), 분석 1(`SAN-261115-01`, 두 역장의 비교. 측정값 표와 작성자의 해석을 나눠 적는다). `status: raw`는 `SIM-261112-02`뿐이다. `{dashboards}`에 이 여섯 타입 노트 아홉 개의 계보 캔버스 `Simulation lineage.canvas` 1개 | 첫 화면, 계보 보기, 자동 분석 |
+| `sample_vault_md/`의 공통 엔티티(D-06) | 프로젝트 허브 1(`apoE2–FH 복합체 안정성`), 문헌 2(`literature_import` `@chernyaeva2023apoe.import`는 BibTeX 가져오기가 만든 그대로라 논문의 DOI와 URL을 담는다. 사람이 쓴 `literature` `@chernyaeva2023apoe`가 위 데이터 레코드, 만든 사람, 라이선스, 가공 사실을 적는다), 개념 4(`RMSD`, `Radius of gyration`, `Heat capacity from fluctuations`, `Isothermal compressibility`) | 첫 화면 |
 | `sample_raw_data_md/apoe-fh/` | 위 형식의 런 CSV 2개. 원본 경로 필드가 채워진 모든 `md` 시드 노트의 경로에 파일이 있다. `status: raw`인 런의 CSV는 품질이 `ok`로 나온다 | 자동 분석 |
 | `sample_ppt_watch_md/apoE-FH/LabMeeting-261118.pptx` | 슬라이드 6장이고 역할과 순서는 `tbg` 덱과 같다: 시스템 ID 하나(`SYS-001`. 덱 전체에서 유일한 대상 후보다)와 개념 노트의 `[[RMSD]]`를 적은 개요 슬라이드, `@chernyaeva2023apoe.import`의 `title`(논문 제목 전체)을 그대로 적은 슬라이드, 숨김 슬라이드, 한글 본문과 한글 발표자 노트가 있는 슬라이드, 시드 후보의 근거 문장이 있는 슬라이드, 어떤 노트와도 무관한 일정 슬라이드. 프로젝트 폴더 이름은 `apoE-FH`다 | PPT 수집, 지식 연결 |
 | `sample_vault_md/`의 `{ppt_review}` | 위 덱의 근거 문장 슬라이드와 개념 노트 `Isothermal compressibility`를 잇는 대기 후보 1개. 필드와 스탬프는 `tbg`의 시드 후보와 같은 규칙이다(아래 표) | 승인 화면 |
+
+`md` 시드에서 앱 코드가 만드는 세 파일은 `python -m sample_ppt_watch_md.make_seed_notes`가 앱의 함수로 다시 쓴다: 문헌 가져오기 노트(빈 임시 볼트에 BibTeX를 `BatchImportService`로 가져온 결과, `api:templates.batch` 스탬프), `processed` 런의 출력 필드(플러그인 실행과 측정 분석기의 `build_patch`), 계보 캔버스(`build_lineage_canvas`, `POST /api/canvas/export-lineage`와 같은 결과). 덱과 시드 후보는 `python -m sample_ppt_watch_md.make_sample_deck`(`tbg` 스크립트의 슬라이드 함수를 가져다 쓴다)가 만든다. `test_sample_data_md.py`가 이 넷을 다시 계산해 바이트로 비교하고 앱의 볼트 점검이 분석 대기 1, 미검토 후보 1 말고 아무것도 찾지 않는지 보며, `test_seed_first_tick_md.py`가 `md` 세트로 띄운 앱의 첫 틱(덱 가져오기와 Track A 링크 둘, `SIM-261112-02`의 분석, 점검 보고서, 대기 후보, 볼트 밖 파일 불변)을 본다.
 
 #### `tbg` 세트(회귀 테스트)
 
@@ -755,3 +757,4 @@ obsidian-headless는 `develop.md`가 통합 대상으로 들었지만 위 이유
 | 5.2, 5.4, 6.1, 6.2 P10, 8(테스트의 세트 고정) | 백엔드 `app_environ()`, `e2e/compose.env`, CI의 이미지 안 테스트가 `tbg` 세트의 네 값을 명시적으로 고정하고, 여섯 시나리오가 `tbg`로 돈다고 적었다. P10은 두 시드 폴더를 본다 | 기본값이 `md`로 바뀌어도 기존 테스트의 입력이 바뀌지 않게 했다. `backend/tests/conftest.py`, `e2e/compose.env`, `.github/workflows/ci.yml` |
 | 6.3 샘플 데이터 계약 | 두 세트의 표와 `md` 세트의 계약(Zenodo 레코드 10.5281/zenodo.7533587, CC BY 4.0과 출처 표기 의무, 계와 실행 조건, 쓰는 원본 파일과 MD5, 런 CSV의 열, 시드 노트, 덱, 시드 후보)을 새로 넣고 기존 내용을 `tbg` 세트 절로 옮겼다. 스탬프, 시드에 넣지 않는 노트, 후보 계산 항목은 두 세트에 적용된다고 적었다 | 개요 D-33 |
 | 9.1 README | 3분 시작이 `md` 세트로 뜬다는 안내와 해 볼 일, `tbg`로 띄우는 값, 라이선스 절의 CC BY 4.0 표기를 적었다 | `md` 데이터의 라이선스가 출처 표기를 요구한다(6.3) |
+| 6.3 `md` 세트 | apoE2 잔기를 모델에 든 23–162로 고치고, `n_steps`(250 ns), 관측량을 `potential_kJmol`로 둔 이유, 계보 캔버스 1개, 문헌 가져오기 노트는 BibTeX 가져오기 그대로라 DOI·URL만 담고 라이선스는 사람이 쓴 문헌 노트에 적는다는 점, 앱 코드로 만드는 시드 파일과 그 생성 모듈(`sample_ppt_watch_md/make_seed_notes.py`, `make_sample_deck.py`)과 두 테스트 파일을 적었다 | 원자료의 PDB와 `SOURCE.md`가 23–162이고, 골격 RMSD로는 두 런 모두 품질 `check`였으며, 기계 소유 노트의 본문을 손으로 고치면 스탬프가 깨진다 |
