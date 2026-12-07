@@ -11,7 +11,7 @@ import type {
   RenderResult,
   TemplatesInfo,
 } from '@/api/types'
-import { QuickCaptureModal } from '@/components/capture/QuickCaptureModal'
+import { PREVIEW_DELAY_MS, QuickCaptureModal } from '@/components/capture/QuickCaptureModal'
 import { createTestQueryClient, renderWithProviders, seedShell } from '@/components/shell/testing'
 import { getUi, initUi } from '@/lib/store'
 import { envelope, json, mockApi, type RecordedRequest } from '@/test/api'
@@ -92,6 +92,26 @@ const SET_STATUS: FormSchema = {
   ],
 }
 
+const MEASUREMENT: FormSchema = {
+  form: { kind: 'entity', id: 'measurement' },
+  action: 'create',
+  entity: 'measurement',
+  title: { ko: '측정', en: 'Measurement' },
+  name_input: null,
+  target: null,
+  fields: [
+    field({
+      key: 'technique',
+      type: 'enum',
+      widget: 'select',
+      name_token: true,
+      required: true,
+      values: [{ value: 'Raman', label: { ko: 'Raman', en: 'Raman' } }],
+    }),
+    field({ key: 'operator' }),
+  ],
+}
+
 const TEMPLATES: TemplatesInfo = {
   profile_id: 'device-lineage-eln',
   entities: [
@@ -156,6 +176,7 @@ function formRoute(req: RecordedRequest) {
   if (id === 'new_run') return json(NEW_RUN)
   if (id === 'sample') return json(SAMPLE)
   if (id === 'set_device_status') return json(SET_STATUS)
+  if (id === 'measurement') return json(MEASUREMENT)
   return envelope(404, 'form_not_found')
 }
 
@@ -178,6 +199,14 @@ function renderModal(props: Parameters<typeof QuickCaptureModal>[0], path = '/')
 function previewBodies(api: ReturnType<typeof mockApi>): RenderRequest[] {
   return api.calls('POST /api/templates/preview').map((req) => req.body as RenderRequest)
 }
+
+/** Longer than the preview delay, so a debounced request would have gone out. */
+function previewDelayPassed(): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, PREVIEW_DELAY_MS * 2))
+}
+
+const RAMAN_PREVIEW = preview({ name: 'Raman-261206-01', path: '20_Measurements/Raman/Raman-261206-01.md' })
+const NAME_TOKEN_HINT = 'Fill in the note name and the fields marked as part of it.'
 
 beforeEach(() => {
   localStorage.clear()
@@ -269,6 +298,7 @@ describe('QuickCaptureModal', () => {
       ),
     })
     renderModal({ form: { kind: 'entity', id: 'sample' }, onClose: () => {} })
+    await userEvent.type(await screen.findByLabelText(/노트 이름/), 'S-1')
     const warning = await screen.findByText(
       '1행 8열: 템플릿 필터가 값을 읽지 못해 입력한 그대로 두었습니다.',
       undefined,
@@ -282,6 +312,37 @@ describe('QuickCaptureModal', () => {
     setup()
     renderModal({ form: { kind: 'entity', id: 'sample' }, onClose: () => {} })
     await screen.findByLabelText(/Note name/)
+    expect(screen.getByRole('button', { name: 'Create' })).toBeDisabled()
+  })
+
+  it('test_quick_capture_empty_name_token_sends_no_preview_until_filled', async () => {
+    const api = setup({ 'POST /api/templates/preview': json(RAMAN_PREVIEW) })
+    renderModal({ form: { kind: 'entity', id: 'measurement' }, onClose: () => {} })
+    const technique = await screen.findByLabelText(/^technique/)
+    await previewDelayPassed()
+    expect(api.calls('POST /api/templates/preview')).toHaveLength(0)
+    expect(screen.getByText(NAME_TOKEN_HINT)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Create' })).toBeDisabled()
+
+    await userEvent.selectOptions(technique, 'Raman')
+    expect(await screen.findByText(RAMAN_PREVIEW.path, undefined, WAIT)).toBeInTheDocument()
+    expect(previewBodies(api)).toEqual([{ form: MEASUREMENT.form, values: { technique: 'Raman', operator: '' } }])
+    expect(screen.queryByText(NAME_TOKEN_HINT)).toBeNull()
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Create' })).toBeEnabled(), WAIT)
+  })
+
+  it('test_quick_capture_name_token_emptied_again_sends_no_preview_and_hides_the_old_one', async () => {
+    const api = setup({ 'POST /api/templates/preview': json(RAMAN_PREVIEW) })
+    renderModal({ form: { kind: 'entity', id: 'measurement' }, onClose: () => {} })
+    const technique = await screen.findByLabelText(/^technique/)
+    await userEvent.selectOptions(technique, 'Raman')
+    expect(await screen.findByText(RAMAN_PREVIEW.path, undefined, WAIT)).toBeInTheDocument()
+
+    await userEvent.selectOptions(technique, '')
+    await previewDelayPassed()
+    expect(previewBodies(api).map((body) => body.values.technique)).toEqual(['Raman'])
+    expect(screen.queryByText(RAMAN_PREVIEW.path)).toBeNull()
+    expect(screen.getByText(NAME_TOKEN_HINT)).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Create' })).toBeDisabled()
   })
 
@@ -329,6 +390,7 @@ describe('QuickCaptureModal', () => {
   it('test_quick_capture_form_code_attaches_to_details_field', async () => {
     setup({ 'POST /api/templates/preview': envelope(422, 'unknown_link_target', { details: { field: 'operator' } }) })
     renderModal({ form: { kind: 'entity', id: 'sample' }, onClose: () => {} })
+    await userEvent.type(await screen.findByLabelText(/Note name/), 'S-1')
     const message = await screen.findByText('The linked note does not exist or has the wrong type.', undefined, WAIT)
     expect(message.closest('[data-field]')?.getAttribute('data-field')).toBe('operator')
   })

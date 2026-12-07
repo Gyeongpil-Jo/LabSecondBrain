@@ -615,6 +615,13 @@ class PptWatcher(BaseWorker):
             ),
         )
 
+    def _remember_good(
+        self, deck: DeckFile, source_sha256: str, content: str, outcome: str
+    ) -> None:
+        """The deck ends in a good state, so its ``ppt_failed`` is gone (03 4.6)."""
+        self._remember(deck, source_sha256, content, outcome)
+        self._resolve_failed(deck.source_path)
+
     # --- notifications --------------------------------------------------------------
 
     def _notify(
@@ -797,7 +804,9 @@ class _ImportRun:
             return self.w._fail(self.deck, source_sha256, error.code)
         if existing is not None and existing.content_hash == content:
             if not self._should_rerender(existing):
-                self.w._remember(self.deck, source_sha256, content, OUTCOME_UNCHANGED)
+                self.w._remember_good(
+                    self.deck, source_sha256, content, OUTCOME_UNCHANGED
+                )
                 return import_result(
                     OUTCOME_UNCHANGED,
                     path=existing.path,
@@ -839,7 +848,7 @@ class _ImportRun:
         )
         retry_render = self.forced and self._should_rerender(existing)
         if existing.source_sha256 == source_sha256 and not retry_render:
-            self.w._remember(
+            self.w._remember_good(
                 self.deck, source_sha256, existing.content_hash, OUTCOME_UNCHANGED
             )
             return unchanged
@@ -1023,10 +1032,9 @@ class _ImportRun:
         written: bool,
     ) -> None:
         outcome = OUTCOME_IMPORTED if written else OUTCOME_UNCHANGED
-        self.w._remember(
+        self.w._remember_good(
             self.deck, prepared.source_sha256, prepared.content_hash, outcome
         )
-        self.w._resolve_failed(prepared.deck.source_path)
         render = prepared.render
         if render.failed:
             self.w._notify(

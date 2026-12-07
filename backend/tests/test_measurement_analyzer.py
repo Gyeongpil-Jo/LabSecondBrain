@@ -12,6 +12,7 @@ import hashlib
 import json
 import math
 import os
+import re
 import sys
 import textwrap
 from collections.abc import Callable, Iterator, Mapping
@@ -921,6 +922,88 @@ def test_profile_switch_changes_scan_target(app_ctx: AppContext) -> None:
 
     assert before == [RAMAN_01, RAMAN_02]
     assert after == [GATE_SWEEP]
+
+
+NO_ANALYSIS_ID: Final = "no-analysis"
+ANALYSIS_BLOCKS: Final = re.compile(
+    r"^analysis:\n.*?(?=^ppt_target_entities:)", re.S | re.M
+)
+
+
+@pytest.fixture
+def no_analysis_profile(app_ctx: AppContext) -> str:
+    """A trusted clone of ``evidence-lab`` without ``analysis`` and its plugins."""
+    registry = app_ctx.registry
+    report = registry.clone("evidence-lab", NO_ANALYSIS_ID)
+    profile_file = Path(report.dir) / "profile.yaml"
+    text = profile_file.read_text(encoding="utf-8")
+    stripped, count = ANALYSIS_BLOCKS.subn("", text)
+    assert count == 1
+    profile_file.write_text(stripped, encoding="utf-8")
+    registry.reload()
+    registry.confirm_trust(NO_ANALYSIS_ID, registry.trust_status(NO_ANALYSIS_ID).files)
+    assert registry.get(NO_ANALYSIS_ID).analysis is None
+    return NO_ANALYSIS_ID
+
+
+def raise_analyzer_notifications(
+    app_ctx: AppContext, notifier: NotificationService
+) -> MeasurementAnalyzer:
+    """A confirmation, a failure, an untrusted plugin and one row of another worker."""
+    edit_note(app_ctx, RAMAN_01, RAW_LINE, "raw_path:")
+    analyzer = MeasurementAnalyzer(
+        app_ctx, launcher=FakeLauncher(None, returncode=EXIT_FAILED)
+    )
+    scan(analyzer)
+    analyzer.analyze(RAMAN_02, origin=WriteOrigin.AGENT, job_id="fail")
+    notifier.notify("plugin_untrusted", {"profile_id": "evidence-lab"}, "plugin-hashes")
+    notifier.notify("audit_ready", {"path": "audit.md", "date": "2026-12-07"}, "audit")
+    assert sorted(open_notifications(notifier), key=str) == sorted(
+        [
+            ("analysis_needs_path", RAMAN_01),
+            ("analysis_failed", RAMAN_02),
+            ("plugin_untrusted", None),
+            ("audit_ready", None),
+        ],
+        key=str,
+    )
+    return analyzer
+
+
+def test_switch_to_profile_without_analysis_resolves_analyzer_notifications(
+    app_ctx: AppContext, notifier: NotificationService, no_analysis_profile: str
+) -> None:
+    analyzer = raise_analyzer_notifications(app_ctx, notifier)
+
+    switch_profile(app_ctx, no_analysis_profile)
+    analyzer.on_profile_changed(no_analysis_profile)
+
+    assert open_notifications(notifier) == [("audit_ready", None)]
+
+
+def test_no_active_profile_resolves_analyzer_notifications(
+    app_ctx: AppContext,
+    notifier: NotificationService,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    analyzer = raise_analyzer_notifications(app_ctx, notifier)
+    monkeypatch.setattr(app_ctx.registry, "active_id", lambda: None)
+
+    analyzer.on_profile_changed(None)
+
+    assert open_notifications(notifier) == [("audit_ready", None)]
+
+
+def test_switch_to_profile_with_analysis_leaves_analyzer_notifications_open(
+    app_ctx: AppContext, notifier: NotificationService
+) -> None:
+    analyzer = raise_analyzer_notifications(app_ctx, notifier)
+    before = open_notifications(notifier)
+
+    switch_profile(app_ctx, "device-lineage-eln")
+    analyzer.on_profile_changed("device-lineage-eln")
+
+    assert open_notifications(notifier) == before
 
 
 # --- guardrails on measurement frontmatter (02 3.2) ---------------------------------

@@ -1,4 +1,4 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { hashKey, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { keys } from '@/api/keys'
 import { previewRollback, rollbackBatch } from '@/api/git'
 import type { RollbackConflictReason, RollbackResult, RollbackSkipReason } from '@/api/types'
@@ -78,17 +78,21 @@ export function RollbackDialog({ batchId, onClose }: { batchId: string; onClose:
   const t = useT()
   const client = useQueryClient()
   const gate = useFeatureGates().write
-  const preview = useQuery({
-    queryKey: keys.rollbackPreview(batchId),
-    queryFn: ({ signal }) => previewRollback(batchId, signal),
-    staleTime: 0,
-  })
+  const previewKey = keys.rollbackPreview(batchId)
   const rollback = useMutation({
     mutationFn: () => rollbackBatch(batchId),
     onSuccess: () => {
-      void client.invalidateQueries({ queryKey: ['git'] })
+      // The used preview would answer 409 rollback_not_applicable now; the result replaces it.
+      const previewHash = hashKey(previewKey)
+      void client.invalidateQueries({ queryKey: ['git'], predicate: (query) => query.queryHash !== previewHash })
       void client.invalidateQueries({ queryKey: ['jobs'] })
     },
+  })
+  const preview = useQuery({
+    queryKey: previewKey,
+    queryFn: ({ signal }) => previewRollback(batchId, signal),
+    staleTime: 0,
+    enabled: !rollback.isPending && !rollback.isSuccess,
   })
   const result = rollback.data
   const nothing = preview.data !== undefined && preview.data.reverted.length === 0
