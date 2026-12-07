@@ -1,10 +1,10 @@
 # Lab Second Brain Web
 
 연구 노트를 브라우저에서 쓰고 찾고 잇는 로컬 웹 앱이다. 노트는 Obsidian과 호환되는 볼트(Markdown, 평면 YAML, `.canvas`)에 그대로 저장되고, 앱은 내 컴퓨터의 `http://localhost:8080` 한 곳에서만 열린다.
-측정과 시뮬레이션 원본 데이터 분석, 발표자료(PPT)의 근거 연결 검토, 시료·소자·시뮬레이션의 계보 보기, 교차 질의 표, 근거를 인용하는 Q&A를 한 화면 묶음에서 한다. 연구 분야마다 다른 노트 유형, 폴더, 템플릿, 분석 코드는 교체할 수 있는 프로파일 팩으로 나뉘어 있다.
+측정과 시뮬레이션 원본 데이터 분석, 발표자료(PPT)의 근거 연결 검토, 노트 사이의 계보(예: 계 → 입력 → 런 → 분석) 보기, 교차 질의 표, 근거를 인용하는 Q&A를 한 화면 묶음에서 한다. 연구 분야마다 다른 노트 유형, 폴더, 템플릿, 분석 코드는 교체할 수 있는 프로파일 팩으로 나뉘어 있다.
 자동으로 쓰는 모든 변경은 볼트의 Git 커밋으로 남고, 배치 하나씩 미리 보고 되돌릴 수 있다.
 
-![개요 화면: 샘플 볼트로 처음 띄운 뒤의 점검 요약 카드(분석 대기, 품질 확인, 승인 대기, 계보 경고 등), 볼트 점검 실행과 PPT 폴더 재스캔 버튼, 자동 작업이 남긴 Git 스냅샷 목록과 행마다의 롤백 버튼, 주간 점검 보고서와 열린 알림. 회귀 테스트용 그래핀 샘플(tbg)로 찍은 화면이다](docs/presentation/shots/01-overview.png)
+![개요 화면: 샘플 볼트로 처음 띄운 뒤의 점검 요약 카드(분석 대기, 품질 확인, 승인 대기, 계보 경고 등), 볼트 점검 실행과 PPT 폴더 재스캔 버튼, 자동 작업이 남긴 Git 스냅샷 목록과 행마다의 롤백 버튼, 주간 점검 보고서와 열린 알림. 예전 버전의 샘플(그래핀)로 찍은 화면이라 카드의 수와 노트 이름은 지금 샘플과 다르다](docs/presentation/shots/01-overview.png)
 
 문서: 설계 개요 [`docs/superpowers/specs/2026-12-06-lab-second-brain-web-design.md`](docs/superpowers/specs/2026-12-06-lab-second-brain-web-design.md)와 같은 이름의 폴더(01~07), 요구 사항 원문 [`docs/requirements/develop.md`](docs/requirements/develop.md), 스키마 기준 [`docs/requirements/schema.md`](docs/requirements/schema.md).
 
@@ -38,14 +38,14 @@ docker compose up -d --build
 
 브라우저에서 `http://localhost:8080`을 연다.
 
-- `.env`는 Git이 무시하는 파일이다. 기본값 그대로 두면 `./data/vault`가 볼트가 되고, 빈 폴더이므로 첫 기동 때 기본 샘플 세트 `md`의 볼트(`sample_vault_md/`)가 복사되며 처음 활성 프로파일은 "계산 시뮬레이션"(`computational-sim`)이다. 원본 데이터와 PPT 감시 폴더는 저장소의 `sample_raw_data_md/`, `sample_ppt_watch_md/`를 읽기 전용으로 쓴다.
+- `.env`는 Git이 무시하는 파일이다. 기본값 그대로 두면 `./data/vault`가 볼트가 되고, 빈 폴더이므로 첫 기동 때 샘플 볼트(`sample_vault/`)가 복사되며 처음 활성 프로파일은 "계산 시뮬레이션"(`computational-sim`)이다. 원본 데이터와 PPT 감시 폴더는 저장소의 `sample_raw_data/`, `sample_ppt_watch/`를 읽기 전용으로 쓴다.
 - Linux에서 `id -u`, `id -g`가 1000이 아니면 `docker compose up` 전에 `.env`의 `PUID`, `PGID`를 그 값으로 고친다. 컨테이너가 볼트에 만드는 파일의 소유자가 이 값이다.
-- 첫 기동 뒤 몇 초 안에 샘플 덱 `sample_ppt_watch_md/apoE-FH/LabMeeting-261118.pptx`의 가져오기, 지식 연결, 주간 점검 보고서가 자동으로 만들어지고, 1분쯤 뒤 `status: raw`인 런 `SIM-261112-02`가 자동으로 분석된다. 런이 1분쯤 늦는 것은 분석기가 방금 바뀐 노트(10초 이내)를 다음 틱(60초 주기)으로 미루기 때문이다.
+- 첫 기동 뒤 몇 초 안에 샘플 덱 `sample_ppt_watch/apoE-FH/LabMeeting-261118.pptx`의 가져오기, 지식 연결, 주간 점검 보고서가 자동으로 만들어지고, 1분쯤 뒤 `status: raw`인 런 `SIM-261112-02`가 자동으로 분석된다. 런이 1분쯤 늦는 것은 분석기가 방금 바뀐 노트(10초 이내)를 다음 틱(60초 주기)으로 미루기 때문이다.
 - 멈출 때는 `docker compose down`이다. 볼트와 상태 볼륨은 그대로 남는다.
 
-### 기본 샘플 `md`: apoE2–FH 단백질 복합체의 MD
+### 샘플: apoE2–FH 단백질 복합체의 MD
 
-기본 샘플은 실제로 공개된 단백질 분자동역학 데이터다. apoE2와 보체 인자 H(FH) CCP5–7의 도킹 모델(HADDOCK cluster 5 structure 4)을 GROMACS 2021로 NPT 298 K, 1 bar에서 250 ns 돌린 런 두 개이고, 두 런은 같은 시작 구조에서 역장만 다르다(CHARMM36m, Amber ff14SB). 원자료는 Zenodo 레코드 7533587(CC BY 4.0)이고 출처와 가공 내용은 [샘플 데이터의 라이선스](#샘플-데이터의-라이선스)에 있다.
+샘플은 하나이고 실제로 공개된 단백질 분자동역학 데이터다. apoE2와 보체 인자 H(FH) CCP5–7의 도킹 모델(HADDOCK cluster 5 structure 4)을 GROMACS 2021로 NPT 298 K, 1 bar에서 250 ns 돌린 런 두 개이고, 두 런은 같은 시작 구조에서 역장만 다르다(CHARMM36m, Amber ff14SB). 원자료는 Zenodo 레코드 7533587(CC BY 4.0)이고 출처와 가공 내용은 [샘플 데이터의 라이선스](#샘플-데이터의-라이선스)에 있다.
 
 | 노트 | 내용 |
 |---|---|
@@ -68,16 +68,16 @@ docker compose up -d --build
 - `SIM-261112-02`를 분석 플러그인 `trajectory_summary`로 분석해 관측량(퍼텐셜 에너지)의 평균·표준편차·드리프트·블록 표준오차와 평형 시점, 평균 온도·압력·밀도, 보존 에너지 드리프트, 평균 골격 RMSD와 회전 반경, 엔탈피 요동에서 계산한 정압 열용량(`heat_capacity`, Cp = Var(H)/(R T²))과 부피 요동에서 계산한 등온 압축률(`compressibility`, κ_T = Var(V)/(k_B T ⟨V⟩))을 채우고, 시간에 따른 관측량과 블록 평균을 그린 퀵룩 플롯을 `_attachments/Analysis_Plots/`에 쓴다.
 - 주간 점검 보고서를 쓴다. 개요 화면에서 "분석 대기"가 0, "승인 대기"가 1이면 첫 작업이 끝난 것이다.
 
-Apple Silicon(arm64, CPU 8개), Docker Desktop 29.9.3, Compose v5.7.0에서 잰 값은 다음과 같다. 첫 빌드는 기반 이미지와 Debian 패키지(LibreOffice와 한글 글꼴 포함 184 MB), npm과 PyPI 패키지까지 모두 약 300 MB를 내려받으므로 네트워크가 느리면 표의 76초보다 오래 걸린다. amd64에서는 아직 재지 않았다. 아래 네 줄의 시간은 기본 샘플이 그래핀 세트(`tbg`)였을 때 잰 값이고(`docs/presentation/numbers.md`의 N-11), `md` 세트로는 아직 다시 재지 않았다. 빌드와 기동 시간은 샘플과 무관하고, 첫 틱의 내용은 위 목록처럼 다르다.
+Apple Silicon(arm64, CPU 8개), Docker Desktop 29.9.3, Compose v5.7.0에서 잰 값은 다음과 같다. 첫 빌드는 기반 이미지와 Debian 패키지(LibreOffice와 한글 글꼴 포함 184 MB), npm과 PyPI 패키지까지 모두 약 300 MB를 내려받으므로 네트워크가 느리면 표의 76초보다 오래 걸린다. amd64에서는 아직 재지 않았다. 아래 표의 마지막 세 줄은 예전 버전의 그래핀 샘플로 잰 값이고(`docs/presentation/numbers.md`의 N-11), 지금 샘플로는 아직 다시 재지 않았다. 빌드와 기동 시간은 샘플과 무관하고, 첫 틱의 내용은 위 목록처럼 다르다.
 
 | 항목 | 값 |
 |---|---|
 | 빈 캐시에서 첫 `docker compose build`(2026-12-06) | 약 76초. 가장 긴 단계는 apt 설치 46초와 Python 패키지 설치 42초이고 둘은 함께 돈다 |
 | 배포 이미지 `lab-second-brain-web:local` | `docker image ls` 기준 디스크 1.9 GB, 내용 482 MB. 풀린 층의 합 1.415 GB |
 | 캐시가 있을 때 `docker compose build`(2026-12-07) | 12초 |
-| 빈 볼트에서 `docker compose up -d --wait`가 healthy를 돌려줄 때까지(`tbg`) | 2.8초 |
-| 첫 틱(PPT 가져오기, 지식 동기화, 점검)이 끝날 때까지(`tbg`) | `up` 뒤 약 6초 |
-| 시드의 `raw` 노트 분석 커밋(`tbg`의 Raman 2건) | `up` 뒤 64초, 65초 |
+| 빈 볼트에서 `docker compose up -d --wait`가 healthy를 돌려줄 때까지(예전 샘플) | 2.8초 |
+| 첫 틱(PPT 가져오기, 지식 동기화, 점검)이 끝날 때까지(예전 샘플) | `up` 뒤 약 6초 |
+| 시드의 `raw` 노트 분석 커밋(예전 샘플의 `raw` 노트 2건. 지금 샘플은 `SIM-261112-02` 1건) | `up` 뒤 64초, 65초 |
 
 ### 샘플 볼트에서 해 볼 일 다섯 가지
 
@@ -94,28 +94,29 @@ Apple Silicon(arm64, CPU 8개), Docker Desktop 29.9.3, Compose v5.7.0에서 잰 
 - **자동 분석 되돌리기.** 개요 화면의 "Git 스냅샷"에서 `[agent] analyze SIM-261112-02 …` 행을 펼쳐 분석이 바꾼 줄을 보고, "롤백…"을 눌러 "배치 롤백" 창의 미리보기를 확인한 뒤 "롤백"을 누른다. 그 런의 출력 필드가 비고 `status`가 `raw`로 돌아가며 `[rollback]` 커밋이 생긴다. 플롯 PNG는 Git에 들어가지 않으므로 남는다. 되돌린 노트는 보류가 걸려 자동 분석이 다시 쓰지 않고, 표의 "분석 실행"을 누르면 확인을 받은 뒤 다시 분석한다.
 - **Claude Code에서 런에 대해 묻기.** [MCP 서버](#mcp-서버)의 첫 명령(`claude mcp add --transport http lab-second-brain http://localhost:8080/mcp`)으로 연결한 뒤 Claude Code에 "lab-second-brain에서 SIM-261112-02를 읽고 SIM-261112-01과 밀도, 열용량, 압축률을 비교해 줘. 두 런의 계보도 알려 줘"처럼 묻는다. Claude Code는 읽기 전용 도구(`read_note`, `query_table`, `get_lineage`)로 볼트를 읽고 답하며 볼트를 고치지 않는다. 이 방법은 앱의 `ANTHROPIC_API_KEY`가 필요 없다(Claude Code 자체의 로그인은 필요하다). 앱 안의 "어시스턴트"로 같은 질문을 하려면 [키 설정](#키-설정-선택)이 필요하다.
 
-### 그래핀 샘플(`tbg`)로 띄우기
+### 예전 버전의 볼트를 쓰던 경우
 
-저장소에는 회귀 테스트용 샘플 세트 `tbg`(트위스트 이중층 그래핀 시료, Raman 측정, 조셉슨 소자 계보, 짧은 시뮬레이션. `sample_vault/`, `sample_raw_data/`, `sample_ppt_watch/`)도 있다. 자동 테스트와 [사람이 보는 체크리스트](docs/manual-checklist.md)의 ①~⑥은 이 세트를 쓴다. 이 세트로 띄우려면 빈 볼트 폴더를 준비하고 `.env`의 네 값을 다음처럼 바꾼 뒤 `docker compose up -d`를 한다.
+예전 버전에는 그래핀 샘플(트위스트 이중층 그래핀 시료, Raman 측정, 조셉슨 소자 계보)과 그 내장 프로파일 `evidence-lab`, `device-lineage-eln`이 있었다. 이 버전부터 그 샘플의 노트, 원본 데이터, 덱과 두 프로파일은 저장소에 없고, 샘플은 위의 MD 샘플 하나, 내장 프로파일은 `computational-sim` 하나다. `git pull` 뒤에도 내 `.env`와 볼트 폴더(`data/vault`)는 그대로다.
 
-```dotenv
-SEED_SAMPLE_SET=tbg
-ACTIVE_PROFILE=evidence-lab
-RAW_DATA_PATH=./sample_raw_data
-PPT_WATCH_PATH=./sample_ppt_watch
+그런 볼트를 이 버전으로 열면 앱은 다음처럼 동작한다.
+
+- **볼트를 지우거나 고치지 않는다.** 이미 만든 볼트이므로 샘플을 다시 복사하지 않고, 노트와 Git 기록을 그대로 연다.
+- **'활성 프로파일 없음' 상태로 뜬다.** 볼트에 적힌 활성 프로파일(`evidence-lab` 등)이 더 이상 없기 때문이다. 그 값은 지우지 않고 그대로 두며 알림도 올리지 않는다. 노트 열기, 검색, 편집, 보호 규칙, Git 스냅샷과 롤백은 그대로 쓸 수 있다. 위쪽 띠에 "활성 프로파일이 없습니다. 빠른 생성, 프리셋, 계보, 분석을 껐습니다."와 "프로파일 고르기"(설정의 "프로파일" 탭으로 간다)가 보이고, Quick Capture, 프리셋 표, 계보, 분석 버튼은 꺼진다. 활성 프로파일이 필요한 작업(PPT 가져오기, 주간 점검 보고서, 자동 분석)은 프로파일을 고를 때까지 볼트에 결과를 쓰지 않는다.
+- **예전 `.env`의 `SEED_SAMPLE_SET`은 무시된다.** 지워도 되고 남아 있어도 오류가 아니다.
+- **`.env`가 `./sample_raw_data_md`, `./sample_ppt_watch_md`를 가리키면 컨테이너가 뜨지 않는다.** 바로 앞 버전의 `env.example`에 있던 값인데, 그 폴더는 이제 `sample_raw_data/`, `sample_ppt_watch/`로 이름이 바뀌었다. compose는 없는 폴더를 만들지 않으므로 `docker compose up`이 마운트 원본 경로가 없다는 오류로 멈춘다. `.env`의 두 줄에서 `_md`를 지운다.
+- **"설정"의 "프로파일" 탭에서 `computational-sim`(또는 그 복제본)을 활성화하면** 그때 볼트의 활성 프로파일 값만 바뀌고 노트는 그대로다. 예전 시료, 측정, 소자 노트는 그 타입을 선언한 프로파일이 없으므로 열기, 검색, 편집은 되지만 표의 타입 목록, 계보, 점검, 분석에서는 빠진다. 예전 샘플 노트가 가리키던 원본 파일(`raman/` 등)도 저장소에서 지워졌다. 그리고 예전 `.env`의 `RAW_DATA_PATH=./sample_raw_data`, `PPT_WATCH_PATH=./sample_ppt_watch`는 이제 MD 샘플의 폴더이므로, 활성화한 뒤에는 MD 샘플의 덱이 그 볼트로 가져와진다.
+
+**권장하는 방법은 새 빈 볼트 폴더로 시작하는 것이다.**
+
+```bash
+mkdir -p data/vault-new
 ```
 
-- 네 값은 한 묶음이다. 하나만 바꾸면 시드 노트가 가리키는 원본 파일이 없거나, 다른 세트의 덱이 볼트로 들어온다.
-- `SEED_SAMPLE_SET`과 `ACTIVE_PROFILE`은 볼트를 처음 만들 때만 쓰인다. 이미 시드된 볼트에서 바꿔도 노트는 바뀌지 않는다. 그래서 세트를 바꿀 때는 새 빈 폴더를 `VAULT_PATH`로 준다.
+`.env`에서 `VAULT_PATH=./data/vault-new`로 바꾸고, `ACTIVE_PROFILE=computational-sim`, `RAW_DATA_PATH=./sample_raw_data`, `PPT_WATCH_PATH=./sample_ppt_watch`인지 확인한 뒤(`SEED_SAMPLE_SET` 줄은 지운다) `docker compose up -d`를 한다. 새 폴더에 MD 샘플이 복사된다.
 
-### 이미 `tbg`로 시드된 볼트를 쓰던 경우
-
-이 변경 전에는 기본 샘플이 `tbg`였다. `git pull` 뒤에도 내 `.env`와 `data/vault`는 그대로다.
-
-- **그대로 쓰기.** 이미 시드된 볼트는 그대로 동작한다. 예전 `env.example`을 복사한 `.env`에는 `RAW_DATA_PATH=./sample_raw_data`, `PPT_WATCH_PATH=./sample_ppt_watch`, `ACTIVE_PROFILE=evidence-lab`이 적혀 있고, `SEED_SAMPLE_SET`은 볼트를 처음 만들 때만 쓰이므로 아무것도 바꾸지 않아도 된다. 다만 `.env`에서 `RAW_DATA_PATH`나 `PPT_WATCH_PATH`를 비워 두었다면 그 기본값이 이제 `md` 폴더이므로, 위 네 값을 `tbg`로 적어 둔다.
-- **같은 `.env`로 새 빈 볼트를 만들 때.** 예전 `.env`에는 `SEED_SAMPLE_SET`이 없어 기본값 `md`가 쓰이는데, `md` 시드는 `computational-sim`용이라 `ACTIVE_PROFILE=evidence-lab`과 맞지 않는다. 이때 앱은 시드하지 않고 "볼트를 쓸 수 없습니다" 화면에 이유(`seed_profile_mismatch`)를 보인다. `.env`에 `SEED_SAMPLE_SET=tbg`를 더하고(또는 빈 볼트로 시작하려면 `SEED_SAMPLE_VAULT=false`) 다시 시작한다. `tbg` 시드는 세 내장 프로파일의 노트를 모두 담으므로 어느 내장 프로파일로도 시드되지만, `md` 시드는 `ACTIVE_PROFILE`이 `evidence-lab`이나 `device-lineage-eln`이면 시드되지 않는다.
-- **`md` 샘플로 옮겨 보기.** 기존 볼트는 남겨 두고 새 빈 폴더를 쓴다. 예: `mkdir -p data/vault-md` 뒤 `.env`에 `VAULT_PATH=./data/vault-md`, `SEED_SAMPLE_SET=md`, `ACTIVE_PROFILE=computational-sim`, `RAW_DATA_PATH=./sample_raw_data_md`, `PPT_WATCH_PATH=./sample_ppt_watch_md`를 적고 `docker compose up -d`를 한다. 돌아가려면 다섯 값을 예전대로 되돌린다. 노트와 Git 기록은 볼트 폴더에 있으므로 어느 쪽도 지워지지 않는다. 상태 볼륨은 볼트가 바뀐 것을 알아보고 색인을 다시 만들며, 앱 기록(알림, 어시스턴트 대화, 분석 실행 기록, 플러그인 신뢰 확인)은 상태 볼륨 안의 `app.sqlite.<볼트 id 앞 8자>.bak`으로 옮겨 두고 새로 시작한다.
-- 기존 `data/vault`를 비우고 같은 폴더에 `md`를 다시 시드할 수도 있지만, 그 볼트의 노트와 스냅샷·롤백 기록이 모두 사라지는 **되돌릴 수 없는 작업**이다. 샘플로만 띄운 볼트라도 새 폴더를 쓰는 쪽을 권한다.
+- 예전 볼트 폴더(`data/vault`)는 그대로 남는다. 노트와 Git 기록이 그 폴더에 있으므로 `VAULT_PATH`를 되돌리면 언제든 다시 열 수 있다(위의 '활성 프로파일 없음' 상태로). 볼트를 바꾸면 상태 볼륨이 이를 알아보고 색인을 다시 만들며, 앱 기록(알림, 어시스턴트 대화, 분석 실행 기록, 플러그인 신뢰 확인)은 상태 볼륨 안의 `app.sqlite.<볼트 id 앞 8자>.bak`으로 옮겨 두고 새로 시작한다.
+- 예전 볼트 폴더를 지울지는 사용자가 정한다. 앱은 지우지 않는다. 지우면 그 볼트의 노트와 스냅샷·롤백 기록이 모두 사라지고 **되돌릴 수 없다**. 샘플 노트 말고 직접 쓴 노트가 있는지 먼저 확인한다.
+- 직접 쓴 노트가 많은 볼트라면 지우지 않고 그대로 열어 `computational-sim`을 활성화하거나, 그 복제본에 예전 타입을 다시 선언해 쓸 수도 있다([동료 온보딩](#동료-온보딩-내-프로파일로-5분-안에-시작)).
 
 ## 내 데이터 연결
 
@@ -137,8 +138,8 @@ USER_PROFILES_PATH=./data/user_profiles
 
 - **경로는 미리 있어야 한다.** compose는 없는 폴더를 만들지 않고 오류로 멈춘다. 잘못 적은 경로에 빈 볼트가 생겨 샘플이 복사되는 일을 막기 위해서다.
 - **원본과 PPT 폴더는 읽기 전용이다.** 앱은 두 폴더에 쓰지 못한다. PPT는 감시 폴더를 직접 고치지 않고 컨테이너 안의 임시 사본으로 처리한다.
-- **PPT는 프로젝트별 하위 폴더에 둔다.** `<PPT_WATCH_PATH>/<프로젝트>/<파일>.pptx`처럼 둔다. 첫 하위 폴더 이름이 프로젝트가 되고, 가져오기 노트는 `{ppt_imports}/<프로젝트>/<대상 ID>/<덱 이름>.import.md`에 생긴다. 감시 폴더 바로 아래의 덱이나 대상 ID를 하나로 정할 수 없는 덱은 `_Unassigned` 폴더로 가고 frontmatter에 `⟦?⟧`가 들어간다. 대상 ID는 활성 프로파일이 정한 패턴 중 볼트에 실제로 있는 노트 이름(예: 계 `SYS-001`, 시료 `S-261006-01`)이다. `.pptx`만 가져온다.
-- **원본 경로 필드(`raw_path`, `data_path` 등)는 원본 루트 기준 상대 경로로 적는다.** 예: `computational-sim`의 런은 `data_path: "apoe-fh/c36_clust5_4.csv"`, `evidence-lab`의 측정은 `raw_path: "raman/practice.csv"`. 구분자는 `/`다. 앱은 `/data/raw`에 붙여 읽고 루트 밖으로 나가는 경로는 거부한다. 절대 경로가 적힌 기존 노트는 보여 주기만 하고 분석하지 않는다.
+- **PPT는 프로젝트별 하위 폴더에 둔다.** `<PPT_WATCH_PATH>/<프로젝트>/<파일>.pptx`처럼 둔다. 첫 하위 폴더 이름이 프로젝트가 되고, 가져오기 노트는 `{ppt_imports}/<프로젝트>/<대상 ID>/<덱 이름>.import.md`에 생긴다. 감시 폴더 바로 아래의 덱이나 대상 ID를 하나로 정할 수 없는 덱은 `_Unassigned` 폴더로 가고 frontmatter에 `⟦?⟧`가 들어간다. 대상 ID는 활성 프로파일이 정한 패턴 중 볼트에 실제로 있는 노트 이름(예: 계 `SYS-001`)이다. `.pptx`만 가져온다.
+- **원본 경로 필드(`raw_path`, `data_path` 등)는 원본 루트 기준 상대 경로로 적는다.** 예: `computational-sim`의 런은 `data_path: "apoe-fh/c36_clust5_4.csv"`. 구분자는 `/`다. 앱은 `/data/raw`에 붙여 읽고 루트 밖으로 나가는 경로는 거부한다. 절대 경로가 적힌 기존 노트는 보여 주기만 하고 분석하지 않는다.
 - **`PUID`, `PGID`**: 컨테이너는 이 uid:gid로 실행된다. 호스트의 `id -u`, `id -g` 값을 적는다. 볼트 폴더를 이 사용자가 쓸 수 없으면 앱은 뜨지만 볼트를 쓸 수 없다고 알린다.
 - `.env`를 고친 뒤에는 `docker compose up -d`로 컨테이너를 다시 만든다.
 - 내 볼트에 샘플 노트를 넣고 싶지 않으면 `SEED_SAMPLE_VAULT=false`로 둔다. 시드는 빈 볼트 폴더로 처음 띄울 때만 일어난다.
@@ -150,22 +151,21 @@ USER_PROFILES_PATH=./data/user_profiles
 | 변수 | `env.example` 값 | 로컬 실행 기본값 | 내용 |
 |---|---|---|---|
 | `VAULT_PATH` | `./data/vault` | `./data/vault` | 볼트 폴더. compose에서는 필수 |
-| `RAW_DATA_PATH` | `./sample_raw_data_md` | `./sample_raw_data_md` | 원본 데이터 루트(읽기 전용) |
-| `PPT_WATCH_PATH` | `./sample_ppt_watch_md` | `./sample_ppt_watch_md` | PPT 감시 폴더(읽기 전용) |
+| `RAW_DATA_PATH` | `./sample_raw_data` | `./sample_raw_data` | 원본 데이터 루트(읽기 전용) |
+| `PPT_WATCH_PATH` | `./sample_ppt_watch` | `./sample_ppt_watch` | PPT 감시 폴더(읽기 전용) |
 | `USER_PROFILES_PATH` | `./data/user_profiles` | `./data/user_profiles` | 사용자 프로파일 |
 | `STATE_PATH` | 적지 않는다 | `./data/state` | 색인과 앱 기록. 컨테이너에서는 볼륨 `lsb_state`(`/data/state`) |
 | `ANTHROPIC_API_KEY` | 빈 값 | 없음 | 비우면 Claude 기능이 꺼진다([Claude와 MCP](#claude와-mcp)) |
 | `CLAUDE_MODEL` | `claude-sonnet-5-5` | `claude-sonnet-5-5` | Claude 모델 |
 | `ACTIVE_PROFILE` | `computational-sim` | `computational-sim` | 처음 활성 프로파일. 볼트를 처음 만들 때만 쓴다 |
-| `SEED_SAMPLE_VAULT` | `true` | `true` | `true`이면 빈 볼트에 샘플을 복사한다. 값은 `true` \| `false` |
-| `SEED_SAMPLE_SET` | `md` | `md` | 빈 볼트에 복사할 샘플 세트. `md`(`sample_vault_md/`, 단백질 MD) \| `tbg`(`sample_vault/`, 그래핀 소자). 다른 값은 기동 오류다. `md`는 `ACTIVE_PROFILE`이 `evidence-lab`이나 `device-lineage-eln`이면 시드하지 않고 볼트를 쓸 수 없다고 알린다(`tbg`는 세 내장 프로파일 모두 시드한다) |
+| `SEED_SAMPLE_VAULT` | `true` | `true` | `true`이면 빈 볼트에 샘플 볼트(`sample_vault/`)를 복사한다. 값은 `true` \| `false` |
 | `PUID`, `PGID` | `1000`, `1000` | 쓰지 않는다 | 컨테이너 실행 사용자(compose의 `user`) |
 | `TZ` | `Asia/Seoul` | `Asia/Seoul` | 시간대 |
 | `APP_PORT` | `8080` | 형식만 검사한다 | 호스트에 게시하는 포트(`127.0.0.1`에만). 로컬 실행의 포트는 `uvicorn --port`가 정한다 |
 | `WATCH_MODE` | `auto` | `auto` | 파일 감시 방식. `auto` \| `poll` |
 | `ALLOWED_HOSTS` | `localhost,127.0.0.1,[::1]` | `localhost,127.0.0.1,[::1]` | 접속을 받는 호스트 이름(포트 없이) |
 
-`RAW_DATA_PATH`, `PPT_WATCH_PATH`, `ACTIVE_PROFILE`, `SEED_SAMPLE_SET`의 기본값 넷은 모두 기본 샘플 세트 `md`를 가리키는 한 묶음이다. 다른 세트로 바꿀 때는 넷을 함께 바꾼다([그래핀 샘플(`tbg`)로 띄우기](#그래핀-샘플tbg로-띄우기)). compose는 이 밖에 `LSB_CONTAINER_NAME`(컨테이너 이름, 기본 `lab-second-brain`)을 읽는다. `env.example`에는 없고 종단 테스트만 바꾼다.
+`RAW_DATA_PATH`, `PPT_WATCH_PATH`, `ACTIVE_PROFILE`의 기본값 셋은 샘플을 가리키는 한 묶음이다. 샘플을 고르는 변수는 없고, 예전 버전의 `SEED_SAMPLE_SET`은 읽지 않는다([예전 버전의 볼트를 쓰던 경우](#예전-버전의-볼트를-쓰던-경우)). compose는 이 밖에 `LSB_CONTAINER_NAME`(컨테이너 이름, 기본 `lab-second-brain`)을 읽는다. `env.example`에는 없고 종단 테스트만 바꾼다.
 
 ### 이미 쓰던 Obsidian 볼트 편입
 
@@ -183,12 +183,12 @@ USER_PROFILES_PATH=./data/user_profiles
 > **주의: 프로파일의 `plugins/*.py`는 앱과 같은 컨테이너에서, 앱과 같은 권한으로 실행되는 Python 코드다.** 볼트, 원본 데이터, 상태 볼륨을 앱이 읽고 쓸 수 있는 만큼 플러그인도 할 수 있다. 신뢰하는 사람의 프로파일만 설치한다. 앱은 플러그인이 든 사용자 프로파일을 처음 활성화할 때 파일마다 경로, 크기, SHA-256을 보여 주고 확인을 받으며, 파일이 더해지거나 바뀌면 다시 확인받는다. 이 확인은 격리가 아니다.
 
 1. **복제와 `.env`**: [3분 시작](#3분-시작)대로 저장소를 받고 `.env`를 만든다. 내 볼트를 쓰려면 [내 데이터 연결](#내-데이터-연결)대로 경로를 바꾼다.
-2. **내장 프로파일 복제**: "설정"의 "프로파일" 탭에서 가장 가까운 내장 프로파일(근거 연결형 연구 노트 `evidence-lab`, 소자 계보 ELN `device-lineage-eln`, 계산 시뮬레이션 `computational-sim`)의 "복제"를 누르고 "새 id"(소문자, 숫자, 하이픈)와 이름을 넣는다. 내장 프로파일은 읽기 전용이다.
+2. **내장 프로파일 복제**: "설정"의 "프로파일" 탭에서 내장 프로파일 "계산 시뮬레이션"(`computational-sim`)의 "복제"를 누르고 "새 id"(소문자, 숫자, 하이픈)와 이름을 넣는다. 내장 프로파일은 읽기 전용이다.
 3. **고치기**: 복제본은 `data/user_profiles/<id>/`(`USER_PROFILES_PATH` 아래)에 있다. `profile.yaml`에서 엔티티, 폴더, 필드를 고친다. 호스트 편집기로 고쳤으면 "프로파일 다시 읽기"를 누르고, 화면에서 고치려면 프로파일의 "파일"을 열어 `profile.yaml`이나 `templates/*.knap.md`를 편집하고 "검증", "저장"을 누른다. 플러그인 `.py`는 화면에서 만들거나 고칠 수 없고 호스트에서 직접 넣는다.
 4. **검증 결과를 보고 활성화**: 프로파일 카드에 "유효" 또는 "오류 있음"과 오류 목록이 나온다. 유효하면 "활성화"를 누른다. 복제본에 플러그인이 있으면(내장 프로파일을 복제하면 그 플러그인도 바이트 그대로 복사된다) 파일 목록을 확인하는 창이 뜨고 "신뢰하고 활성화"를 눌러야 바뀐다. 활성화는 색인만 다시 만들고 볼트의 노트는 옮기거나 고치지 않는다.
 5. **첫 노트**: 명령 팔레트의 "새 노트(빠른 생성)"로 내 엔티티의 노트를 만든다.
 
-프로파일 형식은 [`01-profiles.md`](docs/superpowers/specs/2026-12-06-lab-second-brain-web-design/01-profiles.md)에 있다. 문헌, 개념, 프로젝트 같은 공통 엔티티는 세 내장 프로파일이 똑같이 선언하므로 어느 프로파일이 활성이어도 Quick-Capture로 만들 수 있다.
+프로파일 형식은 [`01-profiles.md`](docs/superpowers/specs/2026-12-06-lab-second-brain-web-design/01-profiles.md)에 있다. 문헌, 개념, 프로젝트 같은 공통 엔티티는 내장 프로파일이 선언하고 복제본이 그대로 물려받으므로, 복제본에서 지우지 않는 한 어느 프로파일이 활성이어도 Quick-Capture로 만들 수 있다.
 
 ## 화면 안내
 
@@ -203,7 +203,7 @@ USER_PROFILES_PATH=./data/user_profiles
 - **설정** (`/settings`): "프로파일"(활성화, 복제, 파일 편집과 검증, 플러그인 확인), "가드레일"(쓰기 정책과 감사 로그), "Git"(볼트 저장소 상태와 push 명령 안내), "Claude·MCP"(모델과 상태, MCP 연결 명령), "환경"(시간대, 감시 방식, 허용 호스트, 네 호스트 폴더, 도구 상태, 테마와 언어) 탭이다. 키와 모델을 바꾸는 입력란은 없다.
 - **명령 팔레트** (macOS ⌘K, 그 밖 Ctrl+K): 화면 이동, 노트 이름 검색과 열기, 열린 노트나 캔버스 저장, 새 노트(빠른 생성), 웹 페이지 클립, 일괄 가져오기(CSV, JSON, BibTeX), 볼트 점검 실행, PPT 폴더 재스캔, 테마와 언어 바꾸기를 한곳에서 한다. 지금 쓸 수 없는 명령은 흐리게 이유와 함께 보인다.
 
-![작업 공간: 왼쪽 파일 트리, 가운데 프로젝트 노트의 편집기와 미리보기(수식과 Mermaid 그림), 오른쪽 백링크, 아웃링크, 관련 슬라이드, 계보 패널. 그래핀 샘플(tbg)로 찍은 화면이다](docs/presentation/shots/11-workspace-mermaid.png)
+![작업 공간: 왼쪽 파일 트리, 가운데 프로젝트 노트의 편집기와 미리보기(수식과 Mermaid 그림), 오른쪽 백링크, 아웃링크, 관련 슬라이드, 계보 패널. 예전 버전의 샘플(그래핀)로 찍은 화면이다](docs/presentation/shots/11-workspace-mermaid.png)
 
 ## Claude와 MCP
 
@@ -356,7 +356,7 @@ flowchart LR
 | `VaultWriter` | `backend/core/vault_writer.py` | 볼트에 쓰는 유일한 통로. 경로 검증, 정책 판정, Git 스냅샷, 원자적 쓰기, 감사 기록을 한 순서로 한다 |
 | Git 관리 | `backend/core/git_manager.py` | 배치 전 `[agent-snapshot]`, 배치 뒤 `[agent]`, 사람 편집의 `[human]`, 배치 단위 `[rollback]` 커밋 |
 | 색인 | `backend/core/vault_indexer.py` | 볼트를 읽어 SQLite 색인(노트, 속성, 링크, 전문)을 만든다. 지워도 다시 만든다 |
-| 프로파일 | `backend/core/profile_registry.py`, `profiles/` | 내장 3종과 사용자 프로파일을 읽어 검증하고 폴더 역할, 엔티티, 계보, 프리셋, 플러그인을 코어에 준다 |
+| 프로파일 | `backend/core/profile_registry.py`, `profiles/` | 내장 프로파일(`computational-sim`)과 사용자 프로파일을 읽어 검증하고 폴더 역할, 엔티티, 계보, 프리셋, 플러그인을 코어에 준다 |
 | 워커 | `backend/workers/` | 측정 분석, PPT 수집, 지식 연결, 볼트 점검을 60초 틱과 작업 스레드 하나로 돌린다. 웹 클리퍼와 일괄 가져오기는 요청 안에서 돈다 |
 | Claude | `backend/core/claude_client.py`, `assistant.py` | 연결 후보 추천과 근거 Q&A. 키가 없으면 꺼진 상태로 답한다 |
 | MCP | `backend/mcp_server/` | 읽기 전용 도구 다섯 개. 앱 안의 `/mcp`와 stdio 프록시가 같은 서버 정의를 쓴다 |
@@ -388,7 +388,7 @@ git pull
 docker compose up -d --build
 ```
 
-- `.env`, `data/vault`, `data/user_profiles`는 Git이 무시하는 경로라 그대로 남는다. `env.example`에 새 변수가 생겨도 내 `.env`는 바뀌지 않고, 적지 않은 변수는 기본값을 쓴다. 기본 샘플이 `tbg`일 때 시작한 볼트는 [이미 `tbg`로 시드된 볼트를 쓰던 경우](#이미-tbg로-시드된-볼트를-쓰던-경우)를 본다.
+- `.env`, `data/vault`, `data/user_profiles`는 Git이 무시하는 경로라 그대로 남는다. `env.example`에 새 변수가 생겨도 내 `.env`는 바뀌지 않고, 적지 않은 변수는 기본값을 쓴다. 예전 버전(그래핀 샘플, `evidence-lab`)으로 만든 볼트는 [예전 버전의 볼트를 쓰던 경우](#예전-버전의-볼트를-쓰던-경우)를 본다.
 - 상태 볼륨(`lab-second-brain_lsb_state`)은 기동할 때 필요한 변환을 하고, 색인 형식이나 프로파일 선언이 바뀌었으면 색인을 다시 만든다. 지워도 다시 만들어진다.
 - 볼트의 `.labsb/vault.yaml`의 `format_version`이 앱이 아는 값보다 높으면 볼트를 읽기 전용으로 연다.
 - 사용자 프로파일의 `schema_version`이 앱과 맞지 않으면 설정 화면 "프로파일" 탭의 검증 결과에 오류로 나오고 그 프로파일은 쓸 수 없다. 앱은 계속 뜬다.
@@ -428,7 +428,7 @@ uv pip compile backend/requirements-dev.in -c backend/requirements.txt \
   --python-version 3.11 -o backend/requirements-dev.txt
 ```
 
-- 로컬 실행은 `.env` 없이 [환경 변수 전체](#환경-변수-전체)의 로컬 기본값(`./data/vault`, `./sample_raw_data_md`, `./sample_ppt_watch_md`, `./data/user_profiles`, `./data/state`, 샘플 세트 `md`, 프로파일 `computational-sim`)으로 뜬다. 키나 다른 경로를 쓰려면 `uvicorn`에 `--env-file .env`를 붙인다.
+- 로컬 실행은 `.env` 없이 [환경 변수 전체](#환경-변수-전체)의 로컬 기본값(`./data/vault`, `./sample_raw_data`, `./sample_ppt_watch`, `./data/user_profiles`, `./data/state`, 프로파일 `computational-sim`)으로 뜬다. 키나 다른 경로를 쓰려면 `uvicorn`에 `--env-file .env`를 붙인다.
 - Vite 개발 서버는 5173번 포트를 쓰고 `/api`, `/ws`, `/mcp`를 `VITE_API_PROXY_TARGET`(기본 `http://127.0.0.1:8080`)으로 넘긴다. `LSB_DEV=1`이면 `/api/docs`가 켜진다.
 - 로컬에 Python과 Node 없이 개발하려면 `docker compose -f docker-compose.yml -f docker-compose.dev.yml up --build`를 쓰고 `http://localhost:5173`을 연다.
 - 같은 볼트 폴더에 로컬 실행과 컨테이너를 동시에 띄우지 않는다.
@@ -442,9 +442,9 @@ uv pip compile backend/requirements-dev.in -c backend/requirements.txt \
 | 1b 프런트엔드 | `npm --prefix frontend test` | OFM 렌더링, 위키링크, 캔버스 매핑, 표, 편집기, API 클라이언트(vitest, jsdom) |
 | 2 API 종단 | `.venv/bin/pytest e2e -m e2e -rs` | 빌드한 이미지를 compose로 띄워 여섯 시나리오와 패키징 검사를 키 없이 돈다 |
 | 3 화면 스모크 | `.venv/bin/pytest e2e -m ui -rs` | 같은 컨테이너에 헤드리스 Chromium으로 접속해 화면을 확인하고 캡처한다. 브라우저 콘솔 오류와 CSP 위반이 0건이어야 한다 |
-| 4 사람 | [`docs/manual-checklist.md`](docs/manual-checklist.md) | 자동 테스트가 보지 못하는 것(그림의 모양, 읽기 쉬움, 화면의 움직임)을 사람이 샘플 볼트로 처음 띄운 상태에서 순서대로 확인한다. 기본 샘플 `md`의 첫 화면을 본 뒤 `tbg`로 다시 띄워 ①~⑥을 본다. 선택 항목만 API 키가 필요하다 |
+| 4 사람 | [`docs/manual-checklist.md`](docs/manual-checklist.md) | 자동 테스트가 보지 못하는 것(그림의 모양, 읽기 쉬움, 화면의 움직임)을 사람이 샘플 볼트로 처음 띄운 상태에서 순서대로 확인한다. 샘플의 첫 화면을 본 뒤 같은 볼트에서 ①~⑥을 본다. 선택 항목만 API 키가 필요하다 |
 
-- 테스트는 기본값에 기대지 않고 그래핀 세트 `tbg`(`SEED_SAMPLE_SET=tbg`, `ACTIVE_PROFILE=evidence-lab`, `sample_raw_data/`, `sample_ppt_watch/`)를 고정한다. 백엔드는 `backend/tests/conftest.py`의 `app_environ()`, 종단 테스트는 `e2e/compose.env`가 고정한다. `md` 세트는 `backend/tests/test_sample_data_md.py`와 `test_seed_first_tick_md.py`가 따로 검사한다.
+- 테스트는 기본값에 기대지 않고 샘플(`ACTIVE_PROFILE=computational-sim`, `sample_raw_data/`, `sample_ppt_watch/`)을 명시적으로 고정한다. 백엔드는 `backend/tests/conftest.py`의 `app_environ()`, 종단 테스트는 `e2e/compose.env`가 고정한다. 두 번째 프로파일이 필요한 테스트는 `computational-sim`의 복제본을 만들어 쓴다(백엔드는 `clone_builtin_profile()`). 샘플의 계약은 `backend/tests/test_sample_data.py`, 시드한 앱의 첫 틱은 `test_seed_first_tick.py`가 검사한다.
 - `requires_soffice` 마커가 붙은 테스트는 LibreOffice가 없으면 건너뛴다. `live` 테스트는 `LSB_LIVE_CLAUDE=1`과 키가 있을 때만 실제 Claude API를 부른다.
 - 백엔드에 `/api` 경로를 더하거나 이름을 바꾸면 `PYTHONPATH=. .venv/bin/python -m backend.tests.test_api_route_list`로 `backend/tests/data/api/routes.json`을 다시 만들어 함께 커밋한다.
 
@@ -460,51 +460,46 @@ PLAYWRIGHT_BROWSERS_PATH=.cache/ms-playwright .venv/bin/playwright install chrom
 ```
 
 - `LSB_E2E_KEEP=1`이면 끝난 뒤에도 컨테이너를 남긴다. 화면 캡처는 `data/e2e/shots/`에 쓴다.
-- 이미지 안에서 LibreOffice 렌더링 테스트를 돌리려면 `dev` 이미지를 만든 뒤 샘플 폴더를 읽기 전용으로 붙인다. 이미지에는 두 시드 폴더(`sample_vault/`, `sample_vault_md/`)만 들어 있고 원본·PPT 폴더(`sample_raw_data/`, `sample_ppt_watch/`, `sample_raw_data_md/`, `sample_ppt_watch_md/`)와 `env.example`은 들어 있지 않다. 아래 명령은 `Dockerfile`의 `dev` 단계 주석, CI와 같고 두 세트의 원본·PPT 폴더를 모두 붙인다. `md` 테스트 모듈이 `sample_ppt_watch_md`를 import하고 `md` 첫 틱 테스트가 그 덱을 렌더링하기 때문이다.
+- 이미지 안에서 LibreOffice 렌더링 테스트를 돌리려면 `dev` 이미지를 만든 뒤 샘플 폴더를 읽기 전용으로 붙인다. 이미지에는 시드 폴더 `sample_vault/`만 들어 있고 원본·PPT 폴더(`sample_raw_data/`, `sample_ppt_watch/`)와 `env.example`은 들어 있지 않다. 아래 명령은 `Dockerfile`의 `dev` 단계 주석, CI와 같다. 테스트 모듈이 `sample_ppt_watch` 패키지를 import하고 첫 틱 테스트가 그 덱을 렌더링하기 때문에 두 폴더를 붙인다.
 
 ```bash
 docker compose -f docker-compose.yml -f docker-compose.dev.yml build app
 docker run --rm --network none \
   -v "$PWD/sample_raw_data:/app/sample_raw_data:ro" \
   -v "$PWD/sample_ppt_watch:/app/sample_ppt_watch:ro" \
-  -v "$PWD/sample_raw_data_md:/app/sample_raw_data_md:ro" \
-  -v "$PWD/sample_ppt_watch_md:/app/sample_ppt_watch_md:ro" \
   -v "$PWD/env.example:/app/env.example:ro" \
   lab-second-brain-web:dev pytest backend/tests -m requires_soffice -p no:cacheprovider -rs
 ```
 
 ### 샘플 데이터 다시 만들기
 
-샘플 파일은 손으로 고치지 않고 스크립트로 다시 만든다. 모두 저장소 루트에서 실행한다. 테스트가 커밋된 파일을 다시 계산해 바이트로 비교한다(`backend/tests/test_sample_data.py`, `test_sample_data_md.py`).
+샘플 파일은 손으로 고치지 않고 스크립트로 다시 만든다. 모두 저장소 루트에서 실행한다. 테스트가 커밋된 파일을 다시 계산해 바이트로 비교한다(`backend/tests/test_sample_data.py`).
 
 ```bash
-# md 세트: 덱과 시드 후보. 덱은 슬라이드 내용을 바꿀 때만 다시 만든다
-.venv/bin/python -m sample_ppt_watch_md.make_sample_deck
-# md 세트: 커밋된 덱은 그대로 두고 시드 후보만 다시 쓴다
-.venv/bin/python -m sample_ppt_watch_md.make_sample_deck --candidate-only
-# md 세트: 앱 코드가 만드는 시드 세 파일(문헌 가져오기 노트, SIM-261112-01의 출력 필드, 계보 캔버스)
-.venv/bin/python -m sample_ppt_watch_md.make_seed_notes
-# md 세트: sample_raw_data_md/apoe-fh/ 의 파일. Zenodo에서 원본 약 115 MB를 받는다(네트워크 필요)
-uv run --script sample_raw_data_md/convert_zenodo_7533587.py --downloads /path/outside/repo/md-data
-# tbg 세트: 덱과 시드 후보(--candidate-only도 같다), 합성 원본 데이터
+# 덱과 시드 후보. 덱은 슬라이드 내용을 바꿀 때만 다시 만든다
 .venv/bin/python -m sample_ppt_watch.make_sample_deck
-.venv/bin/python sample_raw_data/make_sample_data.py
+# 커밋된 덱은 그대로 두고 시드 후보만 다시 쓴다
+.venv/bin/python -m sample_ppt_watch.make_sample_deck --candidate-only
+# 앱 코드가 만드는 시드 세 파일(문헌 가져오기 노트, SIM-261112-01의 출력 필드, 계보 캔버스)
+.venv/bin/python -m sample_ppt_watch.make_seed_notes
+# sample_raw_data/apoe-fh/ 의 파일. Zenodo에서 원본 약 115 MB를 받는다(네트워크 필요)
+uv run --script sample_raw_data/convert_zenodo_7533587.py --downloads /path/outside/repo/md-data
 ```
 
 - `.pptx`는 다시 만들 때마다 ZIP 안의 저장 시각 때문에 바이트가 달라진다. 시드 후보는 늘 디스크의 덱에서 다시 계산하므로, 덱을 다시 만들었으면 바뀐 후보 파일도 함께 커밋한다.
-- 변환기는 의존성(MDAnalysis, panedr 등)을 스크립트 머리에 고정해 `uv`가 따로 만든 환경에서 돌고, 앱의 `.venv`를 쓰지 않는다. 받은 파일은 저장소 밖 폴더에 두고, 그 폴더에 이미 받은 파일이 있으면 내려받지 않고 MD5만 확인한다. 원본 GROMACS 파일(`.edr`, `.xtc`, `.tpr`)은 크기 때문에 저장소에 넣지 않는다. 파일 목록과 체크섬은 [`sample_raw_data_md/SOURCE.md`](sample_raw_data_md/SOURCE.md)에 있다.
+- 변환기는 의존성(MDAnalysis, panedr 등)을 스크립트 머리에 고정해 `uv`가 따로 만든 환경에서 돌고, 앱의 `.venv`를 쓰지 않는다. 받은 파일은 저장소 밖 폴더에 두고, 그 폴더에 이미 받은 파일이 있으면 내려받지 않고 MD5만 확인한다. 원본 GROMACS 파일(`.edr`, `.xtc`, `.tpr`)은 크기 때문에 저장소에 넣지 않는다. 파일 목록과 체크섬은 [`sample_raw_data/SOURCE.md`](sample_raw_data/SOURCE.md)에 있다.
 
 ## 문제 해결
 
 | 증상 | 확인할 것 |
 |---|---|
 | `docker compose up`이 `required variable VAULT_PATH is missing a value: Set VAULT_PATH in .env (see env.example)`로 멈춘다 | `.env`가 없거나 `VAULT_PATH`가 비어 있다. `cp env.example .env`를 하고 저장소 폴더에서 다시 실행한다 |
-| 마운트 원본 경로가 없다는 오류로 멈춘다(Docker Desktop에서는 `bind source path does not exist: /host_mnt/…`) | `.env`의 네 경로가 실제로 있는지 본다. 3분 시작의 `mkdir -p data/vault data/user_profiles`를 빠뜨리지 않았는지 본다 |
+| 마운트 원본 경로가 없다는 오류로 멈춘다(Docker Desktop에서는 `bind source path does not exist: /host_mnt/…`) | `.env`의 네 경로가 실제로 있는지 본다. 3분 시작의 `mkdir -p data/vault data/user_profiles`를 빠뜨리지 않았는지 본다. `RAW_DATA_PATH`, `PPT_WATCH_PATH`가 `_md`로 끝나면 예전 이름이므로 `_md`를 지운다 |
 | 포트가 이미 쓰이고 있다 | `.env`의 `APP_PORT`를 다른 값으로 바꾸고 `docker compose up -d`를 한 뒤 `http://localhost:<APP_PORT>`를 연다. MCP HTTP 명령의 포트도 바꾼다 |
 | "볼트를 쓸 수 없습니다"가 뜨거나 파일 권한 오류가 난다 | 컨테이너 사용자가 볼트 폴더를 쓸 수 있어야 한다. `.env`의 `PUID`, `PGID`를 `id -u`, `id -g`의 값으로 맞추고 `docker compose up -d`를 한다 |
 | 앱 밖(Obsidian, 파일 관리자)에서 바꾼 내용이 늦게 보인다 | `.env`에 `WATCH_MODE=poll`을 넣고 `docker compose up -d`를 한다. 어느 방식이든 60초 주기 대조가 결국 찾아낸다 |
 | 슬라이드 그림이 없다 | 설정 화면 "환경" 탭의 "도구"에서 "슬라이드 렌더링"이 "사용 가능"인지 본다. 로그에도 기동 때 한 줄이 남는다: `docker compose logs app \| grep capabilities`. 도구가 생긴 뒤 개요 화면의 "PPT 폴더 재스캔"으로 다시 만든다. 로컬 실행에서는 꺼져 있는 것이 정상이다 |
-| 샘플 노트의 원본 파일을 찾지 못한다(개요의 "원본 경로 문제" 카드), 다른 샘플의 덱이 가져와진다 | 볼트를 시드한 세트와 `.env`의 `RAW_DATA_PATH`, `PPT_WATCH_PATH`가 같은 세트를 가리키는지 본다. `md`는 `./sample_raw_data_md`, `./sample_ppt_watch_md`, `tbg`는 `./sample_raw_data`, `./sample_ppt_watch`다([이미 `tbg`로 시드된 볼트를 쓰던 경우](#이미-tbg로-시드된-볼트를-쓰던-경우)) |
+| 샘플 노트의 원본 파일을 찾지 못한다(개요의 "원본 경로 문제" 카드), 볼트에 없는 샘플의 덱이 가져와진다 | 샘플 볼트라면 `.env`의 `RAW_DATA_PATH`, `PPT_WATCH_PATH`가 `./sample_raw_data`, `./sample_ppt_watch`인지 본다. 예전 버전의 그래핀 샘플로 만든 볼트라면 그 원본과 덱은 저장소에서 지워졌다([예전 버전의 볼트를 쓰던 경우](#예전-버전의-볼트를-쓰던-경우)) |
 | 다른 호스트 이름으로 접속하면 421이 난다 | `ALLOWED_HOSTS`에 있는 이름(기본 `localhost`, `127.0.0.1`, `[::1]`)으로만 접속할 수 있다. 컨테이너 건강 검사가 쓰므로 `127.0.0.1`은 남긴다 |
 | 편입 화면에서 "Git 작업 트리에 커밋하지 않은 변경이 있습니다"가 뜬다 | 호스트에서 그 저장소를 커밋하거나 되돌린 뒤 다시 시도한다([이미 쓰던 Obsidian 볼트 편입](#이미-쓰던-obsidian-볼트-편입)) |
 
@@ -512,19 +507,19 @@ uv run --script sample_raw_data_md/convert_zenodo_7533587.py --downloads /path/o
 
 ## 라이선스
 
-이 저장소의 코드는 [MIT 라이선스](LICENSE)다. 아래의 `md` 샘플 데이터에는 MIT가 적용되지 않는다.
+이 저장소의 코드는 [MIT 라이선스](LICENSE)다. 아래의 샘플 데이터에는 MIT가 적용되지 않는다.
 
 ### 샘플 데이터의 라이선스
 
-기본 샘플 세트 `md`의 원자료는 다른 사람이 공개한 데이터이고 **CC BY 4.0**으로 배포된다. 저장소의 `sample_raw_data_md/apoe-fh/` 파일이 이 데이터의 가공본이고, `sample_vault_md/`의 노트와 `sample_ppt_watch_md/`의 덱에 적힌 수치도 이 데이터에서 계산했다.
+샘플의 원자료는 다른 사람이 공개한 데이터이고 **CC BY 4.0**으로 배포된다. 저장소의 `sample_raw_data/apoe-fh/` 파일이 이 데이터의 가공본이고, `sample_vault/`의 노트와 `sample_ppt_watch/`의 덱에 적힌 수치도 이 데이터에서 계산했다.
 
 - **데이터**: Matti Javanainen, Tommi Kajander. Zenodo 레코드 7533587, DOI [10.5281/zenodo.7533587](https://doi.org/10.5281/zenodo.7533587)
 - **논문**: Chernyaeva L. et al., "Reduced binding of apoE4 to complement factor H promotes amyloid-beta oligomerization and neuroinflammation", *EMBO Reports* 24(7): e56467 (2023), DOI [10.15252/embr.202256467](https://doi.org/10.15252/embr.202256467)
 - **라이선스**: Creative Commons Attribution 4.0 International (CC BY 4.0), <https://creativecommons.org/licenses/by/4.0/>
-- **바꾼 것**: 원본 `.edr`과 궤적(`.xtc` + `.tpr`)에서 열을 뽑아 반올림한 가공본이다. 런 `c36_clust5_4`, `ff14sb_clust5_4`의 에너지 파일에서 고른 열을 CSV로 바꾸고, 궤적에서 골격 RMSD와 회전 반경을 계산해 더했으며, `c36_clust5_4`의 0번 프레임을 단백질만 담은 PDB로 썼다. 연습용 `practice.csv`는 ff14SB CSV의 앞 600 프레임이다. `.mdp` 두 파일은 원본 그대로의 복사본이다. 변환기는 `sample_raw_data_md/convert_zenodo_7533587.py`다.
+- **바꾼 것**: 원본 `.edr`과 궤적(`.xtc` + `.tpr`)에서 열을 뽑아 반올림한 가공본이다. 런 `c36_clust5_4`, `ff14sb_clust5_4`의 에너지 파일에서 고른 열을 CSV로 바꾸고, 궤적에서 골격 RMSD와 회전 반경을 계산해 더했으며, `c36_clust5_4`의 0번 프레임을 단백질만 담은 PDB로 썼다. 연습용 `practice.csv`는 ff14SB CSV의 앞 600 프레임이다. `.mdp` 두 파일은 원본 그대로의 복사본이다. 변환기는 `sample_raw_data/convert_zenodo_7533587.py`다.
 - **보증 없음**: 원저자는 이 샘플이나 그 쓰임을 보증(endorse)하지 않는다.
 
-원본 GROMACS 파일은 저장소에 없다. 변환기로 다시 만들 수 있고, 이때 Zenodo에서 약 115 MB를 받는다([샘플 데이터 다시 만들기](#샘플-데이터-다시-만들기)). 이 데이터를 다시 배포할 때는 [`sample_raw_data_md/SOURCE.md`](sample_raw_data_md/SOURCE.md)의 영문 Attribution 블록을 그대로 함께 둔다. 그래핀 세트 `tbg`의 원본 데이터(`sample_raw_data/`)는 `make_sample_data.py`가 고정 시드로 만든 합성 데이터다.
+원본 GROMACS 파일은 저장소에 없다. 변환기로 다시 만들 수 있고, 이때 Zenodo에서 약 115 MB를 받는다([샘플 데이터 다시 만들기](#샘플-데이터-다시-만들기)). 이 데이터를 다시 배포할 때는 [`sample_raw_data/SOURCE.md`](sample_raw_data/SOURCE.md)의 영문 Attribution 블록을 그대로 함께 둔다.
 
 ### 함께 배포하는 도구
 
