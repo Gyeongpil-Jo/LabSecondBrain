@@ -1,14 +1,17 @@
 # 사람이 보는 체크리스트
 
-자동 테스트(API 종단 테스트와 화면 스모크 테스트)가 확인하지 못하는 것, 즉 사람이 눈으로 봐야 하는 것을 모았다. 명세 `07-packaging-testing.md` 6.1 표의 넷째 열("사람이 보는 것")이 그대로 항목이 되고, 번호도 그 표의 시나리오 번호 ①~⑥을 따른다. 예를 들어 ③-1은 시나리오 ③의 첫째 항목이다. 이 앱을 처음 보는 사람이 이 문서만 보고 따라 할 수 있게 썼다.
+자동 테스트(API 종단 테스트와 화면 스모크 테스트)가 확인하지 못하는 것, 즉 사람이 눈으로 봐야 하는 것을 모았다. 이 앱을 처음 보는 사람이 이 문서만 보고 따라 할 수 있게 썼다. 두 부분으로 나뉜다.
 
-- 걸리는 시간: 기본 항목 12개에 30~40분이 든다. API 키가 있어야 하는 선택 항목 2개(7장)는 10분쯤 더 걸린다.
+- **M장: 기본 샘플 `md`의 첫 화면.** `cp env.example .env` 그대로 띄우면 새 사용자가 보는 단백질 MD 샘플(apoE2–FH 복합체, `computational-sim`)이다. 항목 번호는 M-1, M-2처럼 붙인다.
+- **①~⑥장: 종단 테스트 시나리오의 사람용 항목.** 명세 `07-packaging-testing.md` 6.1 표의 넷째 열("사람이 보는 것")이 그대로 항목이 되고, 번호도 그 표의 시나리오 번호 ①~⑥을 따른다. 예를 들어 ③-1은 시나리오 ③의 첫째 항목이다. 6.1의 시나리오는 종단 테스트와 같은 그래핀 세트 `tbg`로 돌므로, 이 부분은 `tbg`로 다시 띄워서 확인한다(1장).
+
+- 걸리는 시간: 기본 항목 15개(M장 4개, ①~⑥장 11개)에 40~50분이 든다. API 키가 있어야 하는 선택 항목 2개(7장)는 10분쯤 더 걸린다.
 - 필요한 것: Docker Desktop(또는 Docker Engine과 Compose v2), 이 저장소, Chrome이나 Safari 같은 브라우저. API 키는 7장에만 필요하다.
 - 확인한 결과는 맨 끝의 "확인 기록" 표에 적는다. 실패했거나 애매한 항목에는 화면 캡처와 그때 연 주소를 함께 남긴다.
 
-## 0. 준비: 샘플 볼트로 처음 띄우기
+## 0. 준비: 기본 샘플(`md`)로 처음 띄우기
 
-모든 항목은 샘플 볼트로 **처음** 띄운 상태에서 시작한다. 앞 시나리오가 볼트를 바꾸기 때문에 순서도 ①→⑥을 지킨다. ①~④는 처음 활성화되는 프로파일 `evidence-lab`, ⑤는 `device-lineage-eln`, ⑥은 `computational-sim`을 거쳐 `evidence-lab`으로 돌아오는 순서다.
+M장의 항목은 기본 샘플로 **처음** 띄운 상태에서 시작한다.
 
 1. 저장소 폴더에서 환경 파일을 만든다. `.env`는 커밋하지 않는다.
 
@@ -18,7 +21,7 @@
    mkdir -p data/vault data/user_profiles
    ```
 
-   `ANTHROPIC_API_KEY`는 비워 둔다. 기본 항목은 키 없이 확인한다.
+   `.env`의 나머지 값은 그대로 둔다(`SEED_SAMPLE_SET=md`, `ACTIVE_PROFILE=computational-sim`, `RAW_DATA_PATH=./sample_raw_data_md`, `PPT_WATCH_PATH=./sample_ppt_watch_md`). `ANTHROPIC_API_KEY`는 비워 둔다. 기본 항목은 키 없이 확인한다. `data/vault`는 비어 있어야 한다. 이미 다른 샘플로 띄운 적이 있으면 아래 "처음부터 다시 하려면"을 본다.
 2. 앱을 띄운다. `--wait`는 앱이 응답할 때까지 기다렸다가 끝난다.
 
    ```bash
@@ -26,18 +29,93 @@
    ```
 
 3. 브라우저에서 `http://localhost:8080`을 연다. 왼쪽 메뉴에 개요, 작업 공간, 승인, 표, 계보, 어시스턴트, 설정이 보이면 된다.
-4. **첫 작업이 끝날 때까지 2분쯤 기다린다.** 앱은 처음 뜨면 샘플 볼트를 복사하고, 샘플 발표자료(PPT)를 가져오고, 분석을 기다리는 Raman 측정 노트 2건을 분석한다. 이 분석은 앱이 뜬 지 약 1분 뒤에 돈다(2026-12-07에 잰 값은 66초쯤, `docs/presentation/numbers.md` N-08). 개요 화면(`/`)이 다음과 같으면 끝난 것이다.
+4. **첫 작업이 끝날 때까지 2분쯤 기다린다.** 앱은 처음 뜨면 `sample_vault_md/`를 볼트로 복사하고, 샘플 덱 `apoE-FH/LabMeeting-261118.pptx`를 가져오고, 분석을 기다리는 런 `SIM-261112-02`를 분석한다. 이 분석은 앱이 뜬 지 1분쯤 뒤에 돈다(방금 복사된 노트는 다음 60초 틱으로 미뤄진다). 개요 화면(`/`)이 다음과 같으면 끝난 것이다.
    - "분석 대기" 카드가 0이고 "승인 대기" 카드가 1이다.
-   - "Git 스냅샷" 목록에 `[agent] import ppt LabMeeting-261006`, `[agent] analyze Raman-261007-01 …`, `[agent] analyze Raman-261007-02 …`가 있다.
+   - "Git 스냅샷" 목록에 `[agent] import ppt LabMeeting-261118`과 `[agent] analyze SIM-261112-02 …`가 있다.
    - 숫자가 바로 바뀌지 않으면 화면을 새로고침한다.
 5. "승인" 화면에 "Claude 비활성: API 키가 없습니다…"라는 안내가 보이고 "추천 실행"과 어시스턴트 입력란이 꺼져 있는 것은 정상이다. 키 없이도 나머지 기능은 모두 동작해야 한다.
 
-처음부터 다시 하려면 `docker compose down -v`로 컨테이너와 상태 볼륨을 지우고, `data/vault`와 `data/user_profiles`의 **안만** 비운 뒤 2번부터 한다. 이렇게 지우는 것은 샘플로만 띄운 폴더에서만 한다. 실제 노트가 든 볼트에서는 하지 않는다.
+**처음부터 다시 하려면** `docker compose down -v`로 컨테이너와 상태 볼륨을 지우고 빈 볼트 폴더로 2번부터 한다. 가장 안전한 방법은 새 빈 폴더를 만들어 `.env`의 `VAULT_PATH`로 주는 것이다(예: `mkdir -p data/vault-2` 뒤 `VAULT_PATH=./data/vault-2`). 기존 `data/vault`와 `data/user_profiles`의 **안을 비우는 것**은 그 안의 노트와 Git 기록이 모두 사라지는 되돌릴 수 없는 작업이므로, 이 체크리스트를 위해 샘플로만 띄운 폴더에서만 한다. 실제 노트가 든 볼트에서는 하지 않는다.
 
 화면 용어:
 - **작업 공간**: 가운데에 편집기와 미리보기가 나란히 있고, 오른쪽에는 링크 패널(백링크, 아웃링크, 관련 슬라이드, 계보 요약)이 있다. 주소 `/workspace?path=<노트 경로>`로 노트를 바로 열 수 있다.
 - **명령 팔레트**: `Cmd+K`(Windows와 Linux는 `Ctrl+K`)로 열고, 노트 이름이나 명령을 찾는다.
 - **빠른 생성(Quick Capture)**: 템플릿 폼으로 새 노트를 만드는 창이다. 명령 팔레트나 작업 공간 위쪽의 "새 노트(Quick Capture)" 버튼으로 연다.
+
+## M. 기본 샘플(`md`)의 첫 화면
+
+0장대로 띄운 볼트에서 순서대로 본다. 이 장은 볼트를 거의 바꾸지 않는다(M-3의 승인만 쓴다).
+
+### M-1 프로젝트 허브의 Mermaid 그림과 수식이 읽힌다
+
+- **가는 길**: "작업 공간"의 파일 트리에서 `70_Projects/apoE2–FH 복합체 안정성.md`를 연다. 미리보기에서 "NPT 런의 엔탈피 요동은 정압 열용량을 준다." 아래의 수식과 "2. Key data"의 Mermaid 그림(`CODE-gromacs`에서 `SAN-261115-01`까지)을 본다.
+- **통과 기준**:
+  - 수식 `C_p = Var(H) / (k_B T²)`가 TeX 원문이 아니라 조판된 분수로 보이고 아래첨자와 위첨자가 겹치지 않는다.
+  - Mermaid 상자 안의 두 줄 글자(예: `SYS-001` / `CHARMM36m`)가 잘리거나 상자 밖으로 넘치지 않는다.
+  - 화살표가 코드베이스·프로토콜 → 계 → 입력 → 런 → 분석의 한 방향으로 읽힌다.
+  - 이름에 든 en dash(`apoE2–FH`)와 위첨자 기호(`Cl⁻`)가 빈 네모(□)로 나오지 않는다.
+
+### M-2 런의 퀵룩 플롯과 값의 단위가 맞다
+
+- **가는 길**:
+  1. 왼쪽 메뉴의 "표"를 누르고 "타입별 표" 탭의 "노트 타입"에서 "시뮬레이션 런"을 고른다. 행이 `SIM-261112-01`, `SIM-261112-02` 둘이다.
+  2. `SIM-261112-02`의 이름을 눌러 오른쪽 결과 서랍을 연다. 이 런은 앱이 처음 뜰 때 자동으로 분석됐다.
+  3. 작업 공간에서 `35_Sim_Analysis/SAN-261115-01.md`를 열어 비교 표의 ff14SB 열과 서랍의 값을 맞춰 본다.
+- **통과 기준**:
+  - 플롯 제목이 `SIM-261112-02: potential_kJmol convergence`이고 가로축이 `time`, 세로축이 `potential_kJmol`이다. 시계열, 빨간 블록 평균 선, 평균 점선, 범례가 서로 가리지 않는다.
+  - 서랍 "결과" 표의 단위가 맞다: `temperature_mean` K, `pressure_mean` bar, `density_mean` kg/m^3, `energy_drift` kJ/mol/ns, `rmsd_mean`과 `rg_mean` nm, `heat_capacity` kJ/mol/K, `compressibility` 1/bar.
+  - 값이 `SAN-261115-01` 표의 ff14SB 열과 같다(평균 온도 297.99 K, 평균 밀도 997.5 kg/m³, 골격 RMSD 0.498 nm, 회전 반경 2.664 nm, Cp 6,027 kJ/mol/K, κ_T 6.63 × 10⁻⁵ 1/bar. 표는 반올림한 값이다).
+  - 아주 작은 값(압축률 약 6.6e-5)이 0이나 잘린 숫자로 보이지 않는다.
+  - 품질이 `ok`이고 "마지막 실행"의 결과가 "기록함"이다.
+
+### M-3 샘플 덱의 슬라이드와 연결 후보가 읽힌다
+
+- **가는 길**:
+  1. 작업 공간에서 `17_Systems/SYS-001.md`를 열고 오른쪽 "관련 슬라이드"에 덱 `LabMeeting-261118`이 있는지 본다.
+  2. `30_Analysis/PPT_Imports/apoE-FH/SYS-001/LabMeeting-261118.import.md`를 열어 "Slide 01"부터 "Slide 06"까지 그림을 본다. Slide 04 "역장 비교 계획"은 한글 본문과 한글 발표자 노트가 있고, Slide 03은 숨김 슬라이드다.
+  3. "승인" 화면의 "대기" 탭에서 후보 `Isothermal compressibility`(Slide 05)를 누르고 "승인"을 누른다.
+- **통과 기준**:
+  - 모든 슬라이드의 한글과 기호(`–`, `⁻`, `|`)가 빈 네모(□)나 물음표 없이 그려지고 글자가 상자 밖으로 넘치지 않는다. 서양 글꼴은 대체 글꼴로 바뀌어 줄바꿈 위치가 PowerPoint와 조금 다를 수 있고, 이것은 실패가 아니다.
+  - 승인 화면의 근거 문장(노란 강조) "In the NPT runs the fluctuations of the box volume …"이 그림 아래 슬라이드 텍스트의 해당 문장과 같다.
+  - 승인 뒤 카드가 "승인됨" 탭으로 옮겨 가고, `30_Analysis/PPT_Knowledge/LabMeeting-261118.knowledge.md`에 자동 연결 2건(`RMSD`, `@chernyaeva2023apoe`)과 이 연결이 함께 보인다.
+
+### M-4 계보 캔버스가 읽힌다
+
+- **가는 길**: 주소 `http://localhost:8080/lineage?canvas=90_Dashboards/Simulation%20lineage.canvas`로 계보 캔버스를 연다. 노드 9개, 엣지 10개다. 이어서 "보기"를 "계보도"로 바꾸고 계 `SYS-001`을 누른 뒤 "이 계보만 보기"를 누른다.
+- **통과 기준**:
+  - 엣지 이름표(`codebase`, `protocol`, `system`, `input`, `runs`)가 읽히고 노드 글자를 가리지 않는다.
+  - 두 런(`SIM-261112-01`, `SIM-261112-02`)이 같은 분석 `SAN-261115-01`로 모이는 것이 한눈에 보인다.
+  - "이 계보만 보기"에서 `SYS-001` 쪽 노드(`CODE-gromacs`, `SPR-npt298-v1`, `INP-261110-01`, `SIM-261112-01`, `SAN-261115-01`)가 남고 나머지는 흐려지거나 빠진다.
+  - 확대·축소(마우스 휠)와 화면 맞춤 뒤에도 글자가 겹치지 않는다.
+
+## 1. ①~⑥ 준비: 그래핀 샘플(`tbg`)로 다시 띄우기
+
+①~⑥은 종단 테스트와 같은 `tbg` 세트로 **처음** 띄운 상태에서 시작한다. 앞 시나리오가 볼트를 바꾸기 때문에 순서도 ①→⑥을 지킨다. ①~④는 처음 활성화되는 프로파일 `evidence-lab`, ⑤는 `device-lineage-eln`, ⑥은 `computational-sim`을 거쳐 `evidence-lab`으로 돌아오는 순서다.
+
+1. 앱을 내리고 상태 볼륨을 지운다. 볼트 폴더 `data/vault`(M장의 `md` 볼트)는 그대로 남는다.
+
+   ```bash
+   docker compose down -v
+   mkdir -p data/vault-tbg
+   ```
+
+2. `.env`의 다섯 값을 다음처럼 바꾼다. 마지막 네 값은 한 묶음이라 함께 바꾼다.
+
+   ```dotenv
+   VAULT_PATH=./data/vault-tbg
+   SEED_SAMPLE_SET=tbg
+   ACTIVE_PROFILE=evidence-lab
+   RAW_DATA_PATH=./sample_raw_data
+   PPT_WATCH_PATH=./sample_ppt_watch
+   ```
+
+3. `docker compose up -d --wait`로 다시 띄우고 `http://localhost:8080`을 연다.
+4. **첫 작업이 끝날 때까지 2분쯤 기다린다.** 앱은 `sample_vault/`를 복사하고, 샘플 덱을 가져오고, 분석을 기다리는 Raman 측정 노트 2건을 분석한다. 이 분석은 앱이 뜬 지 약 1분 뒤에 돈다(2026-12-07에 잰 값은 66초쯤, `docs/presentation/numbers.md` N-08). 개요 화면(`/`)이 다음과 같으면 끝난 것이다.
+   - "분석 대기" 카드가 0이고 "승인 대기" 카드가 1이다.
+   - "Git 스냅샷" 목록에 `[agent] import ppt LabMeeting-261006`, `[agent] analyze Raman-261007-01 …`, `[agent] analyze Raman-261007-02 …`가 있다.
+   - 숫자가 바로 바뀌지 않으면 화면을 새로고침한다.
+
+①~⑥을 처음부터 다시 하려면 `docker compose down -v` 뒤 `VAULT_PATH`에 새 빈 폴더를 주고 3번부터 한다(0장의 "처음부터 다시 하려면"과 같은 주의). ①~⑥과 7장이 모두 끝나면 `.env`의 위 다섯 값을 `env.example`의 값(`VAULT_PATH=./data/vault`, `SEED_SAMPLE_SET=md`, `ACTIVE_PROFILE=computational-sim`, `RAW_DATA_PATH=./sample_raw_data_md`, `PPT_WATCH_PATH=./sample_ppt_watch_md`)으로 되돌린다.
 
 ## ① 노트 작성, Mermaid, 위키링크
 
@@ -237,6 +315,10 @@
 
 | 항목 | 확인한 사람 | 날짜 | 결과(통과/실패/보류) | 메모 |
 |---|---|---|---|---|
+| M-1 (`md`) 프로젝트 허브의 Mermaid와 수식 | | | | |
+| M-2 (`md`) 퀵룩 플롯과 값의 단위 | | | | |
+| M-3 (`md`) 덱 슬라이드와 연결 후보 | | | | |
+| M-4 (`md`) 계보 캔버스 | | | | |
 | ①-1 Mermaid 글자 | | | | |
 | ①-2 한글 조합 | | | | |
 | ①-3 수식 | | | | |

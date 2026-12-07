@@ -20,7 +20,12 @@ npm --prefix frontend test && npm --prefix frontend run build
 # only after editing backend/requirements*.in
 uv pip compile backend/requirements.in --python-version 3.11 -o backend/requirements.txt
 uv pip compile backend/requirements-dev.in -c backend/requirements.txt --python-version 3.11 -o backend/requirements-dev.txt
+# md sample generators (section 7); the converter downloads ~115 MB from Zenodo
+.venv/bin/python -m sample_ppt_watch_md.make_sample_deck [--candidate-only]
+.venv/bin/python -m sample_ppt_watch_md.make_seed_notes
+uv run --script sample_raw_data_md/convert_zenodo_7533587.py --downloads <dir outside the repo>
 ```
+- Sample sets (D-33): the app defaults to `md` (`sample_vault_md/`, `sample_raw_data_md/`, `sample_ppt_watch_md/`, `computational-sim`). Tests never rely on the defaults: `backend/tests/conftest.py` (`app_environ()`) and `e2e/compose.env` pin `SEED_SAMPLE_SET=tbg`, `ACTIVE_PROFILE=evidence-lab`, `sample_raw_data/`, `sample_ppt_watch/`.
 - After adding or renaming an `/api` route: `PYTHONPATH=. .venv/bin/python -m backend.tests.test_api_route_list`, commit `backend/tests/data/api/routes.json`.
 - Docker: `docker compose up -d --build` (needs `.env`). Dev image: `docker compose -f docker-compose.yml -f docker-compose.dev.yml build app`, then the `docker run` in the `Dockerfile` dev-stage comment (`-m requires_soffice`, sample folders mounted read-only).
 - End-to-end (own compose project `lsb-e2e`, `e2e/compose.env`, port 18080, data in `data/e2e/`): `.venv/bin/pytest e2e -m e2e -rs`. Screen smoke: once `PLAYWRIGHT_BROWSERS_PATH=.cache/ms-playwright .venv/bin/playwright install chromium`, then `.venv/bin/pytest e2e -m ui -rs`.
@@ -50,4 +55,5 @@ uv pip compile backend/requirements-dev.in -c backend/requirements.txt --python-
 ## 7. Do not touch
 - `.env` and `.env.*` (the template is `env.example`), `data/`.
 - `backend/requirements*.txt`: change only by the `uv pip compile` lines above.
-- `sample_ppt_watch/**/*.pptx`: rebuild only with `.venv/bin/python -m sample_ppt_watch.make_sample_deck` from the repository root.
+- `sample_ppt_watch/**/*.pptx`, `sample_ppt_watch_md/**/*.pptx`: rebuild only with `.venv/bin/python -m sample_ppt_watch.make_sample_deck` / `-m sample_ppt_watch_md.make_sample_deck` from the repository root (`--candidate-only` rewrites just the seed candidate from the committed deck).
+- Generated md seed files (`@chernyaeva2023apoe.import.md`, the plugin fields of `SIM-261112-01.md`, `Simulation lineage.canvas` in `sample_vault_md/`): only with `-m sample_ppt_watch_md.make_seed_notes`. `sample_raw_data_md/apoe-fh/*`: only with the converter; keep the CC BY 4.0 attribution in `sample_raw_data_md/SOURCE.md`.
