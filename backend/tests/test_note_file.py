@@ -314,7 +314,7 @@ def test_read_largest_integer_a_float_holds_stays_a_number() -> None:
         ('"S-001"', "link", "text", "S-001", "type_mismatch"),
         ("12", "text", "text", "12", None),
         ("raw", "enum", "enum", "raw", None),
-        ('"raman/a.csv"', "path", "path", "raman/a.csv", None),
+        ('"apoe-fh/a.csv"', "path", "path", "apoe-fh/a.csv", None),
     ],
 )
 def test_read_value_declared_type_decides(
@@ -891,9 +891,9 @@ def test_fill_required_does_not_touch_unsupported_values() -> None:
 
 def test_fill_required_rendered_template_with_empty_data_fills_marker() -> None:
     rendered = dict(rendered_template_notes())
-    name = "profiles/evidence-lab/templates/measurement.knap.md[empty]"
+    name = "profiles/computational-sim/templates/sim_run.knap.md[empty]"
     text = decode_note(rendered[name])
-    required = ["meas_id", "technique", "sample", "date", "raw_path", "status"]
+    required = ["input", "date", "kind", "data_path", "status"]
     filled, keys = fill_required(text, required)
     assert keys == tuple(required)
     values = parse_note(filled).values()

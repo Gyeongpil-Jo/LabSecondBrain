@@ -34,7 +34,13 @@ from backend.core.profile_registry import ProfileNotFoundError
 from backend.core.vault_indexer import Indexer
 from backend.core.vault_state import InstanceLockedError, VaultAdoptionError
 from backend.settings import Settings, build_settings
-from backend.tests.conftest import INDEX_READY_TIMEOUT_S, app_environ
+from backend.tests.conftest import (
+    BUILTIN_PROFILE_ID,
+    CLONE_PROFILE_ID,
+    INDEX_READY_TIMEOUT_S,
+    app_environ,
+    clone_builtin_profile,
+)
 from backend.workers.supervisor import STOP_GRACE_S
 
 
@@ -181,7 +187,7 @@ def test_empty_vault_is_seeded_and_ready_for_writes(app_ctx: AppContext) -> None
     assert app_ctx.vault_state.condition == "initialized"
     assert (vault / ".labsb" / "vault.yaml").is_file()
     assert (vault / ".git").is_dir()
-    assert app_ctx.registry.active_id() == "evidence-lab"
+    assert app_ctx.registry.active_id() == BUILTIN_PROFILE_ID
     assert app_ctx.audit is not None
     assert app_ctx.indexer is not None
     assert app_ctx.indexer.status == "ready"
@@ -226,10 +232,11 @@ def test_adopt_initializes_vault_activates_profile_and_builds_index(
     (settings.vault_path / "Existing.md").write_text("# mine\n", encoding="utf-8")
     ctx = build_context(settings)
     try:
-        status = ctx.adopt("device-lineage-eln")
+        clone_builtin_profile(ctx.registry)
+        status = ctx.adopt(CLONE_PROFILE_ID)
         assert status.vault == "initialized"
-        assert ctx.registry.active_id() == "device-lineage-eln"
-        assert ctx.vault_state.active_profile() == "device-lineage-eln"
+        assert ctx.registry.active_id() == CLONE_PROFILE_ID
+        assert ctx.vault_state.active_profile() == CLONE_PROFILE_ID
         assert ctx.wait_index_ready(INDEX_READY_TIMEOUT_S)
         assert ctx.indexer is not None
         assert ctx.indexer.find_by_name("Existing") == ["Existing.md"]
@@ -252,7 +259,7 @@ def test_adopt_unknown_profile_is_refused_before_writing(tmp_path: Path) -> None
 
 def test_adopt_initialized_vault_is_not_adoptable(app_ctx: AppContext) -> None:
     with pytest.raises(VaultAdoptionError) as caught:
-        app_ctx.adopt("evidence-lab")
+        app_ctx.adopt(BUILTIN_PROFILE_ID)
 
     assert caught.value.code == "vault_not_adoptable"
 
@@ -261,11 +268,62 @@ def test_restart_keeps_stored_active_profile(tmp_path: Path) -> None:
     settings = _settings(tmp_path)
     first = build_context(settings)
     first.close()
-    restarted = build_context(_settings(tmp_path, ACTIVE_PROFILE="computational-sim"))
+    restarted = build_context(_settings(tmp_path, ACTIVE_PROFILE=CLONE_PROFILE_ID))
     try:
-        assert restarted.registry.active_id() == "evidence-lab"
+        assert restarted.registry.active_id() == BUILTIN_PROFILE_ID
     finally:
         restarted.close()
+
+
+REMOVED_PROFILE_ID: Final = "evidence-lab"
+"""A built-in profile of earlier versions that is no longer shipped."""
+OLD_VAULT_YAML: Final = (
+    "format_version: 1\n"
+    'vault_id: "3f6c1d0a-9b7e-4c55-8a21-5e0f6d2b7c14"\n'
+    'created_at: "2026-10-01T10:00:00+09:00"\n'
+    "bootstrap: seeded\n"
+    f"active_profile: {REMOVED_PROFILE_ID}\n"
+)
+
+
+def _old_vault_settings(tmp_path: Path) -> Settings:
+    """A vault made by an earlier version whose active profile no longer exists."""
+    settings = _settings(tmp_path)
+    labsb = settings.vault_path / ".labsb"
+    labsb.mkdir()
+    (labsb / "vault.yaml").write_text(OLD_VAULT_YAML, encoding="utf-8")
+    note = settings.vault_path / "10_Samples" / "S-261006-01.md"
+    note.parent.mkdir()
+    note.write_text("---\ntype: sample\n---\n# S-261006-01\n", encoding="utf-8")
+    return settings
+
+
+def test_old_vault_with_removed_profile_opens_without_active_profile(
+    tmp_path: Path,
+) -> None:
+    """01 12: the stored id is kept, nothing is active until a profile is chosen."""
+    from backend.main import create_app
+    from backend.tests.conftest import open_api_client
+
+    settings = _old_vault_settings(tmp_path)
+
+    with open_api_client(create_app(settings)) as client:
+        assert client.ctx.wait_index_ready(INDEX_READY_TIMEOUT_S)
+        status = client.get("/api/status").json()
+        assert (status["vault"], status["active_profile"]) == ("initialized", None)
+        assert client.ctx.vault_state.active_profile() == REMOVED_PROFILE_ID
+        presets = client.get("/api/tables/presets")
+        assert presets.json()["error"]["code"] == "no_active_profile"
+
+        switched = client.put(
+            "/api/profiles/active", json={"profile_id": BUILTIN_PROFILE_ID}
+        )
+
+        assert switched.status_code == 200, switched.text
+        assert client.ctx.registry.active_id() == BUILTIN_PROFILE_ID
+        assert client.ctx.vault_state.active_profile() == BUILTIN_PROFILE_ID
+    note = settings.vault_path / "10_Samples" / "S-261006-01.md"
+    assert note.read_text(encoding="utf-8").startswith("---\ntype: sample\n")
 
 
 def test_second_context_on_same_state_is_refused(app_ctx: AppContext) -> None:
@@ -467,7 +525,7 @@ def test_status_payload_has_vault_fields_and_app_extras(app_ctx: AppContext) -> 
     assert payload["audit"] == "ok"
     assert payload["policy"] == "ok"
     assert payload["watch_mode"] == "poll"
-    assert payload["active_profile"] == "evidence-lab"
+    assert payload["active_profile"] == BUILTIN_PROFILE_ID
     assert payload["claude"] == {
         "enabled": False,
         "model": "claude-sonnet-5-5",
@@ -564,8 +622,8 @@ def _record_profiles_changed(
 
 
 def _clone_with_attachments(ctx: AppContext, folder: str) -> None:
-    """A user clone of ``evidence-lab`` whose ``attachments`` role is ``folder``."""
-    ctx.registry.clone("evidence-lab", CLONE_ID)
+    """A user clone of the built-in profile whose ``attachments`` role is ``folder``."""
+    ctx.registry.clone(BUILTIN_PROFILE_ID, CLONE_ID)
     profile_yaml = ctx.settings.user_profiles_path / CLONE_ID / "profile.yaml"
     text = profile_yaml.read_text(encoding="utf-8")
     profile_yaml.write_text(
@@ -650,8 +708,8 @@ def test_apply_profile_change_rebuilds_index_and_publishes_profiles_changed(
     app_ctx.apply_profile_change()
 
     assert app_ctx.wait_index_ready(INDEX_READY_TIMEOUT_S)
-    assert rebuilt == ["evidence-lab"]
-    assert published == ["evidence-lab"]
+    assert rebuilt == [BUILTIN_PROFILE_ID]
+    assert published == [BUILTIN_PROFILE_ID]
 
 
 def test_apply_profile_change_listeners_run_after_profiles_changed_event(
@@ -748,7 +806,7 @@ def test_report_profile_problems_again_keeps_one_open_row_per_profile(
 
 def test_fixed_profile_resolves_its_profile_invalid(app_ctx: AppContext) -> None:
     service = _notification_service(app_ctx)
-    app_ctx.registry.clone("evidence-lab", CLONE_ID)
+    app_ctx.registry.clone(BUILTIN_PROFILE_ID, CLONE_ID)
     profile_yaml = app_ctx.settings.user_profiles_path / CLONE_ID / "profile.yaml"
     valid_text = profile_yaml.read_text(encoding="utf-8")
     _write_profile(app_ctx, CLONE_ID, BROKEN_YAML)

@@ -27,7 +27,7 @@ KNAP_BIN: Final = (
 KNAP_VERSION: Final = "0.6.0"
 KNAP_TIMEOUT_S: Final = 30.0
 
-BUILTIN_IDS: Final = ("evidence-lab", "device-lineage-eln", "computational-sim")
+BUILTIN_IDS: Final = ("computational-sim",)
 TEMPLATE_SUFFIX: Final = ".knap.md"
 TEMPLATE_GLOB: Final = f"*{TEMPLATE_SUFFIX}"
 

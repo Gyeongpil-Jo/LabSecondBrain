@@ -34,10 +34,13 @@ from backend.core.guardrails import WriteOrigin
 from backend.main import create_app
 from backend.settings import Settings, build_settings
 from backend.tests.conftest import (
+    BUILTIN_PROFILE_ID,
+    CLONE_PROFILE_ID,
     INDEX_READY_TIMEOUT_S,
     ApiTestClient,
     api_routes,
     app_environ,
+    clone_builtin_profile,
     open_api_client,
 )
 
@@ -122,7 +125,7 @@ def test_status_has_vault_fields_and_app_fields(api_client: ApiTestClient) -> No
     assert body["vault"] == "initialized"
     assert body["index"] == "ready"
     assert body["git"] == "ok"
-    assert body["active_profile"] == "evidence-lab"
+    assert body["active_profile"] == BUILTIN_PROFILE_ID
     assert body["claude"]["enabled"] is False
     assert body["claude"]["reason"] == "no_api_key"
     assert body["workers"] == []
@@ -175,19 +178,25 @@ def test_adoption_preview_of_initialized_vault_is_409(
 def test_adoption_preview_lists_counts_and_profiles(
     foreign_client: ApiTestClient,
 ) -> None:
+    clone_builtin_profile(foreign_client.ctx.registry)
+
     response = foreign_client.get("/api/vault/adoption")
 
     assert response.status_code == 200
     body = response.json()
     assert body["preview"]["md_count"] == 1
     ids = [item["id"] for item in body["profiles"]]
-    assert ids[:3] == ["evidence-lab", "device-lineage-eln", "computational-sim"]
-    first = body["profiles"][0]
+    assert ids == [BUILTIN_PROFILE_ID, CLONE_PROFILE_ID]
+    first, clone = body["profiles"]
     assert first["source"] == "builtin"
     assert first["valid"] is True
     assert first["active"] is False
     assert first["editable"] is False
     assert first["trust"] == "not_required"
+    assert clone["source"] == "user"
+    assert clone["valid"] is True
+    assert clone["active"] is False
+    assert clone["editable"] is True
 
 
 def test_adopt_unknown_profile_is_404_and_writes_nothing(
@@ -221,7 +230,7 @@ def test_adopt_initializes_vault_and_returns_status(
 def test_adopt_body_with_origin_key_is_422(foreign_client: ApiTestClient) -> None:
     response = foreign_client.post(
         "/api/vault/adoption",
-        json={"profile_id": "evidence-lab", "origin": "agent"},
+        json={"profile_id": BUILTIN_PROFILE_ID, "origin": "agent"},
     )
 
     assert response.status_code == 422
@@ -240,7 +249,7 @@ def test_adopt_dirty_repository_is_409_with_paths(tmp_path: Path) -> None:
 
     with open_api_client(create_app(settings)) as client:
         response = client.post(
-            "/api/vault/adoption", json={"profile_id": "evidence-lab"}
+            "/api/vault/adoption", json={"profile_id": BUILTIN_PROFILE_ID}
         )
 
     assert response.status_code == 409
@@ -274,7 +283,7 @@ def test_no_active_profile_is_409(foreign_client: ApiTestClient) -> None:
 def test_active_profile_dependency_returns_snapshot(tmp_path: Path) -> None:
     app = create_app(_settings(tmp_path), route_installers=[_install_probe_routes])
     with open_api_client(app) as client:
-        assert client.get("/api/probe/active").json() == {"id": "evidence-lab"}
+        assert client.get("/api/probe/active").json() == {"id": BUILTIN_PROFILE_ID}
 
 
 def test_index_building_is_503_with_retry_after() -> None:

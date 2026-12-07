@@ -29,7 +29,7 @@ CANVAS_CASES: dict[str, dict[str, Any]] = json.loads(
     (CANVAS_DATA / "canvas_cases.json").read_text(encoding="utf-8")
 )
 SEED_CANVAS_PATH = (
-    REPO_ROOT / "sample_vault" / "90_Dashboards" / "Device lineage.canvas"
+    REPO_ROOT / "sample_vault" / "90_Dashboards" / "Simulation lineage.canvas"
 )
 
 EXPECTED_VALID_CASES = 22

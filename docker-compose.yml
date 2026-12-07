@@ -15,21 +15,20 @@ services:
       CLAUDE_MODEL: ${CLAUDE_MODEL:-claude-sonnet-5-5}
       ACTIVE_PROFILE: ${ACTIVE_PROFILE:-computational-sim}
       SEED_SAMPLE_VAULT: ${SEED_SAMPLE_VAULT:-true}
-      SEED_SAMPLE_SET: ${SEED_SAMPLE_SET:-md}
       TZ: ${TZ:-Asia/Seoul}
       WATCH_MODE: ${WATCH_MODE:-auto}
       ALLOWED_HOSTS: "${ALLOWED_HOSTS:-localhost,127.0.0.1,[::1]}"
       # ${VAULT_PATH:-}: the required check lives on the vault mount below; a bare
       # ${VAULT_PATH} here only adds a "variable is not set" warning before it.
       VAULT_HOST_PATH: ${VAULT_PATH:-}
-      RAW_DATA_HOST_PATH: ${RAW_DATA_PATH:-./sample_raw_data_md}
-      PPT_WATCH_HOST_PATH: ${PPT_WATCH_PATH:-./sample_ppt_watch_md}
+      RAW_DATA_HOST_PATH: ${RAW_DATA_PATH:-./sample_raw_data}
+      PPT_WATCH_HOST_PATH: ${PPT_WATCH_PATH:-./sample_ppt_watch}
       USER_PROFILES_HOST_PATH: ${USER_PROFILES_PATH:-./data/user_profiles}
     volumes:
       - {type: bind, source: "${VAULT_PATH:?Set VAULT_PATH in .env (see env.example)}", target: /data/vault, bind: {create_host_path: false}}
       - {type: bind, source: "${USER_PROFILES_PATH:-./data/user_profiles}", target: /data/user_profiles, bind: {create_host_path: false}}
-      - {type: bind, source: "${RAW_DATA_PATH:-./sample_raw_data_md}", target: /data/raw, read_only: true, bind: {create_host_path: false}}
-      - {type: bind, source: "${PPT_WATCH_PATH:-./sample_ppt_watch_md}", target: /data/ppt_watch, read_only: true, bind: {create_host_path: false}}
+      - {type: bind, source: "${RAW_DATA_PATH:-./sample_raw_data}", target: /data/raw, read_only: true, bind: {create_host_path: false}}
+      - {type: bind, source: "${PPT_WATCH_PATH:-./sample_ppt_watch}", target: /data/ppt_watch, read_only: true, bind: {create_host_path: false}}
       - lsb_state:/data/state
     restart: unless-stopped
     stop_grace_period: 30s

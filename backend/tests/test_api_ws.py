@@ -19,6 +19,8 @@ from backend.core.guardrails import WriteOrigin
 from backend.main import create_app
 from backend.settings import build_settings
 from backend.tests.conftest import (
+    BUILTIN_PROFILE_ID,
+    CLONE_PROFILE_ID,
     FROZEN_NOW,
     INDEX_READY_TIMEOUT_S,
     ApiTestClient,
@@ -84,7 +86,7 @@ def test_ws_hello_carries_status(api_client: ApiTestClient) -> None:
     status = message["data"]["status"]
     assert status["vault"] == "initialized"
     assert status["index"] == "ready"
-    assert status["active_profile"] == "evidence-lab"
+    assert status["active_profile"] == BUILTIN_PROFILE_ID
     assert status["claude"]["enabled"] is False
 
 
@@ -174,14 +176,14 @@ def test_ws_status_changed_when_status_differs(tmp_path: Path) -> None:
 def test_ws_profiles_changed_carries_active(
     api_client: ApiTestClient, events: WebSocketTestSession
 ) -> None:
-    api_client.ctx.hub.publish_profiles_changed("evidence-lab")
+    api_client.ctx.hub.publish_profiles_changed(CLONE_PROFILE_ID)
 
     message = events.receive_json()
     while message["type"] == "vault.changed":  # the watcher's first scan
         message = events.receive_json()
 
     assert message["type"] == "profiles.changed"
-    assert message["data"] == {"active": "evidence-lab"}
+    assert message["data"] == {"active": CLONE_PROFILE_ID}
 
 
 def test_ws_handshake_without_origin_is_refused(api_client: ApiTestClient) -> None:

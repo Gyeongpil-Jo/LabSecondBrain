@@ -13,7 +13,7 @@
 """Tests for convert_zenodo_7533587.py (not part of backend/tests: own deps).
 
 Run from the repository root:
-    uv run --script sample_raw_data_md/test_convert_zenodo_7533587.py
+    uv run --script sample_raw_data/test_convert_zenodo_7533587.py
 
 With MD_SAMPLE_DOWNLOADS=<folder holding the Zenodo files> the full conversion
 also runs into a temporary folder and must reproduce the committed files byte for

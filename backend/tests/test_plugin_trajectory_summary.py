@@ -11,6 +11,7 @@ import numpy as np
 import pytest
 import yaml
 
+from backend.core.note_file import decode_note, parse_note
 from backend.plugin_api import (
     AnalysisContext,
     AnalysisResult,
@@ -22,27 +23,13 @@ from backend.plugin_api import (
 REPO_ROOT: Final = Path(__file__).resolve().parents[2]
 PROFILE_DIR: Final = REPO_ROOT / "profiles" / "computational-sim"
 PLUGIN_FILE = PROFILE_DIR / "plugins" / "trajectory_summary.py"
-TBG_SIM_RAW: Final = REPO_ROOT / "sample_raw_data" / "sim"
-MD_RAW: Final = REPO_ROOT / "sample_raw_data_md" / "apoe-fh"
+MD_RAW: Final = REPO_ROOT / "sample_raw_data" / "apoe-fh"
 MD_RUNS: Final = ("c36_clust5_4.csv", "ff14sb_clust5_4.csv")
-TBG_OBS_FIELDS: Final = {
-    "SIM-261101-01": {
-        "obs_mean": -8963.641831298557,
-        "obs_std": 40.47117849749314,
-        "equil_time": 100.0,
-        "obs_drift": 5.887757382156849,
-        "obs_sem": 1.4753473397328267,
-    },
-    "SIM-261102-01": {
-        "obs_mean": -8958.397247502775,
-        "obs_std": 44.33568984431051,
-        "equil_time": 100.0,
-        "obs_drift": 3.721151418346116,
-        "obs_sem": 1.349821592661754,
-    },
-}
-"""Outputs before the thermodynamic fields were added; ``SIM-261101-01`` is the
-seed note's frontmatter (``sample_vault/25_Sim_Runs``)."""
+SEED_PROCESSED_NOTE: Final = (
+    REPO_ROOT / "sample_vault" / "25_Sim_Runs" / "SIM-261112-01.md"
+)
+"""The processed seed run; its plugin fields come from ``SEED_PROCESSED_CSV``."""
+SEED_PROCESSED_CSV: Final = MD_RAW / "c36_clust5_4.csv"
 
 DEFAULT_PARAMS: Mapping[str, JsonValue] = {
     "time_column": "time",
@@ -134,7 +121,7 @@ def _context(
     output_dir = tmp_path / "out"
     output_dir.mkdir(exist_ok=True)
     return AnalysisContext(
-        note_name="SIM-261101-01",
+        note_name="SIM-261112-01",
         note_type="sim_run",
         selector="md",
         data_path=data_path,
@@ -751,15 +738,20 @@ def _run_with_profile(
     return plugin.run(ctx)
 
 
-@pytest.mark.parametrize("note", sorted(TBG_OBS_FIELDS))
-def test_tbg_seed_csv_keeps_obs_values_and_quality_ok(
-    plugin: BaseAnalysisPlugin, tmp_path: Path, note: str
+def _seed_note_plugin_fields() -> dict[str, JsonValue]:
+    """The plugin output fields as written in the processed seed run's frontmatter."""
+    values = parse_note(decode_note(SEED_PROCESSED_NOTE.read_bytes())).values()
+    return {key: values[key] for key in sorted(OUTPUT_FIELDS | THERMO_FIELDS)}
+
+
+def test_seed_csv_reproduces_processed_seed_note_fields_and_quality_ok(
+    plugin: BaseAnalysisPlugin, tmp_path: Path
 ) -> None:
-    result = _run_with_profile(plugin, tmp_path, TBG_SIM_RAW / f"{note}.csv", "energy")
+    result = _run_with_profile(plugin, tmp_path, SEED_PROCESSED_CSV, "potential_kJmol")
 
     assert result.quality == "ok", result.quality_reasons
     assert result.quality_reasons == ()
-    assert dict(result.fields) == TBG_OBS_FIELDS[note]
+    assert dict(result.fields) == _seed_note_plugin_fields()
 
 
 def test_profile_plugin_declares_thermo_outputs_and_column_params(
@@ -809,18 +801,31 @@ def test_absent_outputs_without_any_column_lists_every_thermo_output(
     assert module.absent_outputs(["time", "energy"], columns) == module.THERMO_OUTPUTS
 
 
-def test_tbg_seed_csv_reports_every_thermo_output_absent(module: ModuleType) -> None:
-    table = module.read_table(TBG_SIM_RAW / "SIM-261101-01.csv")
+def test_energy_only_csv_reports_every_thermo_output_absent(
+    module: ModuleType, tmp_path: Path
+) -> None:
+    table = module.read_table(_write_csv(tmp_path / "energy.csv", *_series()))
     columns = module.read_settings(DEFAULT_PARAMS).columns
 
     assert module.absent_outputs(table.header, columns) == module.THERMO_OUTPUTS
 
 
-@pytest.mark.parametrize("note", sorted(TBG_OBS_FIELDS))
-def test_tbg_seed_csv_result_names_every_thermo_output_not_computed(
-    plugin: BaseAnalysisPlugin, module: ModuleType, tmp_path: Path, note: str
+@pytest.mark.parametrize("run", MD_RUNS)
+def test_md_sample_csv_reports_no_thermo_output_absent(
+    module: ModuleType, run: str
 ) -> None:
-    result = _run_with_profile(plugin, tmp_path, TBG_SIM_RAW / f"{note}.csv", "energy")
+    table = module.read_table(MD_RAW / run)
+    columns = module.read_settings(DEFAULT_PARAMS).columns
+
+    assert module.absent_outputs(table.header, columns) == ()
+
+
+def test_energy_only_csv_result_names_every_thermo_output_not_computed(
+    plugin: BaseAnalysisPlugin, module: ModuleType, tmp_path: Path
+) -> None:
+    csv = _write_csv(tmp_path / "energy.csv", *_series())
+
+    result = _run_with_profile(plugin, tmp_path, csv, "energy")
 
     assert tuple(result.not_computed) == module.THERMO_OUTPUTS
     assert result.shape_errors() == ()
@@ -970,14 +975,13 @@ def test_md_sample_run_with_empty_observable_equals_explicit_potential(
     assert empty == explicit
 
 
-@pytest.mark.parametrize("note", sorted(TBG_OBS_FIELDS))
-def test_tbg_seed_csv_with_empty_observable_keeps_obs_values(
-    plugin: BaseAnalysisPlugin, tmp_path: Path, note: str
+def test_seed_csv_with_empty_observable_reproduces_processed_seed_note_fields(
+    plugin: BaseAnalysisPlugin, tmp_path: Path
 ) -> None:
-    result = _run_with_profile(plugin, tmp_path, TBG_SIM_RAW / f"{note}.csv", "")
+    result = _run_with_profile(plugin, tmp_path, SEED_PROCESSED_CSV, "")
 
     assert result.quality_reasons == ()
-    assert dict(result.fields) == TBG_OBS_FIELDS[note]
+    assert dict(result.fields) == _seed_note_plugin_fields()
 
 
 # --- bad rows in the thermo columns (03 3.4) ------------------------------------------

@@ -17,39 +17,52 @@ from backend.core.lineage_service import (
 )
 from backend.core.profile_loader import NoActiveProfileError, ProfileRegistry
 from backend.core.vault_indexer import Indexer, IndexNotReadyError
+from backend.tests.conftest import BUILTIN_PROFILE_ID
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 SAMPLE_VAULT = REPO_ROOT / "sample_vault"
 PROFILES_DIR = REPO_ROOT / "profiles"
-DEVICE_PROFILE = "device-lineage-eln"
-EVIDENCE_PROFILE = "evidence-lab"
+SIM_PROFILE = BUILTIN_PROFILE_ID
+VARIANT_PROFILE = "sim-variant"
+"""A clone of ``computational-sim`` with system status colours, an inverse field
+``sim_protocol.systems`` and no ``sim_analysis`` entity (``variant_registry``)."""
 
-FLAKE_F12 = "12_Flakes/hBN-F12.md"
-FLAKE_F15 = "12_Flakes/hBN-F15.md"
-FLAKE_GR = "12_Flakes/Gr-F07.md"
-PROTOCOL = "11_Protocols/PRT-stack-v2.md"
-STACK_A = "13_Stacks/STK-A.md"
-STACK_B = "13_Stacks/STK-B.md"
-DEVICE_JJ = "14_Devices/G-JJ-003.md"
-DEVICE_SQ = "14_Devices/G-SQ-001.md"
-COOLDOWN_1 = "21_Cooldowns/CD-261024-01.md"
-COOLDOWN_2 = "21_Cooldowns/CD-261101-01.md"
-RUN_JJ_GATE = "22_Runs/2026-10-26 R01 G-JJ-003 gate sweep.md"
-RUN_JJ_FRAUNHOFER = "22_Runs/2026-10-26 R02 G-JJ-003 Fraunhofer.md"
-RUN_SQ_SHAPIRO = "22_Runs/2026-10-28 R01 G-SQ-001 Shapiro.md"
-RUN_SQ_GATE = "22_Runs/2026-11-03 R01 G-SQ-001 gate sweep.md"
-PPT_IMPORT = "30_Analysis/PPT_Imports/TBG/G-JJ-003/LabMeeting.import.md"
+CODEBASE = "15_Codebases/CODE-gromacs.md"
+PROTOCOL = "16_Sim_Protocols/SPR-npt298-v1.md"
+SYSTEM_1 = "17_Systems/SYS-001.md"
+SYSTEM_2 = "17_Systems/SYS-002.md"
+INPUT_1 = "18_Sim_Inputs/INP-261110-01.md"
+INPUT_2 = "18_Sim_Inputs/INP-261110-02.md"
+RUN_1 = "25_Sim_Runs/SIM-261112-01.md"
+RUN_2 = "25_Sim_Runs/SIM-261112-02.md"
+ANALYSIS = "35_Sim_Analysis/SAN-261115-01.md"
+PPT_IMPORT = "30_Analysis/PPT_Imports/apoE-FH/SYS-001/LabMeeting-261118.import.md"
 
 PPT_IMPORT_NOTE = """---
 type: ppt_import
-title: "Lab meeting"
-project: "TBG"
-target: "[[G-JJ-003]]"
-source_path: "TBG/LabMeeting.pptx"
+title: "LabMeeting-261118"
+project: "apoE-FH"
+target: "[[SYS-001]]"
+source_path: "apoE-FH/LabMeeting-261118.pptx"
 generated_by: "worker:ppt_watcher"
 ---
-# Lab meeting
+# LabMeeting-261118
 """
+
+# Edits that turn the clone into the variant (plain text, like a user editing it).
+SYSTEM_STATUS_LINE = "    status_enum: [prepared, in_use, retired]\n"
+SYSTEM_STATUS_COLORS = '    status_colors: {prepared: "5", in_use: "4", retired: "1"}\n'
+PROTOCOL_CHANGES_LINE = (
+    "      - {key: changes, type: list, label: {ko: 바뀐 점, en: Changes}}\n"
+)
+PROTOCOL_INVERSE_FIELD = (
+    "      - {key: systems, type: link_list, label: {ko: 계, en: Systems},\n"
+    "         link_to: [system], inverse_of: system.protocol}\n"
+)
+ANALYSIS_ENTITY_START = "  sim_analysis:\n"
+COMMON_ENTITIES_START = "  # --- common entities"
+CHAIN_WITH_ANALYSIS = "sim_run, sim_analysis]"
+CHAIN_WITHOUT_ANALYSIS = "sim_run]"
 
 
 def _registry(base: Path, active: str | None) -> ProfileRegistry:
@@ -60,14 +73,44 @@ def _registry(base: Path, active: str | None) -> ProfileRegistry:
     )
 
 
-@pytest.fixture(scope="module")
-def device_registry(tmp_path_factory: pytest.TempPathFactory) -> ProfileRegistry:
-    return _registry(tmp_path_factory.mktemp("device"), DEVICE_PROFILE)
+def _replace_once(text: str, old: str, new: str) -> str:
+    assert text.count(old) == 1, old
+    return text.replace(old, new)
+
+
+def _variant_text(text: str) -> str:
+    text = _replace_once(
+        text, SYSTEM_STATUS_LINE, SYSTEM_STATUS_LINE + SYSTEM_STATUS_COLORS
+    )
+    text = _replace_once(
+        text, PROTOCOL_CHANGES_LINE, PROTOCOL_CHANGES_LINE + PROTOCOL_INVERSE_FIELD
+    )
+    start = text.index(ANALYSIS_ENTITY_START)
+    text = text[:start] + text[text.index(COMMON_ENTITIES_START) :]
+    return _replace_once(text, CHAIN_WITH_ANALYSIS, CHAIN_WITHOUT_ANALYSIS)
 
 
 @pytest.fixture(scope="module")
-def evidence_registry(tmp_path_factory: pytest.TempPathFactory) -> ProfileRegistry:
-    return _registry(tmp_path_factory.mktemp("evidence"), EVIDENCE_PROFILE)
+def sim_registry(tmp_path_factory: pytest.TempPathFactory) -> ProfileRegistry:
+    return _registry(tmp_path_factory.mktemp("sim"), SIM_PROFILE)
+
+
+@pytest.fixture(scope="module")
+def variant_registry(tmp_path_factory: pytest.TempPathFactory) -> ProfileRegistry:
+    """``computational-sim`` installed plus the active user clone ``sim-variant``.
+
+    The clone is made with the registry's own ``clone``; its ``profile.yaml`` is
+    then edited like a user would, and a fresh registry opens it as active.
+    """
+    base = tmp_path_factory.mktemp("variant")
+    _registry(base, SIM_PROFILE).clone(SIM_PROFILE, VARIANT_PROFILE)
+    profile_file = base / "user" / VARIANT_PROFILE / "profile.yaml"
+    profile_file.write_text(
+        _variant_text(profile_file.read_text(encoding="utf-8")), encoding="utf-8"
+    )
+    registry = _registry(base, VARIANT_PROFILE)
+    assert registry.active_id() == VARIANT_PROFILE, registry.reports()
+    return registry
 
 
 @pytest.fixture
@@ -84,9 +127,9 @@ def write(vault: Path, rel: str, text: str) -> None:
 
 @pytest.fixture
 def indexer(
-    vault: Path, state_dir: Path, device_registry: ProfileRegistry
+    vault: Path, state_dir: Path, sim_registry: ProfileRegistry
 ) -> Iterator[Indexer]:
-    index = Indexer(vault, state_dir, device_registry)
+    index = Indexer(vault, state_dir, sim_registry)
     index.open()
     index.build()
     yield index
@@ -94,8 +137,8 @@ def indexer(
 
 
 @pytest.fixture
-def service(indexer: Indexer, device_registry: ProfileRegistry) -> LineageService:
-    return LineageService(indexer, device_registry)
+def service(indexer: Indexer, sim_registry: ProfileRegistry) -> LineageService:
+    return LineageService(indexer, sim_registry)
 
 
 def build_index(vault: Path, state: Path, registry: ProfileRegistry) -> Indexer:
@@ -118,16 +161,16 @@ def edge_set(graph: LineageGraph) -> set[tuple[str, str, str]]:
 
 def test_graph_columns_follow_lineage_chain(service: LineageService) -> None:
     graph = service.graph(LineageFilter(include_ppt=False))
-    assert graph.profile_id == DEVICE_PROFILE
+    assert graph.profile_id == SIM_PROFILE
     assert [column.type for column in graph.columns] == [
-        "protocol",
-        "flake",
-        "stack",
-        "device",
-        "cooldown",
-        "run",
+        "codebase",
+        "sim_protocol",
+        "system",
+        "sim_input",
+        "sim_run",
+        "sim_analysis",
     ]
-    assert graph.columns[3].label == {"ko": "소자", "en": "Device"}
+    assert graph.columns[2].label == {"ko": "계", "en": "System"}
 
 
 def test_graph_ppt_import_column_comes_after_the_last(service: LineageService) -> None:
@@ -140,41 +183,63 @@ def test_graph_ppt_import_column_comes_after_the_last(service: LineageService) -
 
 def test_graph_edges_come_from_parent_link_fields(service: LineageService) -> None:
     edges = edge_set(service.graph())
-    assert {
-        (FLAKE_F12, STACK_A, "flakes"),
-        (FLAKE_GR, STACK_A, "flakes"),
-        (FLAKE_F15, STACK_B, "flakes"),
-        (PROTOCOL, STACK_A, "protocol"),
-        (PROTOCOL, STACK_B, "protocol"),
-        (STACK_A, DEVICE_JJ, "stack"),
-        (STACK_A, DEVICE_SQ, "stack"),
-        (DEVICE_JJ, COOLDOWN_1, "devices"),
-        (DEVICE_SQ, COOLDOWN_1, "devices"),
-        (DEVICE_SQ, COOLDOWN_2, "devices"),
-        (DEVICE_JJ, RUN_JJ_GATE, "device"),
-        (COOLDOWN_1, RUN_JJ_GATE, "cooldown"),
-        (DEVICE_SQ, RUN_SQ_GATE, "device"),
-        (COOLDOWN_2, RUN_SQ_GATE, "cooldown"),
-    } <= edges
-    # protocol.stacks is an inverse_of field: display only, never an edge (01 5).
-    assert not any(field == "stacks" for _, _, field in edges)
+    assert edges == {
+        (CODEBASE, SYSTEM_1, "codebase"),
+        (CODEBASE, SYSTEM_2, "codebase"),
+        (PROTOCOL, SYSTEM_1, "protocol"),
+        (PROTOCOL, SYSTEM_2, "protocol"),
+        (SYSTEM_1, INPUT_1, "system"),
+        (SYSTEM_2, INPUT_2, "system"),
+        (INPUT_1, RUN_1, "input"),
+        (INPUT_2, RUN_2, "input"),
+        (RUN_1, ANALYSIS, "runs"),
+        (RUN_2, ANALYSIS, "runs"),
+    }
+
+
+def test_graph_inverse_field_is_never_an_edge(
+    vault: Path, state_dir: Path, variant_registry: ProfileRegistry
+) -> None:
+    write(vault, PROTOCOL, PROTOCOL_WITH_SYSTEMS)
+    index = build_index(vault, state_dir, variant_registry)
+    try:
+        edges = edge_set(LineageService(index, variant_registry).graph())
+    finally:
+        index.close()
+    # sim_protocol.systems is an inverse_of field: display only (01 5).
+    assert (PROTOCOL, SYSTEM_1, "protocol") in edges
+    assert not any(field == "systems" for _, _, field in edges)
 
 
 def test_graph_nodes_carry_column_status_and_status_color(
     service: LineageService,
 ) -> None:
     nodes = {node.path: node for node in service.graph().nodes}
-    dead = nodes[DEVICE_JJ]
-    assert (dead.type, dead.status, dead.color, dead.column) == (
-        "device",
-        "dead",
-        "1",
-        3,
+    system = nodes[SYSTEM_1]
+    assert (system.type, system.status, system.color, system.column) == (
+        "system",
+        "in_use",
+        None,  # the built-in system declares no status_colors
+        2,
     )
-    assert nodes[DEVICE_SQ].color == "4"
-    assert nodes[RUN_SQ_GATE].status == "raw"
-    assert nodes[RUN_SQ_GATE].color is None  # run declares no status_colors
-    assert nodes[FLAKE_F12].title == "hBN-F12"
+    assert nodes[RUN_2].status == "raw"
+    assert nodes[RUN_2].color is None
+    assert nodes[CODEBASE].title == "CODE-gromacs"
+
+
+def test_graph_nodes_take_the_status_color_of_their_entity(
+    vault: Path, state_dir: Path, variant_registry: ProfileRegistry
+) -> None:
+    write(vault, "17_Systems/SYS-003.md", RETIRED_SYSTEM)
+    index = build_index(vault, state_dir, variant_registry)
+    try:
+        nodes = {
+            n.path: n for n in LineageService(index, variant_registry).graph().nodes
+        }
+    finally:
+        index.close()
+    assert (nodes[SYSTEM_1].status, nodes[SYSTEM_1].color) == ("in_use", "4")
+    assert (nodes["17_Systems/SYS-003.md"].color, nodes[RUN_2].color) == ("1", None)
 
 
 def test_graph_nodes_are_in_column_then_name_order(service: LineageService) -> None:
@@ -186,28 +251,31 @@ def test_graph_nodes_are_in_column_then_name_order(service: LineageService) -> N
 def test_graph_filters_keep_only_edges_with_both_ends(
     service: LineageService,
 ) -> None:
-    graph = service.graph(LineageFilter(types=("device", "run")))
-    assert {node.type for node in graph.nodes} == {"device", "run"}
-    assert all(field == "device" for _, _, field in edge_set(graph))
-    dead = service.graph(LineageFilter(statuses=("dead",)))
-    assert paths(dead) == {DEVICE_JJ}
-    assert dead.edges == ()
+    graph = service.graph(LineageFilter(types=("system", "sim_input")))
+    assert {node.type for node in graph.nodes} == {"system", "sim_input"}
+    assert edge_set(graph) == {
+        (SYSTEM_1, INPUT_1, "system"),
+        (SYSTEM_2, INPUT_2, "system"),
+    }
+    raw = service.graph(LineageFilter(statuses=("raw",)))
+    assert paths(raw) == {RUN_2}
+    assert raw.edges == ()
 
 
 def test_graph_q_matches_part_of_the_name_ignoring_case(
     service: LineageService,
 ) -> None:
-    graph = service.graph(LineageFilter(q="g-jj"))
-    assert paths(graph) == {DEVICE_JJ, RUN_JJ_GATE, RUN_JJ_FRAUNHOFER}
+    graph = service.graph(LineageFilter(q="sim-261112"))
+    assert paths(graph) == {RUN_1, RUN_2}
 
 
 def test_graph_root_follows_direction_and_depth(service: LineageService) -> None:
-    down = service.graph(LineageFilter(root=STACK_A, direction="descendants", depth=1))
-    assert paths(down) == {STACK_A, DEVICE_JJ, DEVICE_SQ}
-    up = service.graph(LineageFilter(root=STACK_A, direction="ancestors"))
-    assert paths(up) == {STACK_A, FLAKE_F12, FLAKE_GR, PROTOCOL}
-    both = service.graph(LineageFilter(root=STACK_A, types=("stack", "device")))
-    assert paths(both) == {STACK_A, DEVICE_JJ, DEVICE_SQ}
+    down = service.graph(LineageFilter(root=SYSTEM_1, direction="descendants", depth=1))
+    assert paths(down) == {SYSTEM_1, INPUT_1}
+    up = service.graph(LineageFilter(root=SYSTEM_1, direction="ancestors"))
+    assert paths(up) == {SYSTEM_1, CODEBASE, PROTOCOL}
+    both = service.graph(LineageFilter(root=CODEBASE, types=("codebase", "system")))
+    assert paths(both) == {CODEBASE, SYSTEM_1, SYSTEM_2}
 
 
 def test_graph_unknown_root_is_empty(service: LineageService) -> None:
@@ -216,9 +284,9 @@ def test_graph_unknown_root_is_empty(service: LineageService) -> None:
 
 
 def test_graph_truncates_at_node_limit(
-    indexer: Indexer, device_registry: ProfileRegistry
+    indexer: Indexer, sim_registry: ProfileRegistry
 ) -> None:
-    small = LineageService(indexer, device_registry, max_nodes=3)
+    small = LineageService(indexer, sim_registry, max_nodes=3)
     graph = small.graph()
     assert graph.truncated
     assert len(graph.nodes) == 3
@@ -228,38 +296,38 @@ def test_graph_truncates_at_node_limit(
 
 
 def test_graph_reports_missing_parent_links(
-    vault: Path, state_dir: Path, device_registry: ProfileRegistry
+    vault: Path, state_dir: Path, sim_registry: ProfileRegistry
 ) -> None:
     write(
         vault,
-        "14_Devices/G-JJ-009.md",
-        '---\ntype: device\nstack: "[[STK-Z]]"\nstatus: "fabricated"\n---\n',
+        "17_Systems/SYS-009.md",
+        '---\ntype: system\ncodebase: "[[CODE-lammps]]"\nstatus: "prepared"\n---\n',
     )
-    index = build_index(vault, state_dir, device_registry)
+    index = build_index(vault, state_dir, sim_registry)
     try:
-        graph = LineageService(index, device_registry).graph()
+        graph = LineageService(index, sim_registry).graph()
     finally:
         index.close()
     missing = [item.to_json() for item in graph.missing]
     assert {
-        "from_path": "14_Devices/G-JJ-009.md",
-        "field": "stack",
-        "target_name": "STK-Z",
+        "from_path": "17_Systems/SYS-009.md",
+        "field": "codebase",
+        "target_name": "CODE-lammps",
     } in missing
 
 
 def test_graph_adds_ppt_import_edges_unless_excluded(
-    vault: Path, state_dir: Path, device_registry: ProfileRegistry
+    vault: Path, state_dir: Path, sim_registry: ProfileRegistry
 ) -> None:
     write(vault, PPT_IMPORT, PPT_IMPORT_NOTE)
-    index = build_index(vault, state_dir, device_registry)
+    index = build_index(vault, state_dir, sim_registry)
     try:
-        service = LineageService(index, device_registry)
+        service = LineageService(index, sim_registry)
         with_ppt = service.graph()
         without = service.graph(LineageFilter(include_ppt=False))
     finally:
         index.close()
-    assert (DEVICE_JJ, PPT_IMPORT, "target") in edge_set(with_ppt)
+    assert (SYSTEM_1, PPT_IMPORT, "target") in edge_set(with_ppt)
     node = next(node for node in with_ppt.nodes if node.path == PPT_IMPORT)
     assert node.column == len(with_ppt.columns) - 1
     assert PPT_IMPORT not in paths(without)
@@ -272,13 +340,13 @@ def test_graph_without_active_profile_raises(indexer: Indexer, tmp_path: Path) -
 
 
 def test_graph_while_index_builds_raises(
-    vault: Path, state_dir: Path, device_registry: ProfileRegistry
+    vault: Path, state_dir: Path, sim_registry: ProfileRegistry
 ) -> None:
-    index = Indexer(vault, state_dir, device_registry)
+    index = Indexer(vault, state_dir, sim_registry)
     index.open()
     try:
         with pytest.raises(IndexNotReadyError):
-            LineageService(index, device_registry).graph()
+            LineageService(index, sim_registry).graph()
     finally:
         index.close()
 
@@ -298,20 +366,25 @@ def test_graph_json_has_the_documented_keys(service: LineageService) -> None:
 
 
 def test_other_profile_graph_uses_its_own_chain(
-    vault: Path, state_dir: Path, evidence_registry: ProfileRegistry
+    vault: Path,
+    state_dir: Path,
+    service: LineageService,
+    variant_registry: ProfileRegistry,
 ) -> None:
-    index = build_index(vault, state_dir, evidence_registry)
+    index = build_index(vault, state_dir.parent / "variant_state", variant_registry)
     try:
-        trace = LineageService(index, evidence_registry).trace(
-            "10_Samples/S-261006-01.md", "descendants"
-        )
+        variant = LineageService(index, variant_registry)
+        graph = variant.graph(LineageFilter(include_ppt=False))
+        trace = variant.trace(SYSTEM_1, "descendants")
     finally:
         index.close()
-    assert set(trace.descendants) == {
-        "20_Measurements/Raman/Raman-261006-01.md",
-        "20_Measurements/Raman/Raman-261007-01.md",
-        "20_Measurements/PL/PL-261008-01.md",
-        "30_Analysis/AN-261012-01.md",
+    assert graph.profile_id == VARIANT_PROFILE
+    assert "sim_analysis" not in [column.type for column in graph.columns]
+    assert set(trace.descendants) == {INPUT_1, RUN_1}
+    assert set(service.trace(SYSTEM_1, "descendants").descendants) == {
+        INPUT_1,
+        RUN_1,
+        ANALYSIS,
     }
 
 
@@ -319,23 +392,18 @@ def test_other_profile_graph_uses_its_own_chain(
 
 
 def test_trace_lists_ancestors_and_descendants(service: LineageService) -> None:
-    trace = service.trace(DEVICE_JJ)
-    assert trace.root == DEVICE_JJ
-    assert set(trace.ancestors) == {STACK_A, FLAKE_F12, FLAKE_GR, PROTOCOL}
-    # the cooldown's run of the other device is reached through the cooldown.
-    assert set(trace.descendants) == {
-        COOLDOWN_1,
-        RUN_JJ_GATE,
-        RUN_JJ_FRAUNHOFER,
-        RUN_SQ_SHAPIRO,
-    }
+    trace = service.trace(SYSTEM_1)
+    assert trace.root == SYSTEM_1
+    assert set(trace.ancestors) == {CODEBASE, PROTOCOL}
+    # the analysis is reached through the run; its other run is not a descendant.
+    assert set(trace.descendants) == {INPUT_1, RUN_1, ANALYSIS}
     data = trace.to_json()
     assert {"root", "ancestors", "descendants", "nodes", "edges"} <= set(data)
 
 
 def test_trace_depth_limits_the_hops(service: LineageService) -> None:
-    trace = service.trace(DEVICE_JJ, "ancestors", 1)
-    assert trace.ancestors == (STACK_A,)
+    trace = service.trace(RUN_1, "ancestors", 1)
+    assert trace.ancestors == (INPUT_1,)
     assert trace.descendants == ()
 
 
@@ -347,48 +415,61 @@ def test_trace_unknown_path_is_empty(service: LineageService) -> None:
 
 def test_subgraph_follows_only_included_types(service: LineageService) -> None:
     graph = service.subgraph(
-        FLAKE_F12, "descendants", 10, include_types=("flake", "stack", "device")
+        CODEBASE, "descendants", 10, include_types=("codebase", "system", "sim_input")
     )
-    assert paths(graph) == {FLAKE_F12, STACK_A, DEVICE_JJ, DEVICE_SQ}
+    assert paths(graph) == {CODEBASE, SYSTEM_1, SYSTEM_2, INPUT_1, INPUT_2}
 
 
 # --- cycles and integrity codes -------------------------------------------------
 
-CYCLE_DEVICE = """---
-type: device
-stack: "[[2026-12-01 R01 G-ZZ-001 gate sweep]]"
-status: "fabricated"
+CYCLE_SYSTEM = """---
+type: system
+codebase: "[[INP-261201-01]]"
+status: "prepared"
 ---
 """
-CYCLE_RUN = """---
-type: run
-device: "[[G-ZZ-001]]"
-kind: "IV-gate"
+CYCLE_INPUT = """---
+type: sim_input
+system: "[[SYS-099]]"
 date: "2026-12-01"
-status: "raw"
+---
+"""
+PROTOCOL_WITH_SYSTEMS = """---
+type: sim_protocol
+version: "1"
+systems:
+  - "[[SYS-001]]"
+  - "[[SYS-002]]"
+---
+"""
+RETIRED_SYSTEM = """---
+type: system
+codebase: "[[CODE-gromacs]]"
+status: "retired"
 ---
 """
 
 
 def test_lineage_cycle_terminates_and_summary_reports_wrong_parent_type(
-    vault: Path, state_dir: Path, device_registry: ProfileRegistry
+    vault: Path, state_dir: Path, sim_registry: ProfileRegistry
 ) -> None:
-    device = "14_Devices/G-ZZ-001.md"
-    run = "22_Runs/2026-12-01 R01 G-ZZ-001 gate sweep.md"
-    write(vault, device, CYCLE_DEVICE)
-    write(vault, run, CYCLE_RUN)
-    index = build_index(vault, state_dir, device_registry)
+    system = "17_Systems/SYS-099.md"
+    sim_input = "18_Sim_Inputs/INP-261201-01.md"
+    write(vault, system, CYCLE_SYSTEM)
+    write(vault, sim_input, CYCLE_INPUT)
+    index = build_index(vault, state_dir, sim_registry)
     try:
-        service = LineageService(index, device_registry)
+        service = LineageService(index, sim_registry)
         edges = edge_set(service.graph())
-        trace = service.trace(device, "both", 10)
-        summary = service.summary(device)
+        trace = service.trace(system, "both", 10)
+        summary = service.summary(system)
     finally:
         index.close()
-    assert (run, device, "stack") in edges and (device, run, "device") in edges
-    assert trace.ancestors == (run,)
-    assert trace.descendants == (run,)
-    assert {"code": "wrong_parent_type", "field": "stack"} in summary["warnings"]
+    assert (sim_input, system, "codebase") in edges
+    assert (system, sim_input, "system") in edges
+    assert trace.ancestors == (sim_input,)
+    assert trace.descendants == (sim_input,)
+    assert {"code": "wrong_parent_type", "field": "codebase"} in summary["warnings"]
 
 
 # --- summary --------------------------------------------------------------------
@@ -397,76 +478,113 @@ def test_lineage_cycle_terminates_and_summary_reports_wrong_parent_type(
 def test_summary_lists_parents_children_and_no_warnings_for_seed(
     service: LineageService,
 ) -> None:
-    summary = service.summary(DEVICE_JJ)
-    assert summary["type"] == "device"
-    assert summary["profile_id"] == DEVICE_PROFILE
+    summary = service.summary(SYSTEM_1)
+    assert summary["type"] == "system"
+    assert summary["profile_id"] == SIM_PROFILE
     assert summary["in_active_profile"] is True
     assert summary["parents"] == [
         {
-            "field": "stack",
-            "parent_type": "stack",
+            "field": "codebase",
+            "parent_type": "codebase",
             "cardinality": "one",
             "required": False,
             "items": [
-                {"name": "STK-A", "path": STACK_A, "type": "stack", "status": None}
+                {
+                    "name": "CODE-gromacs",
+                    "path": CODEBASE,
+                    "type": "codebase",
+                    "status": None,
+                }
             ],
-        }
+        },
+        {
+            "field": "protocol",
+            "parent_type": "sim_protocol",
+            "cardinality": "one",
+            "required": False,
+            "items": [
+                {
+                    "name": "SPR-npt298-v1",
+                    "path": PROTOCOL,
+                    "type": "sim_protocol",
+                    "status": None,
+                }
+            ],
+        },
     ]
     children = {(item["type"], item["field"]): item for item in summary["children"]}
-    assert children[("run", "device")]["total"] == 2
-    assert children[("cooldown", "devices")]["items"][0]["path"] == COOLDOWN_1
+    assert children[("sim_input", "system")]["total"] == 1
+    assert children[("sim_input", "system")]["items"][0]["path"] == INPUT_1
     assert summary["warnings"] == []
+    codebase = service.summary(CODEBASE)
+    assert [(c["type"], c["total"]) for c in codebase["children"]] == [("system", 2)]
+    assert codebase["warnings"] == []
 
 
 def test_summary_inverse_field_matching_children_has_no_warning(
-    service: LineageService,
+    vault: Path, state_dir: Path, variant_registry: ProfileRegistry
 ) -> None:
-    summary = service.summary(PROTOCOL)
+    write(vault, PROTOCOL, PROTOCOL_WITH_SYSTEMS)
+    index = build_index(vault, state_dir, variant_registry)
+    try:
+        summary = LineageService(index, variant_registry).summary(PROTOCOL)
+    finally:
+        index.close()
     assert summary["warnings"] == []
     children = summary["children"]
-    assert children[0]["type"] == "stack" and children[0]["total"] == 2
+    assert children[0]["type"] == "system" and children[0]["total"] == 2
 
 
 @pytest.mark.parametrize(
     ("rel", "text", "warning"),
     [
         (
-            "22_Runs/2026-12-02 R01 G-JJ-003 gate sweep.md",
-            '---\ntype: run\ndevice: "⟦?⟧"\nkind: "IV-gate"\ndate: "2026-12-02"\n---\n',
-            {"code": "missing_parent", "field": "device"},
+            "18_Sim_Inputs/INP-261202-01.md",
+            '---\ntype: sim_input\nsystem: "⟦?⟧"\ndate: "2026-12-02"\n---\n',
+            {"code": "missing_parent", "field": "system"},
         ),
         (
-            "22_Runs/2026-12-03 R01 G-JJ-003 gate sweep.md",
-            '---\ntype: run\ndevice: "[[G-XX-404]]"\nkind: "IV-gate"\n---\n',
-            {"code": "broken_parent", "field": "device"},
+            "18_Sim_Inputs/INP-261203-01.md",
+            '---\ntype: sim_input\nsystem: "[[SYS-404]]"\ndate: "2026-12-03"\n---\n',
+            {"code": "broken_parent", "field": "system"},
         ),
         (
-            "22_Runs/2026-12-04 R01 G-JJ-003 gate sweep.md",
-            '---\ntype: run\ndevice:\n  - "[[G-JJ-003]]"\n  - "[[G-SQ-001]]"\n---\n',
-            {"code": "bad_cardinality", "field": "device"},
-        ),
-        (
-            "11_Protocols/PRT-stack-v3.md",
-            '---\ntype: protocol\nversion: "3"\nstacks:\n  - "[[STK-A]]"\n---\n',
-            {"code": "inverse_mismatch", "field": "stacks"},
+            "18_Sim_Inputs/INP-261204-01.md",
+            '---\ntype: sim_input\nsystem:\n  - "[[SYS-001]]"\n'
+            '  - "[[SYS-002]]"\n---\n',
+            {"code": "bad_cardinality", "field": "system"},
         ),
     ],
 )
 def test_summary_reports_integrity_codes(
     vault: Path,
     state_dir: Path,
-    device_registry: ProfileRegistry,
+    sim_registry: ProfileRegistry,
     rel: str,
     text: str,
     warning: dict[str, object],
 ) -> None:
     write(vault, rel, text)
-    index = build_index(vault, state_dir, device_registry)
+    index = build_index(vault, state_dir, sim_registry)
     try:
-        summary = LineageService(index, device_registry).summary(rel)
+        summary = LineageService(index, sim_registry).summary(rel)
     finally:
         index.close()
     assert warning in summary["warnings"]
+
+
+def test_summary_inverse_field_naming_other_children_reports_inverse_mismatch(
+    vault: Path, state_dir: Path, variant_registry: ProfileRegistry
+) -> None:
+    rel = "16_Sim_Protocols/SPR-npt310-v1.md"
+    text = '---\ntype: sim_protocol\nversion: "1"\nsystems:\n  - "[[SYS-001]]"\n---\n'
+    write(vault, rel, text)
+    index = build_index(vault, state_dir, variant_registry)
+    try:
+        summary = LineageService(index, variant_registry).summary(rel)
+    finally:
+        index.close()
+    assert {"code": "inverse_mismatch", "field": "systems"} in summary["warnings"]
 
 
 def test_summary_of_note_outside_profiles_is_empty(service: LineageService) -> None:
@@ -482,9 +600,13 @@ def test_summary_of_note_outside_profiles_is_empty(service: LineageService) -> N
 
 
 def test_summary_of_other_profile_type_is_not_in_active_profile(
-    service: LineageService,
+    vault: Path, state_dir: Path, variant_registry: ProfileRegistry
 ) -> None:
-    summary = service.summary("20_Measurements/Raman/Raman-261006-01.md")
-    assert summary["profile_id"] == EVIDENCE_PROFILE
+    index = build_index(vault, state_dir, variant_registry)
+    try:
+        summary = LineageService(index, variant_registry).summary(ANALYSIS)
+    finally:
+        index.close()
+    assert summary["profile_id"] == SIM_PROFILE
     assert summary["in_active_profile"] is False
-    assert summary["parents"][0]["items"][0]["name"] == "S-261006-01"
+    assert summary["parents"][0]["items"][0]["name"] == "SIM-261112-01"

@@ -31,7 +31,7 @@ byte-identical files. Downloads (about 115 MB) are md5-checked and stay in the
 folder given with --downloads; they are never written next to this script.
 
 Usage (repository root):
-    uv run --script sample_raw_data_md/convert_zenodo_7533587.py \
+    uv run --script sample_raw_data/convert_zenodo_7533587.py \
         --downloads /path/to/scratch/md-data
 """
 

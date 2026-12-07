@@ -88,7 +88,7 @@ def seed_graph(tmp_path_factory: pytest.TempPathFactory) -> Iterator[LineageGrap
         PROFILES_DIR,
         base / "user",
         base / "state",
-        active_profile="device-lineage-eln",
+        active_profile="computational-sim",
         knap=None,
     )
     index = Indexer(base / "vault", base / "index", registry)

@@ -21,7 +21,12 @@ from backend.main import (
 from backend.mcp_server.mount import MCP_HTTP, McpHttpService
 from backend.plugin_api import JsonValue
 from backend.settings import Settings, build_settings
-from backend.tests.conftest import INDEX_READY_TIMEOUT_S, app_environ, open_api_client
+from backend.tests.conftest import (
+    BUILTIN_PROFILE_ID,
+    INDEX_READY_TIMEOUT_S,
+    app_environ,
+    open_api_client,
+)
 from backend.workers.jobs import JOBS, Job, JobService
 from backend.workers.knowledge_linker import KNOWLEDGE_LINKER, KnowledgeLinker
 from backend.workers.measurement_analyzer import (
@@ -124,7 +129,7 @@ def test_adopted_vault_writer_raises_through_installed_notifier(
         ctx.services.register(NOTIFICATIONS, notifier)
         assert ctx.writer is None
 
-        ctx.adopt("device-lineage-eln")
+        ctx.adopt(BUILTIN_PROFILE_ID)
 
         assert ctx.writer is not None
         assert ctx.writer._notifier is notifier

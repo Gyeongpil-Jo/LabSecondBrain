@@ -25,7 +25,7 @@ from backend.tests.conftest import FrozenClock
 
 REPO_ROOT: Final = Path(__file__).resolve().parents[2]
 PROFILES_DIR: Final = REPO_ROOT / "profiles"
-BUILTIN_IDS: Final = ("evidence-lab", "device-lineage-eln", "computational-sim")
+BUILTIN_IDS: Final = ("computational-sim",)
 
 DEVICE_FIELDS: Final[Mapping[str, str]] = {
     "stack": "link",

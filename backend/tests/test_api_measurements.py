@@ -1,9 +1,12 @@
 """``/api/measurements`` (docs 05 3.7, 03 3.2).
 
 The app runs with the notifications, supervisor and analyzer installers on a
-vault seeded from ``sample_vault/`` with ``evidence-lab`` active. The analyzer's
-child is replaced by a launcher that writes a fixed result, so the routes and the
-queued jobs are tested without starting the plugin.
+vault seeded from ``sample_vault/`` with ``computational-sim`` active. The seed
+has one raw run (``SIM-261112-02``) and one processed run (``SIM-261112-01``);
+tests that need another run (a second raw one, or a ``scf`` run without a plugin)
+write it next to them with ``_add_run``. The analyzer's child is replaced by a
+launcher that writes a fixed result, so the routes and the queued jobs are tested
+without starting the plugin.
 """
 
 from __future__ import annotations
@@ -28,12 +31,16 @@ from backend.workers.measurement_analyzer import MeasurementAnalyzer
 if TYPE_CHECKING:
     import httpx2 as httpx
 
-RAMAN_01: Final = "20_Measurements/Raman/Raman-261007-01.md"
-RAMAN_02: Final = "20_Measurements/Raman/Raman-261007-02.md"
-RAMAN_DONE: Final = "20_Measurements/Raman/Raman-261006-01.md"
-PL_DONE: Final = "20_Measurements/PL/PL-261008-01.md"
-SAMPLE_NOTE: Final = "10_Samples/S-261006-01.md"
-PLOT_01: Final = "_attachments/Analysis_Plots/Raman-261007-01.quicklook.png"
+RUNS_FOLDER: Final = "25_Sim_Runs"
+RAW_RUN: Final = f"{RUNS_FOLDER}/SIM-261112-02.md"
+RAW_DATA: Final = "apoe-fh/ff14sb_clust5_4.csv"
+DONE_RUN: Final = f"{RUNS_FOLDER}/SIM-261112-01.md"
+SECOND_RAW_RUN: Final = "SIM-261112-03"
+SCF_RUN: Final = "SIM-261112-04"
+"""A run whose ``kind`` no plugin of ``computational-sim`` handles."""
+PRACTICE_DATA: Final = "apoe-fh/practice.csv"
+SYSTEM_NOTE: Final = "17_Systems/SYS-001.md"
+PLOT_RAW: Final = "_attachments/Analysis_Plots/SIM-261112-02.quicklook.png"
 PNG_BYTES: Final = b"\x89PNG\r\n\x1a\n" + b"\x00" * 32
 JOB_WAIT_S: Final = 30.0
 INSTALLERS: Final = (
@@ -42,7 +49,21 @@ INSTALLERS: Final = (
     measurement_analyzer.install,
 )
 RESULT: Final = {
-    "fields": {"peak_position": 2680.5, "peak_width": 31.25, "intensity_ratio": 1.75},
+    "fields": {
+        "obs_mean": -2293947.0,
+        "obs_std": 1647.75,
+        "obs_drift": 6.5,
+        "obs_sem": 26.0,
+        "equil_time": 0.0,
+        "temperature_mean": 298.0,
+        "pressure_mean": 1.75,
+        "density_mean": 1018.0,
+        "energy_drift": 24800.0,
+        "rmsd_mean": 0.5,
+        "rg_mean": 2.75,
+        "heat_capacity": 6311.0,
+        "compressibility": 5.9e-05,
+    },
     "plots": {"quicklook": "quicklook.png"},
     "quality": "ok",
     "quality_reasons": [],
@@ -89,6 +110,26 @@ def _vault_text(client: ApiTestClient, path: str) -> str:
     return (writer.root / path).read_text(encoding="utf-8")
 
 
+def _add_run(
+    client: ApiTestClient, name: str, *, kind: str = "md", status: str = "raw"
+) -> str:
+    """Write a run like the seeded raw one under ``name`` and index it."""
+    seed = _vault_text(client, RAW_RUN)
+    text = (
+        seed.replace("SIM-261112-02", name)
+        .replace('kind: "md"', f'kind: "{kind}"')
+        .replace('status: "raw"', f'status: "{status}"')
+        .replace(f'data_path: "{RAW_DATA}"', f'data_path: "{PRACTICE_DATA}"')
+    )
+    assert text.count(name) >= 1 and f'kind: "{kind}"' in text
+    path = f"{RUNS_FOLDER}/{name}.md"
+    writer = client.ctx.writer
+    assert writer is not None and client.ctx.indexer is not None
+    (writer.root / path).write_text(text, encoding="utf-8")
+    client.ctx.indexer.refresh_paths([path])
+    return path
+
+
 # --- pending -------------------------------------------------------------------------
 
 
@@ -97,36 +138,45 @@ def test_pending_lists_raw_notes_with_blocked_reason(client: ApiTestClient) -> N
 
     assert response.status_code == 200
     body = response.json()
-    assert body["total"] == 2
+    assert body["total"] == 1
     first = body["items"][0]
     assert first == {
-        "path": RAMAN_01,
-        "name": "Raman-261007-01",
-        "type": "measurement",
-        "selector": "Raman",
-        "plugin": "raman_spectrum",
+        "path": RAW_RUN,
+        "name": "SIM-261112-02",
+        "type": "sim_run",
+        "selector": "md",
+        "plugin": "trajectory_summary",
         "data_path": {
-            "field": "raw_path",
-            "value": "raman/Raman-261007-01.csv",
+            "field": "data_path",
+            "value": RAW_DATA,
             "display": first["data_path"]["display"],
             "error": None,
         },
         "blocked": None,
     }
-    assert first["data_path"]["display"].endswith("raman/Raman-261007-01.csv")
-    assert [item["path"] for item in body["items"]] == [RAMAN_01, RAMAN_02]
+    assert first["data_path"]["display"].endswith(RAW_DATA)
+
+
+def test_pending_lists_every_raw_note_in_path_order(client: ApiTestClient) -> None:
+    second = _add_run(client, SECOND_RAW_RUN)
+
+    body = client.get("/api/measurements/pending").json()
+
+    assert body["total"] == 2
+    assert [item["path"] for item in body["items"]] == [RAW_RUN, second]
 
 
 def test_pending_marks_a_held_note_rollback_hold(client: ApiTestClient) -> None:
     writer = client.ctx.writer
     assert writer is not None
-    writer.git.holds.add([RAMAN_02], "b-rolled-back")
+    second = _add_run(client, SECOND_RAW_RUN)
+    writer.git.holds.add([second], "b-rolled-back")
 
     items = client.get("/api/measurements/pending").json()["items"]
 
     assert [(i["path"], i["blocked"]) for i in items] == [
-        (RAMAN_01, None),
-        (RAMAN_02, "rollback_hold"),
+        (RAW_RUN, None),
+        (second, "rollback_hold"),
     ]
 
 
@@ -136,31 +186,33 @@ def test_pending_marks_a_held_note_rollback_hold(client: ApiTestClient) -> None:
 def test_run_queues_human_triggered_jobs_and_rejects_the_rest(
     client: ApiTestClient,
 ) -> None:
+    scf_done = _add_run(client, SCF_RUN, kind="scf", status="processed")
+
     response = client.post(
         "/api/measurements/run",
-        json={"paths": [RAMAN_01, RAMAN_DONE, PL_DONE, SAMPLE_NOTE]},
+        json={"paths": [RAW_RUN, DONE_RUN, scf_done, SYSTEM_NOTE]},
     )
 
     assert response.status_code == 202
     body = response.json()
     assert body["rejected"] == [
-        {"path": RAMAN_DONE, "code": "overwrite"},
-        {"path": PL_DONE, "code": "no_plugin"},
-        {"path": SAMPLE_NOTE, "code": "not_analyzable"},
+        {"path": DONE_RUN, "code": "overwrite"},
+        {"path": scf_done, "code": "no_plugin"},
+        {"path": SYSTEM_NOTE, "code": "not_analyzable"},
     ]
     [job] = body["jobs"]
-    assert (job["kind"], job["key"]) == ("analyze", RAMAN_01)
+    assert (job["kind"], job["key"]) == ("analyze", RAW_RUN)
     done = _wait_job(client, job["id"])
     assert done["state"] == "succeeded", done
     assert done["result"]["outcome"] == "written"
-    assert 'status: "processed"' in _vault_text(client, RAMAN_01)
+    assert 'status: "processed"' in _vault_text(client, RAW_RUN)
     assert client.ctx.audit is not None
-    records = [r for r in client.ctx.audit.tail(20) if r.path == RAMAN_01]
+    records = [r for r in client.ctx.audit.tail(20) if r.path == RAW_RUN]
     assert {r.origin for r in records} == {"human_triggered"}
 
 
 def test_run_rejects_more_than_100_paths(client: ApiTestClient) -> None:
-    response = client.post("/api/measurements/run", json={"paths": [RAMAN_01] * 101})
+    response = client.post("/api/measurements/run", json={"paths": [RAW_RUN] * 101})
 
     assert response.status_code == 422
 
@@ -169,10 +221,10 @@ def test_run_rejects_more_than_100_paths(client: ApiTestClient) -> None:
 
 
 def test_reanalyze_processed_note_needs_overwrite_waiver(client: ApiTestClient) -> None:
-    refused = client.post("/api/measurements/reanalyze", json={"path": RAMAN_DONE})
+    refused = client.post("/api/measurements/reanalyze", json={"path": DONE_RUN})
     accepted = client.post(
         "/api/measurements/reanalyze",
-        json={"path": RAMAN_DONE, "waive": ["overwrite"]},
+        json={"path": DONE_RUN, "waive": ["overwrite"]},
     )
 
     assert refused.status_code == 409
@@ -184,12 +236,18 @@ def test_reanalyze_processed_note_needs_overwrite_waiver(client: ApiTestClient) 
 
 
 @pytest.mark.parametrize(
-    ("path", "code"),
-    [(PL_DONE, "no_plugin"), (SAMPLE_NOTE, "not_analyzable")],
+    ("name", "code"),
+    [(SCF_RUN, "no_plugin"), (SYSTEM_NOTE, "not_analyzable")],
 )
 def test_reanalyze_refuses_with_422(
-    client: ApiTestClient, path: str, code: str
+    client: ApiTestClient, name: str, code: str
 ) -> None:
+    path = (
+        _add_run(client, name, kind="scf", status="processed")
+        if name == SCF_RUN
+        else name
+    )
+
     response = client.post(
         "/api/measurements/reanalyze", json={"path": path, "waive": ["overwrite"]}
     )
@@ -201,14 +259,14 @@ def test_reanalyze_refuses_with_422(
 def test_reanalyze_bad_raw_path_is_422_with_its_code(client: ApiTestClient) -> None:
     writer = client.ctx.writer
     assert writer is not None
-    note = writer.root / RAMAN_01
+    note = writer.root / RAW_RUN
     text = note.read_text(encoding="utf-8")
     note.write_text(
-        text.replace('"raman/Raman-261007-01.csv"', '"../outside.csv"'),
+        text.replace(f'"{RAW_DATA}"', '"../outside.csv"'),
         encoding="utf-8",
     )
 
-    response = client.post("/api/measurements/reanalyze", json={"path": RAMAN_01})
+    response = client.post("/api/measurements/reanalyze", json={"path": RAW_RUN})
 
     assert response.status_code == 422
     assert _code(response) == "raw_traversal"
@@ -217,20 +275,20 @@ def test_reanalyze_bad_raw_path_is_422_with_its_code(client: ApiTestClient) -> N
 def test_reanalyze_needs_path_cannot_be_waived(client: ApiTestClient) -> None:
     writer = client.ctx.writer
     assert writer is not None
-    note = writer.root / RAMAN_01
+    note = writer.root / RAW_RUN
     text = note.read_text(encoding="utf-8")
     note.write_text(
-        text.replace('raw_path: "raman/Raman-261007-01.csv"', "raw_path:"),
+        text.replace(f'data_path: "{RAW_DATA}"', "data_path:"),
         encoding="utf-8",
     )
 
     response = client.post(
         "/api/measurements/reanalyze",
-        json={"path": RAMAN_01, "waive": ["overwrite", "missing_conditions"]},
+        json={"path": RAW_RUN, "waive": ["overwrite", "missing_conditions"]},
     )
     bad_waive = client.post(
         "/api/measurements/reanalyze",
-        json={"path": RAMAN_01, "waive": ["needs_path"]},
+        json={"path": RAW_RUN, "waive": ["needs_path"]},
     )
 
     assert response.status_code == 409
@@ -242,11 +300,11 @@ def test_reanalyze_needs_path_cannot_be_waived(client: ApiTestClient) -> None:
 
 
 def test_result_reads_fields_and_the_latest_run(client: ApiTestClient) -> None:
-    before = client.get("/api/measurements/result", params={"path": RAMAN_01})
-    job = client.post("/api/measurements/run", json={"paths": [RAMAN_01]})
+    before = client.get("/api/measurements/result", params={"path": RAW_RUN})
+    job = client.post("/api/measurements/run", json={"paths": [RAW_RUN]})
     _wait_job(client, job.json()["jobs"][0]["id"])
 
-    after = client.get("/api/measurements/result", params={"path": RAMAN_01})
+    after = client.get("/api/measurements/result", params={"path": RAW_RUN})
 
     assert before.status_code == 200
     assert before.json()["last_run"] is None
@@ -254,25 +312,27 @@ def test_result_reads_fields_and_the_latest_run(client: ApiTestClient) -> None:
     body = after.json()
     assert body["state"] == "processed"
     assert body["quality"] == "ok"
-    assert body["fields"][0] == {
-        "key": "peak_position",
-        "value": 2680.5,
-        "unit": "cm^-1",
+    by_key = {field["key"]: field for field in body["fields"]}
+    assert body["fields"][0] == {"key": "obs_mean", "value": -2293947.0, "unit": None}
+    assert by_key["temperature_mean"] == {
+        "key": "temperature_mean",
+        "value": 298.0,
+        "unit": "K",
     }
-    assert body["plots"] == [{"name": "quicklook", "path": PLOT_01}]
-    assert body["data_path"]["value"] == "raman/Raman-261007-01.csv"
+    assert body["plots"] == [{"name": "quicklook", "path": PLOT_RAW}]
+    assert body["data_path"]["value"] == RAW_DATA
     last = body["last_run"]
     assert (last["outcome"], last["origin"], last["plugin_id"]) == (
         "written",
         "human_triggered",
-        "raman_spectrum",
+        "trajectory_summary",
     )
     assert last["batch_id"]
 
 
 def test_result_of_missing_note_is_404(client: ApiTestClient) -> None:
     response = client.get(
-        "/api/measurements/result", params={"path": "20_Measurements/none.md"}
+        "/api/measurements/result", params={"path": f"{RUNS_FOLDER}/none.md"}
     )
 
     assert response.status_code == 404

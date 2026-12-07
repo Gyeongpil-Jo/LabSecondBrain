@@ -17,6 +17,7 @@ from backend.core.vault_writer import VaultWriter
 from backend.main import create_app
 from backend.settings import Settings, build_settings
 from backend.tests.conftest import (
+    BUILTIN_PROFILE_ID,
     INDEX_READY_TIMEOUT_S,
     ApiTestClient,
     app_environ,
@@ -30,7 +31,7 @@ if TYPE_CHECKING:
 REPO_ROOT: Final = Path(__file__).resolve().parents[2]
 SAMPLE_VAULT: Final = REPO_ROOT / "sample_vault"
 AG: Final = WriteOrigin.AGENT
-KNOWLEDGE: Final = "30_Analysis/PPT_Knowledge/LabMeeting-261006.md"
+KNOWLEDGE: Final = "30_Analysis/PPT_Knowledge/LabMeeting-261118.md"
 KNOWLEDGE_TEXT: Final = (
     '---\ntype: ppt_knowledge\ntitle: "Lab meeting"\n---\n# Lab meeting\n\n'
     "Slide 01.\n"
@@ -88,7 +89,7 @@ def adopted_client(tmp_path: Path) -> Iterator[ApiTestClient]:
     make_user_repository(settings.vault_path, gitignore=USER_GITIGNORE)
     with open_api_client(create_app(settings)) as client:
         response = client.post(
-            "/api/vault/adoption", json={"profile_id": "evidence-lab"}
+            "/api/vault/adoption", json={"profile_id": BUILTIN_PROFILE_ID}
         )
         assert response.status_code == 200, response.text
         assert client.ctx.wait_index_ready(INDEX_READY_TIMEOUT_S)
@@ -183,7 +184,9 @@ def test_adoption_preview_with_local_filter_driver_refuses_and_runs_nothing(
 
     with open_api_client(create_app(settings)) as client:
         preview = client.get("/api/vault/adoption")
-        adopt = client.post("/api/vault/adoption", json={"profile_id": "evidence-lab"})
+        adopt = client.post(
+            "/api/vault/adoption", json={"profile_id": BUILTIN_PROFILE_ID}
+        )
         status = client.get("/api/status").json()
 
     assert (preview.status_code, code(preview)) == (409, "adoption_unsafe_git_config")

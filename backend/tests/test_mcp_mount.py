@@ -64,8 +64,8 @@ INITIALIZE: Final = {
     },
 }
 HTTP_TIMEOUT: Final = httpx2.Timeout(30.0, read=300.0)
-DEVICE_PATH: Final = "14_Devices/G-JJ-003.md"
-SAMPLE_PATH: Final = "10_Samples/S-261006-01.md"
+SYSTEM_PATH: Final = "17_Systems/SYS-001.md"
+PROTOCOL_PATH: Final = "16_Sim_Protocols/SPR-npt298-v1.md"
 
 
 @pytest.fixture
@@ -168,7 +168,7 @@ def test_mcp_trailing_slash_redirects_to_mcp(mcp_client: ApiTestClient) -> None:
 def test_spa_fallback_still_served_after_mcp_routes(
     mcp_client: ApiTestClient,
 ) -> None:
-    deep_link = mcp_client.get("/notes/14_Devices/G-JJ-003.md")
+    deep_link = mcp_client.get(f"/notes/{SYSTEM_PATH}")
     unknown_api = mcp_client.get("/api/does-not-exist")
 
     assert deep_link.status_code == 200
@@ -265,24 +265,24 @@ async def test_mounted_endpoint_lists_and_calls_tools_over_streamable_http(
         ) as client,
     ):
         tools = (await client.list_tools()).tools
-        result = await client.call_tool("read_note", {"path": DEVICE_PATH})
+        result = await client.call_tool("read_note", {"path": SYSTEM_PATH})
         refused = await client.call_tool("read_note", {"path": ".git/config"})
 
     assert sorted(tool.name for tool in tools) == sorted(TOOL_NAMES)
     assert result.is_error is False
     assert result.structured_content is not None
-    assert result.structured_content["name"] == "G-JJ-003"
+    assert result.structured_content["name"] == "SYS-001"
     assert refused.is_error is True
 
 
 async def _every_tool(reader: VaultReadPort) -> list[BaseModel]:
-    filters = [TableFilterInput(field="technique", op="eq", value="Raman")]
-    sort = [TableSortInput(field="meas_id", direction="desc")]
+    filters = [TableFilterInput(field="kind", op="eq", value="md")]
+    sort = [TableSortInput(field="data_path", direction="desc")]
     return [
-        await reader.search_notes("Raman sample", None, 5),
-        await reader.read_note(DEVICE_PATH, 10, 1_000),
-        await reader.query_table("measurement", filters, ["meas_id"], sort, 10, 0),
-        await reader.get_lineage(SAMPLE_PATH, "descendants", 2),
+        await reader.search_notes("RMSD apoE2", None, 5),
+        await reader.read_note(SYSTEM_PATH, 10, 1_000),
+        await reader.query_table("sim_run", filters, ["data_path"], sort, 10, 0),
+        await reader.get_lineage(PROTOCOL_PATH, "descendants", 2),
         await reader.list_pending_candidates(20, 0, True),
     ]
 

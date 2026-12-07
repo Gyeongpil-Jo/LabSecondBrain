@@ -100,16 +100,13 @@ jobs:
           -f docker-compose.yml -f docker-compose.dev.yml build app
       # The sample folders and env.example are not in the image (.dockerignore);
       # the tests that read them get them mounted read-only (Dockerfile, dev stage).
-      # Both sample sets are mounted: the tests pin the tbg set (conftest.py), but
-      # the md modules import sample_ppt_watch_md and the md first-tick test
-      # (requires_soffice) reads sample_raw_data_md and sample_ppt_watch_md.
+      # The test modules import the sample_ppt_watch package and the first-tick
+      # test (requires_soffice) reads sample_raw_data and sample_ppt_watch.
       - name: Slide rendering tests inside the dev image
         run: |
           docker run --rm --network none \
             -v "$PWD/sample_raw_data:/app/sample_raw_data:ro" \
             -v "$PWD/sample_ppt_watch:/app/sample_ppt_watch:ro" \
-            -v "$PWD/sample_raw_data_md:/app/sample_raw_data_md:ro" \
-            -v "$PWD/sample_ppt_watch_md:/app/sample_ppt_watch_md:ro" \
             -v "$PWD/env.example:/app/env.example:ro" \
             lab-second-brain-web:dev pytest backend/tests -m requires_soffice -p no:cacheprovider -rs
       - uses: astral-sh/setup-uv@v6

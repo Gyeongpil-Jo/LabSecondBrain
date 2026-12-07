@@ -63,9 +63,9 @@ from backend.workers.knowledge_store import Deck
 from backend.workers.knowledge_track_a import LiteratureEntry, title_key, track_a_links
 from backend.workers.supervisor import JobContext, Tick
 
-SOURCE: Final = "TBG/2026-10/group meeting.pptx"
+SOURCE: Final = "apoE-FH/2026-11/group meeting.pptx"
 DECK: Final = "group meeting"
-IMPORT_PATH: Final = f"30_Analysis/PPT_Imports/TBG/_Unassigned/{DECK}.import.md"
+IMPORT_PATH: Final = f"30_Analysis/PPT_Imports/apoE-FH/_Unassigned/{DECK}.import.md"
 KNOWLEDGE_PATH: Final = f"30_Analysis/PPT_Knowledge/{DECK}.knowledge.md"
 REVIEW_FOLDER: Final = f"00_Inbox/PPT_연결검토/{DECK}"
 SOURCE_SHA_A: Final = "1" * 64
@@ -75,10 +75,18 @@ CONTENT_B: Final = "b" * 64
 PPT_WATCHER: Final = "worker:ppt_watcher"
 TRACK_B_DETAIL: Final = "llm:track_b"
 
-MAGIC_SLIDE: Final = (
-    "Flat bands appear in twisted bilayer graphene near the magic angle."
+VOLUME_SLIDE: Final = (
+    "Box volume fluctuations of the NPT run give the isothermal compressibility."
 )
-RAMAN_SLIDE: Final = "Raman 2D band linewidth broadens for our samples at small twist."
+RG_SLIDE: Final = (
+    "Radius of gyration of the complex shrinks slowly over the 250 ns run."
+)
+CONCEPT: Final = "Isothermal compressibility"
+CONCEPT_PATH: Final = f"50_Concepts/{CONCEPT}.md"
+RG_CONCEPT: Final = "Radius of gyration"
+CP_CONCEPT: Final = "Heat capacity from fluctuations"
+LONG_TITLE: Final = "Convergence of the radius of gyration in long protein complex runs"
+LONG_TITLE_IMPORT: Final = "@doe2024convergence.import"
 LONG_SLIDE_LINES: Final = 5_000
 LONG_SLIDE_BUDGET_S: Final = 1.0
 
@@ -101,7 +109,7 @@ def import_note(
     )
     frontmatter = ImportFrontmatter(
         title=DECK,
-        project="TBG",
+        project="apoE-FH",
         target="",
         source_path=SOURCE,
         source_sha256=source_sha,
@@ -159,7 +167,7 @@ def candidate(
     evidence: str,
     target: str,
     *,
-    text: str = MAGIC_SLIDE,
+    text: str = VOLUME_SLIDE,
 ) -> CandidateRecord:
     """A pending ``llm_inferred`` record for the slide whose text is ``text``."""
     return CandidateRecord(
@@ -215,6 +223,17 @@ def entries(ctx: AppContext) -> list[tuple[int, str, str, str | None, bool]]:
         (e.slide_number, e.target_note, e.link_method, e.candidate_note, e.stale)
         for e in knowledge(ctx).entries
     ]
+
+
+def put_long_title_import(ctx: AppContext) -> None:
+    """A literature import note with ``LONG_TITLE`` and no human literature note."""
+    citekey = LONG_TITLE_IMPORT.removeprefix("@").removesuffix(".import")
+    put_file(
+        ctx,
+        f"40_Literature/{LONG_TITLE_IMPORT}.md",
+        f'---\ntype: literature_import\ncitekey: "{citekey}"\n'
+        f'title: "{LONG_TITLE}"\nstatus: "imported"\n---\n# {LONG_TITLE}\n',
+    )
 
 
 def enable_claude(ctx: AppContext, transport: FakeClaudeTransport) -> None:
@@ -288,21 +307,18 @@ def notices(app_ctx: AppContext) -> NotificationService:
 def test_track_a_explicit_link_unique_target_linked(
     app_ctx: AppContext, linker: KnowledgeLinker
 ) -> None:
-    write_deck(app_ctx, ["Compare our sweep with [[Magic angle|매직각]] estimates."])
+    slide = f"Compare our runs with [[{CONCEPT}|등온 압축률]] estimates."
+    write_deck(app_ctx, [slide])
 
     result = linker.sync().result
 
     assert result["written"] == [KNOWLEDGE_PATH]
-    assert entries(app_ctx) == [(1, "Magic angle", "explicit_link", None, False)]
+    assert entries(app_ctx) == [(1, CONCEPT, "explicit_link", None, False)]
     note = knowledge(app_ctx)
-    assert note.links == ("Magic angle",)
-    assert note.entries[0].evidence_sentence == (
-        "Compare our sweep with [[Magic angle|매직각]] estimates."
-    )
+    assert note.links == (CONCEPT,)
+    assert note.entries[0].evidence_sentence == slide
     links = linker.links_for(SOURCE)
-    assert [(link.slide_number, link.target_note) for link in links] == [
-        (1, "Magic angle")
-    ]
+    assert [(link.slide_number, link.target_note) for link in links] == [(1, CONCEPT)]
     assert links[0].candidate_path is None
     assert links[0].source_sha256 == SOURCE_SHA_A
 
@@ -310,8 +326,8 @@ def test_track_a_explicit_link_unique_target_linked(
 def test_track_a_ambiguous_or_missing_target_not_linked(
     app_ctx: AppContext, linker: KnowledgeLinker
 ) -> None:
-    put_file(app_ctx, "80_Ideas/Twin.md", "# Twin\n")
-    put_file(app_ctx, "13_Stacks/Twin.md", "# Twin\n")
+    put_file(app_ctx, "17_Systems/Twin.md", "# Twin\n")
+    put_file(app_ctx, "35_Sim_Analysis/Twin.md", "# Twin\n")
     write_deck(app_ctx, ["See [[Twin]] and [[No such note]] for details."])
 
     linker.sync()
@@ -324,21 +340,22 @@ def test_track_a_ambiguous_or_missing_target_not_linked(
 def test_track_a_doi_match_is_case_insensitive(
     app_ctx: AppContext, linker: KnowledgeLinker
 ) -> None:
-    write_deck(app_ctx, ["Data from doi 10.5555/LILDP.2025.0142, figure 2."])
+    write_deck(app_ctx, ["Model from doi 10.15252/EMBR.202256467, figure EV2."])
 
     linker.sync()
 
-    assert entries(app_ctx) == [(1, "@seo2025moire", "direct_quote", None, False)]
+    assert entries(app_ctx) == [(1, "@chernyaeva2023apoe", "direct_quote", None, False)]
 
 
 def test_track_a_long_title_matched_and_names_import_without_human_note(
     app_ctx: AppContext, linker: KnowledgeLinker
 ) -> None:
+    put_long_title_import(app_ctx)
     write_deck(
         app_ctx,
         [
-            "Following\ndisorder mapping of twist angle in twisted bilayer GRAPHENE "
-            "by Raman 2D linewidth we map our chip."
+            "Following\nconvergence of the RADIUS of gyration in long protein complex "
+            "runs we check our two force fields."
         ],
     )
 
@@ -346,9 +363,9 @@ def test_track_a_long_title_matched_and_names_import_without_human_note(
 
     note = knowledge(app_ctx)
     assert [(e.target_note, e.link_method) for e in note.entries] == [
-        ("@park2024disorder.import", "direct_quote")
+        (LONG_TITLE_IMPORT, "direct_quote")
     ]
-    assert note.entries[0].evidence_sentence.startswith("disorder mapping of twist")
+    assert note.entries[0].evidence_sentence.startswith("convergence of the RADIUS")
 
 
 def test_track_a_short_title_not_matched(
@@ -356,11 +373,11 @@ def test_track_a_short_title_not_matched(
 ) -> None:
     put_file(
         app_ctx,
-        "40_Literature/@kim2023flat.import.md",
-        '---\ntype: literature_import\ncitekey: "kim2023flat"\n'
-        'title: "Flat bands"\nstatus: "imported"\n---\n# Flat bands\n',
+        "40_Literature/@kim2023box.import.md",
+        '---\ntype: literature_import\ncitekey: "kim2023box"\n'
+        'title: "Box volume"\nstatus: "imported"\n---\n# Box volume\n',
     )
-    write_deck(app_ctx, ["Flat bands everywhere in this sample."])
+    write_deck(app_ctx, ["Box volume everywhere in this run."])
 
     linker.sync()
 
@@ -370,24 +387,22 @@ def test_track_a_short_title_not_matched(
 def test_track_a_title_broken_over_two_lines_starts_at_first_line(
     app_ctx: AppContext, linker: KnowledgeLinker
 ) -> None:
-    first = "Ref: Disorder mapping of twist angle in twisted"
+    put_long_title_import(app_ctx)
+    first = "Ref: Convergence of the radius of gyration in"
     write_deck(
         app_ctx,
-        [f"Intro line\n{first}\nbilayer graphene by Raman 2D linewidth\nOutro"],
+        [f"Intro line\n{first}\nlong protein complex runs\nOutro"],
     )
 
     linker.sync()
 
     [entry] = knowledge(app_ctx).entries
-    assert (entry.target_note, entry.evidence_sentence) == (
-        "@park2024disorder.import",
-        first,
-    )
+    assert (entry.target_note, entry.evidence_sentence) == (LONG_TITLE_IMPORT, first)
 
 
 def test_track_a_title_in_five_thousand_line_slide_links_quickly() -> None:
-    title = "Raman spectroscopy of graphene and graphite layers"
-    reference = f"Ref: Ferrari et al., {title}"
+    title = "Comparison of simple potential functions for simulating liquid water"
+    reference = f"Ref: Jorgensen et al., {title}"
     rows = "\n".join(f"row {i} | a | b" for i in range(LONG_SLIDE_LINES))
     note = parse_import_note(
         build_import_note(
@@ -400,7 +415,7 @@ def test_track_a_title_in_five_thousand_line_slide_links_quickly() -> None:
     )
     deck = Deck(IMPORT_PATH, "0" * 64, note)
     literature = [
-        LiteratureEntry("ferrari2006", "@ferrari2006.import", "", title_key(title))
+        LiteratureEntry("jorgensen1983", "@jorgensen1983.import", "", title_key(title))
     ]
 
     started = time.perf_counter()
@@ -408,7 +423,7 @@ def test_track_a_title_in_five_thousand_line_slide_links_quickly() -> None:
     elapsed = time.perf_counter() - started
 
     assert [(link.target_note, link.link_method) for link in links] == [
-        ("@ferrari2006.import", "direct_quote")
+        ("@jorgensen1983.import", "direct_quote")
     ]
     assert links[0].evidence_sentence == reference
     assert elapsed < LONG_SLIDE_BUDGET_S
@@ -420,11 +435,11 @@ def test_track_a_title_in_five_thousand_line_slide_links_quickly() -> None:
 def test_unlink_record_removes_auto_link_without_deleting_files(
     app_ctx: AppContext, linker: KnowledgeLinker
 ) -> None:
-    write_deck(app_ctx, ["Compare with [[Magic angle]] results."])
+    write_deck(app_ctx, [f"Compare with [[{CONCEPT}]] results."])
     linker.sync()
 
     created = linker.unlink(
-        IMPORT_PATH, 1, "Magic angle", origin_detail="api:approvals.unlink"
+        IMPORT_PATH, 1, CONCEPT, origin_detail="api:approvals.unlink"
     )
     linker.sync(SOURCE)
 
@@ -444,18 +459,16 @@ def test_unlink_record_removes_auto_link_without_deleting_files(
 def test_unlink_of_missing_auto_link_or_deck_raises(
     app_ctx: AppContext, linker: KnowledgeLinker
 ) -> None:
-    write_deck(app_ctx, ["Compare with [[Magic angle]] results."])
-    linker.unlink(IMPORT_PATH, 1, "Magic angle", origin_detail="api:approvals.unlink")
+    write_deck(app_ctx, [f"Compare with [[{CONCEPT}]] results."])
+    linker.unlink(IMPORT_PATH, 1, CONCEPT, origin_detail="api:approvals.unlink")
 
     with pytest.raises(AutoLinkNotFoundError):
-        linker.unlink(
-            IMPORT_PATH, 1, "Magic angle", origin_detail="api:approvals.unlink"
-        )
+        linker.unlink(IMPORT_PATH, 1, CONCEPT, origin_detail="api:approvals.unlink")
     with pytest.raises(DeckNotFoundError):
         linker.unlink(
             "30_Analysis/PPT_Imports/none.import.md",
             1,
-            "Magic angle",
+            CONCEPT,
             origin_detail="api:approvals.unlink",
         )
 
@@ -463,20 +476,18 @@ def test_unlink_of_missing_auto_link_or_deck_raises(
 def test_unlink_then_reapprove_yields_single_link(
     app_ctx: AppContext, linker: KnowledgeLinker
 ) -> None:
-    write_deck(app_ctx, ["Compare with [[Magic angle]] results."])
+    write_deck(app_ctx, [f"Compare with [[{CONCEPT}]] results."])
     created = linker.unlink(
         IMPORT_PATH,
         1,
-        "50_Concepts/Magic angle.md",
+        CONCEPT_PATH,
         origin_detail="api:approvals.unlink",
     )
 
     set_decision(app_ctx, created.path, "approved")
     linker.sync(SOURCE)
 
-    assert entries(app_ctx) == [
-        (1, "Magic angle", "explicit_link", created.name, False)
-    ]
+    assert entries(app_ctx) == [(1, CONCEPT, "explicit_link", created.name, False)]
     assert [link.candidate_path for link in linker.links_for(SOURCE)] == [created.path]
 
 
@@ -486,7 +497,7 @@ def test_unlink_then_reapprove_yields_single_link(
 def test_track_b_without_key_marks_disabled_and_calls_nothing(
     app_ctx: AppContext, linker: KnowledgeLinker, notices: NotificationService
 ) -> None:
-    write_deck(app_ctx, [MAGIC_SLIDE])
+    write_deck(app_ctx, [VOLUME_SLIDE])
 
     report = linker.run_track_b(SOURCE, origin=WriteOrigin.HUMAN_TRIGGERED)
 
@@ -499,9 +510,9 @@ def test_track_b_without_key_marks_disabled_and_calls_nothing(
 def test_track_b_candidate_created_pending_by_llm_origin(
     app_ctx: AppContext, linker: KnowledgeLinker
 ) -> None:
-    transport = FakeClaudeTransport([answer((1, MAGIC_SLIDE, "Magic angle", 0.8))])
+    transport = FakeClaudeTransport([answer((1, VOLUME_SLIDE, CONCEPT, 0.8))])
     enable_claude(app_ctx, transport)
-    write_deck(app_ctx, [MAGIC_SLIDE])
+    write_deck(app_ctx, [VOLUME_SLIDE])
 
     report = linker.run_track_b(SOURCE, origin=WriteOrigin.AGENT)
 
@@ -511,8 +522,8 @@ def test_track_b_candidate_created_pending_by_llm_origin(
     record = read_candidate(disk(app_ctx, path))
     assert record.decision == "pending"
     assert record.link_method == "llm_inferred"
-    assert record.target_note == "Magic angle"
-    assert record.slide_hash == slide_hash(MAGIC_SLIDE)
+    assert record.target_note == CONCEPT
+    assert record.slide_hash == slide_hash(VOLUME_SLIDE)
     assert parse_note(disk(app_ctx, path)).values()["generated_by"] == TRACK_B_DETAIL
     assert app_ctx.audit is not None
     [created] = [r for r in app_ctx.audit.tail(result="allowed") if r.path == path]
@@ -531,13 +542,13 @@ def test_track_b_request_carries_retrieved_notes_not_names(
 ) -> None:
     transport = FakeClaudeTransport([raw_answer([])])
     enable_claude(app_ctx, transport)
-    write_deck(app_ctx, ["매직각에서는 평평한 띠가 나타난다.", "short"])
+    write_deck(app_ctx, ["등온 압축률은 상자 부피의 요동으로 구한다.", "short"])
 
     linker.run_track_b(SOURCE, origin=WriteOrigin.AGENT)
 
     payload = payload_of(transport.sent_json())
     assert [slide["slide_number"] for slide in payload["slides"]] == [1]
-    assert "Magic angle" in {note["title"] for note in payload["candidate_notes"]}
+    assert CONCEPT in {note["title"] for note in payload["candidate_notes"]}
     assert all(
         set(note) == {"id", "type", "title", "summary"}
         for note in payload["candidate_notes"]
@@ -547,14 +558,14 @@ def test_track_b_request_carries_retrieved_notes_not_names(
 def test_track_b_rejected_candidate_not_recreated(
     app_ctx: AppContext, linker: KnowledgeLinker
 ) -> None:
-    write_deck(app_ctx, [MAGIC_SLIDE])
+    write_deck(app_ctx, [VOLUME_SLIDE])
     rejected = add_candidate(
         app_ctx,
-        candidate(1, "Flat bands appear in twisted bilayer graphene", "Magic angle"),
+        candidate(1, "Box volume fluctuations of the NPT run", CONCEPT),
         decision="rejected",
     )
     transport = FakeClaudeTransport(
-        [answer((1, "near the magic angle.", "Magic angle", 0.9))]
+        [answer((1, "give the isothermal compressibility.", CONCEPT, 0.9))]
     )
     enable_claude(app_ctx, transport)
 
@@ -572,7 +583,7 @@ def test_track_b_refused_batch_raises_notification_and_marks_incomplete(
         [message_response(None, "refusal", stop_details=refusal_details())]
     )
     enable_claude(app_ctx, transport)
-    write_deck(app_ctx, [MAGIC_SLIDE])
+    write_deck(app_ctx, [VOLUME_SLIDE])
 
     report = linker.run_track_b(SOURCE, origin=WriteOrigin.AGENT)
 
@@ -593,7 +604,7 @@ def test_track_b_success_after_incomplete_resolves_notification(
         ]
     )
     enable_claude(app_ctx, transport)
-    write_deck(app_ctx, [MAGIC_SLIDE])
+    write_deck(app_ctx, [VOLUME_SLIDE])
     linker.run_track_b(SOURCE, origin=WriteOrigin.AGENT)
 
     report = linker.run_track_b(SOURCE, origin=WriteOrigin.HUMAN_TRIGGERED)
@@ -605,28 +616,28 @@ def test_track_b_success_after_incomplete_resolves_notification(
 def test_candidate_file_contains_no_wikilink(
     app_ctx: AppContext, linker: KnowledgeLinker
 ) -> None:
-    transport = FakeClaudeTransport([answer((1, MAGIC_SLIDE, "Magic angle", 0.7))])
+    transport = FakeClaudeTransport([answer((1, VOLUME_SLIDE, CONCEPT, 0.7))])
     enable_claude(app_ctx, transport)
-    write_deck(app_ctx, [MAGIC_SLIDE])
+    write_deck(app_ctx, [VOLUME_SLIDE])
 
     linker.run_track_b(SOURCE, origin=WriteOrigin.AGENT)
 
     [path] = candidate_files(app_ctx)
     body = parse_note(disk(app_ctx, path)).body
     assert "[[" not in body
-    assert "- 대상: `Magic angle`" in body
+    assert f"- 대상: `{CONCEPT}`" in body
     assert app_ctx.indexer is not None
     assert app_ctx.indexer.links_of(path).outlinks == []
-    backlinks = app_ctx.indexer.links_of("50_Concepts/Magic angle.md").backlinks
+    backlinks = app_ctx.indexer.links_of(CONCEPT_PATH).backlinks
     assert path not in {link.path for link in backlinks}
 
 
 VERIFICATION_BREAKERS: Final = {
-    "unknown_slide": {"slide_number": 9, "evidence_sentence": MAGIC_SLIDE},
+    "unknown_slide": {"slide_number": 9, "evidence_sentence": VOLUME_SLIDE},
     "target_not_in_set": {"target_note": "N12"},
     "evidence_empty": {"evidence_sentence": "  "},
-    "evidence_too_short": {"evidence_sentence": "Flat"},
-    "evidence_not_found": {"evidence_sentence": "Superconductivity at 1.7 K."},
+    "evidence_too_short": {"evidence_sentence": "Box"},
+    "evidence_not_found": {"evidence_sentence": "The complex falls apart at 10 ns."},
     "confidence_out_of_range": {"confidence": 1.5},
 }
 
@@ -635,13 +646,13 @@ VERIFICATION_BREAKERS: Final = {
 def test_track_b_answer_breaking_a_verification_rule_writes_nothing(
     app_ctx: AppContext, linker: KnowledgeLinker, rule: str
 ) -> None:
-    write_deck(app_ctx, [MAGIC_SLIDE])
+    write_deck(app_ctx, [VOLUME_SLIDE])
 
     def reply(request: httpx2.Request) -> httpx2.Response:
         proposal: dict[str, Any] = {
             "slide_number": 1,
-            "evidence_sentence": MAGIC_SLIDE,
-            "target_note": note_alias(request, "Magic angle"),
+            "evidence_sentence": VOLUME_SLIDE,
+            "target_note": note_alias(request, CONCEPT),
             "reason": "x",
             "confidence": 0.9,
         }
@@ -664,8 +675,8 @@ def test_track_b_duplicate_and_over_limit_answers_keep_only_the_best(
     app_ctx: AppContext, linker: KnowledgeLinker
 ) -> None:
     slide = (
-        "Magic angle and the Raman 2D band and the Fraunhofer pattern of "
-        "twisted bilayer graphene moire samples."
+        "Isothermal compressibility and the radius of gyration and the RMSD and "
+        "the heat capacity from fluctuations of the apoE2 FH complex runs."
     )
     write_deck(app_ctx, [slide])
 
@@ -700,19 +711,19 @@ def test_track_b_duplicate_and_over_limit_answers_keep_only_the_best(
 def test_track_b_cannot_change_a_decision_or_another_note(
     app_ctx: AppContext, linker: KnowledgeLinker
 ) -> None:
-    write_deck(app_ctx, [MAGIC_SLIDE])
+    write_deck(app_ctx, [VOLUME_SLIDE])
     approved = add_candidate(
-        app_ctx, candidate(1, MAGIC_SLIDE, "Magic angle"), decision="approved"
+        app_ctx, candidate(1, VOLUME_SLIDE, CONCEPT), decision="approved"
     )
     before = disk(app_ctx, approved)
-    concept_before = disk(app_ctx, "50_Concepts/Magic angle.md")
+    concept_before = disk(app_ctx, CONCEPT_PATH)
 
     def reply(request: httpx2.Request) -> httpx2.Response:
         notes = sent_payload(request)["candidate_notes"]
-        other = next(note["id"] for note in notes if note["title"] != "Magic angle")
+        other = next(note["id"] for note in notes if note["title"] != CONCEPT)
         proposals = [
-            proposal(1, MAGIC_SLIDE, note_alias(request, "Magic angle"), 0.95),
-            proposal(1, "twisted bilayer graphene near the", other, 0.5),
+            proposal(1, VOLUME_SLIDE, note_alias(request, CONCEPT), 0.95),
+            proposal(1, "fluctuations of the NPT run give", other, 0.5),
         ]
         return raw_answer(proposals)
 
@@ -722,7 +733,7 @@ def test_track_b_cannot_change_a_decision_or_another_note(
 
     assert report.result["created"] == 1
     assert disk(app_ctx, approved) == before
-    assert disk(app_ctx, "50_Concepts/Magic angle.md") == concept_before
+    assert disk(app_ctx, CONCEPT_PATH) == concept_before
     assert app_ctx.audit is not None
     model_writes = [
         r for r in app_ctx.audit.tail() if r.origin_detail == TRACK_B_DETAIL
@@ -736,9 +747,9 @@ def test_track_b_cannot_change_a_decision_or_another_note(
 def test_track_b_revives_invalidated_pending_candidate_with_same_name(
     app_ctx: AppContext, linker: KnowledgeLinker
 ) -> None:
-    write_deck(app_ctx, [MAGIC_SLIDE, "Second slide text that stays."])
-    path = add_candidate(app_ctx, candidate(1, MAGIC_SLIDE, "Magic angle"))
-    changed = "Different words on slide one, still about stacks."
+    write_deck(app_ctx, [VOLUME_SLIDE, "Second slide text that stays."])
+    path = add_candidate(app_ctx, candidate(1, VOLUME_SLIDE, CONCEPT))
+    changed = "Different words on slide one, still about water models."
     write_deck(
         app_ctx,
         [changed, "Second slide text that stays."],
@@ -747,10 +758,10 @@ def test_track_b_revives_invalidated_pending_candidate_with_same_name(
     )
     linker.sync()
     assert read_candidate(disk(app_ctx, path)).invalidated is True
-    write_deck(app_ctx, [MAGIC_SLIDE, "Second slide text that stays."])
+    write_deck(app_ctx, [VOLUME_SLIDE, "Second slide text that stays."])
     enable_claude(
         app_ctx,
-        FakeClaudeTransport([answer((1, MAGIC_SLIDE, "Magic angle", 0.8))]),
+        FakeClaudeTransport([answer((1, VOLUME_SLIDE, CONCEPT, 0.8))]),
     )
 
     report = linker.run_track_b(SOURCE, origin=WriteOrigin.AGENT)
@@ -758,7 +769,7 @@ def test_track_b_revives_invalidated_pending_candidate_with_same_name(
     record = read_candidate(disk(app_ctx, path))
     assert report.result["created"] == 0
     assert record.invalidated is False
-    assert record.slide_hash == slide_hash(MAGIC_SLIDE)
+    assert record.slide_hash == slide_hash(VOLUME_SLIDE)
     assert candidate_files(app_ctx) == [path]
 
 
@@ -768,27 +779,27 @@ def test_track_b_revives_invalidated_pending_candidate_with_same_name(
 def test_sync_approved_candidate_appears_in_knowledge_note(
     app_ctx: AppContext, linker: KnowledgeLinker
 ) -> None:
-    write_deck(app_ctx, [MAGIC_SLIDE])
+    write_deck(app_ctx, [VOLUME_SLIDE])
     path = add_candidate(
-        app_ctx, candidate(1, MAGIC_SLIDE, "Magic angle"), decision="approved"
+        app_ctx, candidate(1, VOLUME_SLIDE, CONCEPT), decision="approved"
     )
 
     linker.sync()
 
     name = path.rsplit("/", 1)[-1].removesuffix(".md")
-    assert entries(app_ctx) == [(1, "Magic angle", "llm_inferred", name, False)]
-    assert knowledge(app_ctx).links == ("Magic angle",)
+    assert entries(app_ctx) == [(1, CONCEPT, "llm_inferred", name, False)]
+    assert knowledge(app_ctx).links == (CONCEPT,)
     assert "- 연결 방식: llm_inferred `" in disk(app_ctx, KNOWLEDGE_PATH)
 
 
 def test_sync_pending_and_rejected_candidates_are_not_applied(
     app_ctx: AppContext, linker: KnowledgeLinker
 ) -> None:
-    write_deck(app_ctx, [MAGIC_SLIDE])
-    add_candidate(app_ctx, candidate(1, MAGIC_SLIDE, "Magic angle"))
+    write_deck(app_ctx, [VOLUME_SLIDE])
+    add_candidate(app_ctx, candidate(1, VOLUME_SLIDE, CONCEPT))
     add_candidate(
         app_ctx,
-        candidate(1, "twisted bilayer graphene", "Raman 2D band"),
+        candidate(1, "NPT run give the", RG_CONCEPT),
         decision="rejected",
     )
 
@@ -800,9 +811,9 @@ def test_sync_pending_and_rejected_candidates_are_not_applied(
 def test_sync_approved_then_rejected_removes_link_next_cycle(
     app_ctx: AppContext, linker: KnowledgeLinker
 ) -> None:
-    write_deck(app_ctx, [MAGIC_SLIDE])
+    write_deck(app_ctx, [VOLUME_SLIDE])
     path = add_candidate(
-        app_ctx, candidate(1, MAGIC_SLIDE, "Magic angle"), decision="approved"
+        app_ctx, candidate(1, VOLUME_SLIDE, CONCEPT), decision="approved"
     )
     linker.sync()
     assert len(knowledge(app_ctx).entries) == 1
@@ -817,21 +828,19 @@ def test_sync_approved_then_rejected_removes_link_next_cycle(
 def test_sync_changed_slide_invalidates_only_its_pending_candidates(
     app_ctx: AppContext, linker: KnowledgeLinker
 ) -> None:
-    write_deck(app_ctx, [MAGIC_SLIDE, RAMAN_SLIDE])
-    first = add_candidate(app_ctx, candidate(1, MAGIC_SLIDE, "Magic angle"))
-    second = add_candidate(
-        app_ctx, candidate(2, RAMAN_SLIDE, "Raman 2D band", text=RAMAN_SLIDE)
-    )
+    write_deck(app_ctx, [VOLUME_SLIDE, RG_SLIDE])
+    first = add_candidate(app_ctx, candidate(1, VOLUME_SLIDE, CONCEPT))
+    second = add_candidate(app_ctx, candidate(2, RG_SLIDE, RG_CONCEPT, text=RG_SLIDE))
     approved = add_candidate(
         app_ctx,
-        candidate(1, "twisted bilayer graphene", "Fraunhofer pattern"),
+        candidate(1, "NPT run give the", CP_CONCEPT),
         decision="approved",
     )
     linker.sync()
 
     write_deck(
         app_ctx,
-        ["A rewritten first slide about stacking.", RAMAN_SLIDE],
+        ["A rewritten first slide about thermostats.", RG_SLIDE],
         content_hash=CONTENT_B,
         source_sha=SOURCE_SHA_B,
     )
@@ -848,7 +857,7 @@ def test_sync_changed_slide_invalidates_only_its_pending_candidates(
     assert entries(app_ctx) == [
         (
             1,
-            "Fraunhofer pattern",
+            CP_CONCEPT,
             "llm_inferred",
             approved.rsplit("/", 1)[-1].removesuffix(".md"),
             True,
@@ -861,11 +870,11 @@ def test_sync_changed_slide_invalidates_only_its_pending_candidates(
 def test_sync_restored_slide_clears_invalidated(
     app_ctx: AppContext, linker: KnowledgeLinker
 ) -> None:
-    write_deck(app_ctx, [MAGIC_SLIDE])
-    path = add_candidate(app_ctx, candidate(1, MAGIC_SLIDE, "Magic angle"))
+    write_deck(app_ctx, [VOLUME_SLIDE])
+    path = add_candidate(app_ctx, candidate(1, VOLUME_SLIDE, CONCEPT))
     write_deck(app_ctx, ["Other words."], content_hash=CONTENT_B)
     linker.sync()
-    write_deck(app_ctx, [MAGIC_SLIDE])
+    write_deck(app_ctx, [VOLUME_SLIDE])
 
     linker.sync()
 
@@ -875,7 +884,7 @@ def test_sync_restored_slide_clears_invalidated(
 def test_sync_unchanged_inputs_writes_nothing_and_commits_nothing(
     app_ctx: AppContext, linker: KnowledgeLinker
 ) -> None:
-    write_deck(app_ctx, ["Compare with [[Magic angle]] results."])
+    write_deck(app_ctx, [f"Compare with [[{CONCEPT}]] results."])
     linker.sync()
     linker.sync()
     head = commit_count(vault(app_ctx))
@@ -892,7 +901,7 @@ def test_sync_unchanged_inputs_writes_nothing_and_commits_nothing(
 def test_sync_edited_knowledge_note_not_overwritten(
     app_ctx: AppContext, linker: KnowledgeLinker
 ) -> None:
-    write_deck(app_ctx, [MAGIC_SLIDE])
+    write_deck(app_ctx, [VOLUME_SLIDE])
     linker.sync()
     edited = disk(app_ctx, KNOWLEDGE_PATH) + "\nMy own remark.\n"
     assert app_ctx.writer is not None
@@ -900,9 +909,7 @@ def test_sync_edited_knowledge_note_not_overwritten(
         batch.overwrite(
             KNOWLEDGE_PATH, edited, if_match=sha_of(app_ctx, KNOWLEDGE_PATH)
         )
-    add_candidate(
-        app_ctx, candidate(1, MAGIC_SLIDE, "Magic angle"), decision="approved"
-    )
+    add_candidate(app_ctx, candidate(1, VOLUME_SLIDE, CONCEPT), decision="approved")
 
     report = linker.sync()
 
@@ -914,8 +921,8 @@ def test_sync_edited_knowledge_note_not_overwritten(
 def test_forged_duplicate_decision_key_is_not_applied(
     app_ctx: AppContext, linker: KnowledgeLinker
 ) -> None:
-    write_deck(app_ctx, [MAGIC_SLIDE])
-    record = candidate(1, MAGIC_SLIDE, "Magic angle")
+    write_deck(app_ctx, [VOLUME_SLIDE])
+    record = candidate(1, VOLUME_SLIDE, CONCEPT)
     text = serialise_candidate(record, deck_name=DECK).replace(
         "decision: pending\n", "decision: pending\ndecision: approved\n", 1
     )
@@ -947,11 +954,9 @@ def test_sync_knowledge_note_exists_for_deck_without_links(
 def test_sync_keeps_track_b_status_of_existing_knowledge_note(
     app_ctx: AppContext, linker: KnowledgeLinker
 ) -> None:
-    write_deck(app_ctx, [MAGIC_SLIDE])
+    write_deck(app_ctx, [VOLUME_SLIDE])
     linker.run_track_b(SOURCE, origin=WriteOrigin.AGENT)
-    add_candidate(
-        app_ctx, candidate(1, MAGIC_SLIDE, "Magic angle"), decision="approved"
-    )
+    add_candidate(app_ctx, candidate(1, VOLUME_SLIDE, CONCEPT), decision="approved")
 
     linker.sync()
 
@@ -971,13 +976,13 @@ def test_sync_keeps_track_b_status_of_existing_knowledge_note(
 def test_sync_with_copied_knowledge_note_writes_original(
     app_ctx: AppContext, linker: KnowledgeLinker, copy_path: str
 ) -> None:
-    write_deck(app_ctx, ["Compare with [[Magic angle]] results."])
+    write_deck(app_ctx, [f"Compare with [[{CONCEPT}]] results."])
     linker.sync()
     copied = disk(app_ctx, KNOWLEDGE_PATH)
     put_file(app_ctx, copy_path, copied)
     write_deck(
         app_ctx,
-        ["Compare with [[Magic angle]] results.", RAMAN_SLIDE],
+        [f"Compare with [[{CONCEPT}]] results.", RG_SLIDE],
         content_hash=CONTENT_B,
         source_sha=SOURCE_SHA_B,
     )
@@ -992,8 +997,8 @@ def test_sync_with_copied_knowledge_note_writes_original(
 def test_sync_after_unrelated_note_created_opens_no_batch(
     app_ctx: AppContext, linker: KnowledgeLinker, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    write_deck(app_ctx, ["Compare with [[Magic angle]] results.", RAMAN_SLIDE])
-    add_candidate(app_ctx, candidate(1, "Compare with", "Fraunhofer pattern"))
+    write_deck(app_ctx, [f"Compare with [[{CONCEPT}]] results.", RG_SLIDE])
+    add_candidate(app_ctx, candidate(1, "Compare with", CP_CONCEPT))
     linker.sync()
     linker.sync()
     git_calls: list[Sequence[str]] = []
@@ -1024,8 +1029,8 @@ def test_sync_with_unreadable_candidate_skips_it_and_does_not_fail(
 ) -> None:
     if os.geteuid() == 0:
         pytest.skip("root reads files whatever their mode")
-    write_deck(app_ctx, [MAGIC_SLIDE])
-    path = add_candidate(app_ctx, candidate(1, MAGIC_SLIDE, "Magic angle"))
+    write_deck(app_ctx, [VOLUME_SLIDE])
+    path = add_candidate(app_ctx, candidate(1, VOLUME_SLIDE, CONCEPT))
     linker.sync()
     locked = vault(app_ctx) / path
     locked.chmod(0)
@@ -1067,8 +1072,8 @@ def editor_patch(ctx: AppContext, path: str, changes: Mapping[str, str]) -> None
 def test_editor_decision_on_candidate_queues_immediate_sync(
     app_ctx: AppContext, linker: KnowledgeLinker, sync_requests: list[Job]
 ) -> None:
-    write_deck(app_ctx, [MAGIC_SLIDE])
-    path = add_candidate(app_ctx, candidate(1, MAGIC_SLIDE, "Magic angle"))
+    write_deck(app_ctx, [VOLUME_SLIDE])
+    path = add_candidate(app_ctx, candidate(1, VOLUME_SLIDE, CONCEPT))
     assert sync_requests == []
 
     editor_patch(app_ctx, path, {"decision": "approved"})
@@ -1079,9 +1084,9 @@ def test_editor_decision_on_candidate_queues_immediate_sync(
 def test_editor_save_of_import_note_queues_immediate_sync(
     app_ctx: AppContext, linker: KnowledgeLinker, sync_requests: list[Job]
 ) -> None:
-    write_deck(app_ctx, [MAGIC_SLIDE])
+    write_deck(app_ctx, [VOLUME_SLIDE])
 
-    editor_patch(app_ctx, IMPORT_PATH, {"target": "[[Magic angle]]"})
+    editor_patch(app_ctx, IMPORT_PATH, {"target": f"[[{CONCEPT}]]"})
 
     assert sync_requests == [IMMEDIATE_SYNC]
 
@@ -1089,8 +1094,8 @@ def test_editor_save_of_import_note_queues_immediate_sync(
 def test_outside_edit_of_candidate_queues_immediate_sync(
     app_ctx: AppContext, linker: KnowledgeLinker, sync_requests: list[Job]
 ) -> None:
-    write_deck(app_ctx, [MAGIC_SLIDE])
-    path = add_candidate(app_ctx, candidate(1, MAGIC_SLIDE, "Magic angle"))
+    write_deck(app_ctx, [VOLUME_SLIDE])
+    path = add_candidate(app_ctx, candidate(1, VOLUME_SLIDE, CONCEPT))
 
     put_file(app_ctx, path, disk(app_ctx, path).replace("pending", "rejected", 1))
 
@@ -1100,11 +1105,9 @@ def test_outside_edit_of_candidate_queues_immediate_sync(
 def test_linker_own_writes_after_editor_decision_queue_no_further_sync(
     app_ctx: AppContext, linker: KnowledgeLinker, sync_requests: list[Job]
 ) -> None:
-    write_deck(app_ctx, [MAGIC_SLIDE, RAMAN_SLIDE])
-    approved = add_candidate(app_ctx, candidate(1, MAGIC_SLIDE, "Magic angle"))
-    stale = add_candidate(
-        app_ctx, candidate(2, RAMAN_SLIDE, "Raman 2D band", text="old text")
-    )
+    write_deck(app_ctx, [VOLUME_SLIDE, RG_SLIDE])
+    approved = add_candidate(app_ctx, candidate(1, VOLUME_SLIDE, CONCEPT))
+    stale = add_candidate(app_ctx, candidate(2, RG_SLIDE, RG_CONCEPT, text="old text"))
     editor_patch(app_ctx, approved, {"decision": "approved"})
     assert sync_requests == [IMMEDIATE_SYNC]
 
@@ -1124,7 +1127,7 @@ def test_linker_own_writes_after_editor_decision_queue_no_further_sync(
 def test_worker_runs_sync_and_track_b_jobs(
     app_ctx: AppContext, linker: KnowledgeLinker
 ) -> None:
-    write_deck(app_ctx, [MAGIC_SLIDE])
+    write_deck(app_ctx, [VOLUME_SLIDE])
 
     sync = linker.run(
         Job("knowledge_sync", SOURCE, WriteOrigin.HUMAN_TRIGGERED), _context()

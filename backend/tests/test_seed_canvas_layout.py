@@ -22,7 +22,7 @@ if TYPE_CHECKING:
 REPO_ROOT: Final = Path(__file__).resolve().parents[2]
 SAMPLE_VAULT: Final = REPO_ROOT / "sample_vault"
 SEED_CANVASES: Final = sorted(SAMPLE_VAULT.rglob("*.canvas"))
-SEED_CANVAS: Final = "90_Dashboards/Device lineage.canvas"
+SEED_CANVAS: Final = "90_Dashboards/Simulation lineage.canvas"
 MOVE_STEP_X: Final = 40
 LINE_SEPARATOR: Final = "\n"
 FOREIGN_INDENT: Final = "\t"

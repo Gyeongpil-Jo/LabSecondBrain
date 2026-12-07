@@ -62,7 +62,7 @@ from backend.core.profile_validation import (
 )
 from backend.plugin_api import JsonValue
 
-BUILTIN_ORDER: Final = ("evidence-lab", "device-lineage-eln", "computational-sim")
+BUILTIN_ORDER: Final = ("computational-sim",)
 PLUGIN_TRUST_FILE: Final = "plugin_trust.json"
 SCRATCH_DIRNAME: Final = "tmp"
 IdPattern: TypeAlias = tuple[str, re.Pattern[str]]

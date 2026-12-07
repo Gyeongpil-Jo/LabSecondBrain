@@ -1,10 +1,10 @@
-"""Write the md seed notes that the app itself would generate (docs 07 section 6.3).
+"""Write the seed notes that the app itself would generate (docs 07 section 6.3).
 
 Run from the repository root:
 
-    .venv/bin/python -m sample_ppt_watch_md.make_seed_notes
+    .venv/bin/python -m sample_ppt_watch.make_seed_notes
 
-Three files of ``sample_vault_md/`` are not written by hand but by the app's own
+Three files of ``sample_vault/`` are not written by hand but by the app's own
 code, so the seed holds exactly what a user would get:
 
 - ``@chernyaeva2023apoe.import``: the BibTeX import (``BatchImportService``,
@@ -16,7 +16,7 @@ code, so the seed holds exactly what a user would get:
 
 The import and the canvas need a throwaway app context (a temporary vault, state
 and profile folder that are deleted afterwards); nothing outside them is written.
-``backend/tests/test_sample_data_md.py`` recomputes all three and compares bytes.
+``backend/tests/test_sample_data.py`` recomputes all three and compares bytes.
 """
 
 import hashlib
@@ -46,9 +46,9 @@ from backend.settings import build_settings
 from backend.workers.measurement_analyzer import build_patch
 
 REPO_ROOT: Final = Path(__file__).resolve().parents[1]
-SAMPLE_VAULT_DIR: Final = REPO_ROOT / "sample_vault_md"
-RAW_DATA_DIR: Final = REPO_ROOT / "sample_raw_data_md"
-PPT_WATCH_DIR: Final = REPO_ROOT / "sample_ppt_watch_md"
+SAMPLE_VAULT_DIR: Final = REPO_ROOT / "sample_vault"
+RAW_DATA_DIR: Final = REPO_ROOT / "sample_raw_data"
+PPT_WATCH_DIR: Final = REPO_ROOT / "sample_ppt_watch"
 PROFILE_ID: Final = "computational-sim"
 PROFILE_DIR: Final = REPO_ROOT / "profiles" / PROFILE_ID
 PROFILE_FILE: Final = PROFILE_DIR / "profile.yaml"
@@ -57,7 +57,8 @@ PLUGIN_SUFFIX: Final = ".py"
 PLUGIN_MODULE_PREFIX: Final = "md_seed_plugin_"
 NOTE_SUFFIX: Final = ".md"
 INDEX_READY_TIMEOUT_S: Final = 120.0
-SAMPLE_SET: Final = "md"
+MD_RUN_KIND: Final = "md"
+"""The ``kind`` of the sample runs; it selects their analysis plugin."""
 
 CHERNYAEVA_BIBTEX: Final = (
     "@article{chernyaeva2023apoe,\n"
@@ -112,7 +113,7 @@ def load_profile(profile_file: Path = PROFILE_FILE) -> ProfileSnapshot:
 def analysis_of(profile: ProfileSnapshot) -> tuple[AnalysisDef, AnalysisPluginDef]:
     """The analysis definition and its one plugin for ``md`` runs."""
     assert profile.analysis is not None, profile.id
-    [plugin] = [p for p in profile.analysis_plugins if SAMPLE_SET in p.when]
+    [plugin] = [p for p in profile.analysis_plugins if MD_RUN_KIND in p.when]
     return profile.analysis, plugin
 
 
@@ -171,7 +172,7 @@ def processed_run_text(text: str, note_name: str, output_dir: Path) -> str:
 
 @contextmanager
 def scratch_context(work: Path, *, seed: bool) -> Iterator[AppContext]:
-    """An app context over ``work``; the vault is seeded from the md set if asked."""
+    """An app context over ``work``; the vault is seeded from the sample if asked."""
     folders = {name: work / name for name in ("vault", "state", "user_profiles")}
     for folder in folders.values():
         folder.mkdir(parents=True)
@@ -184,7 +185,6 @@ def scratch_context(work: Path, *, seed: bool) -> Iterator[AppContext]:
             "PPT_WATCH_PATH": str(PPT_WATCH_DIR),
             "WATCH_MODE": "poll",
             "SEED_SAMPLE_VAULT": "true" if seed else "false",
-            "SEED_SAMPLE_SET": SAMPLE_SET,
             "ACTIVE_PROFILE": PROFILE_ID,
         }
     )
@@ -219,14 +219,14 @@ def literature_import_text(work: Path) -> str:
 
 
 def lineage_canvas_text(work: Path) -> str:
-    """The lineage export of every simulation note of the md seed (05 5.4)."""
+    """The lineage export of every simulation note of the seed (05 5.4)."""
     with scratch_context(work, seed=True) as ctx:
         assert ctx.indexer is not None
         graph = LineageService(ctx.indexer, ctx.registry).graph(
             LineageFilter(types=LINEAGE_TYPES, include_ppt=False)
         )
         if graph.truncated or not graph.nodes:
-            raise RuntimeError("the md lineage graph is empty or cut")
+            raise RuntimeError("the seed lineage graph is empty or cut")
         return dumps_canvas(build_lineage_canvas(graph, None))
 
 
@@ -241,7 +241,7 @@ def write_text(rel: str, text: str, vault_root: Path = SAMPLE_VAULT_DIR) -> Path
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    """Rewrite the three generated files of ``sample_vault_md/``."""
+    """Rewrite the three generated files of ``sample_vault/``."""
     del argv  # no options
     with tempfile.TemporaryDirectory() as scratch:
         work = Path(scratch)

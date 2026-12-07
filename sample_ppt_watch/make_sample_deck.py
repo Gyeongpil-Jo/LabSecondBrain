@@ -1,29 +1,32 @@
-"""Build the md sample lab-meeting deck and the seed link candidate that goes with it.
+"""Build the sample lab-meeting deck and the seed link candidate that goes with it.
 
 Run from the repository root:
 
-    .venv/bin/python -m sample_ppt_watch_md.make_sample_deck
-    .venv/bin/python -m sample_ppt_watch_md.make_sample_deck --candidate-only
+    .venv/bin/python -m sample_ppt_watch.make_sample_deck
+    .venv/bin/python -m sample_ppt_watch.make_sample_deck --candidate-only
 
-This is the ``md`` counterpart of ``sample_ppt_watch.make_sample_deck`` (docs 07
-section 6.3) and reuses its slide builder, so both decks have the same layout. The
-committed .pptx is the reference: python-pptx stamps the ZIP entries with the save
-time, so a rebuilt deck has other bytes (and another ``source_sha256``) even when
-every slide is the same. The seed candidate is therefore always derived from the
-deck file on disk: the default run rebuilds the deck and then rewrites the
-candidate from the new file; ``--candidate-only`` rewrites the candidate from the
-committed deck and leaves the deck alone. Re-run the default only when the slide
-contents below change.
+The committed .pptx is the reference (docs 07 section 6.3). python-pptx stamps
+the ZIP entries with the save time, so a rebuilt deck has other bytes (and so
+another ``source_sha256``) even when every slide is the same. The seed candidate
+is therefore always derived from the deck file on disk: the default run rebuilds
+the deck and then rewrites the candidate from the new file; ``--candidate-only``
+rewrites the candidate from the committed deck and leaves the deck alone. Re-run
+the default only when the slide contents below change.
 """
 
 import argparse
+import hashlib
 import sys
 from collections.abc import Sequence
+from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 
+import yaml
 from pptx import Presentation
 from pptx.presentation import Presentation as PresentationType
+from pptx.slide import Slide
+from pptx.util import Emu, Pt
 
 from backend.core.note_file import (
     BODY_SHA256_KEY,
@@ -35,19 +38,6 @@ from backend.core.note_file import (
 from backend.core.ppt_format import CandidateRecord, candidate_name, serialise_candidate
 from backend.workers.ppt_assign import deck_name
 from backend.workers.ppt_deck import content_hash, extract_slides
-from sample_ppt_watch.make_sample_deck import (
-    NOTE_SUFFIX,
-    SEED_CANDIDATE_CONFIDENCE,
-    SEED_CANDIDATE_DECISION,
-    SEED_CANDIDATE_LINK_METHOD,
-    SEED_CANDIDATE_ORIGIN,
-    SLIDE_HEIGHT,
-    SLIDE_WIDTH,
-    SlideSpec,
-    add_slide,
-    file_sha256,
-    review_folder,
-)
 
 # --- Slide contents (imported by tests) -------------------------------------
 
@@ -110,6 +100,30 @@ LOGISTICS_SLIDE_BODY = (
     "Next group meeting moves to room 302.",
 )
 
+# --- Deck layout -------------------------------------------------------------
+
+SLIDE_WIDTH = Emu(12_192_000)  # 13.333 in, 16:9
+SLIDE_HEIGHT = Emu(6_858_000)  # 7.5 in
+MARGIN = Emu(457_200)  # 0.5 in
+TITLE_HEIGHT = Emu(1_143_000)  # 1.25 in
+BODY_GAP = Emu(228_600)  # 0.25 in
+TITLE_FONT_SIZE = Pt(36)
+BODY_FONT_SIZE = Pt(24)
+BLANK_LAYOUT_INDEX = 6
+HIDDEN_ATTRIBUTE = "show"
+HIDDEN_VALUE = "0"
+
+
+@dataclass(frozen=True)
+class SlideSpec:
+    """Plain text content of one slide."""
+
+    title: str
+    body: tuple[str, ...]
+    notes: str = ""
+    hidden: bool = False
+
+
 SLIDES: tuple[SlideSpec, ...] = (
     SlideSpec(OVERVIEW_SLIDE_TITLE, OVERVIEW_SLIDE_BODY, notes=OVERVIEW_SLIDE_NOTES),
     SlideSpec(LITERATURE_SLIDE_TITLE, LITERATURE_SLIDE_BODY),
@@ -141,6 +155,35 @@ DECK_AUTHOR = "Lab Second Brain sample data"
 DECK_TIMESTAMP = datetime(2026, 11, 18, 9, 0, 0)
 
 
+def add_text_box(
+    slide: Slide, top: Emu, height: Emu, lines: tuple[str, ...], size: Pt
+) -> None:
+    """Add a full-width text box with one paragraph per line."""
+    width = Emu(SLIDE_WIDTH - 2 * MARGIN)
+    text_frame = slide.shapes.add_textbox(MARGIN, top, width, height).text_frame
+    text_frame.word_wrap = True
+    for index, line in enumerate(lines):
+        paragraph = (
+            text_frame.paragraphs[0] if index == 0 else text_frame.add_paragraph()
+        )
+        paragraph.text = line
+        paragraph.font.size = size
+
+
+def add_slide(prs: PresentationType, spec: SlideSpec) -> Slide:
+    """Append one plain text slide built from spec."""
+    slide = prs.slides.add_slide(prs.slide_layouts[BLANK_LAYOUT_INDEX])
+    add_text_box(slide, MARGIN, TITLE_HEIGHT, (spec.title,), TITLE_FONT_SIZE)
+    body_top = Emu(MARGIN + TITLE_HEIGHT + BODY_GAP)
+    body_height = Emu(SLIDE_HEIGHT - body_top - MARGIN)
+    add_text_box(slide, body_top, body_height, spec.body, BODY_FONT_SIZE)
+    if spec.notes:
+        slide.notes_slide.notes_text_frame.text = spec.notes
+    if spec.hidden:
+        slide._element.set(HIDDEN_ATTRIBUTE, HIDDEN_VALUE)
+    return slide
+
+
 def set_core_properties(prs: PresentationType) -> None:
     """Write fixed document properties so reruns differ only in ZIP metadata."""
     properties = prs.core_properties
@@ -164,7 +207,7 @@ def build_deck(slides: tuple[SlideSpec, ...] = SLIDES) -> PresentationType:
 
 
 def write_deck(path: Path = DECK_PATH) -> Path:
-    """Build the md sample deck and save it to path."""
+    """Build the sample deck and save it to path."""
     path.parent.mkdir(parents=True, exist_ok=True)
     build_deck().save(str(path))
     return path
@@ -173,13 +216,33 @@ def write_deck(path: Path = DECK_PATH) -> Path:
 # --- Seed link candidate (docs 07 section 6.3, 03 section 5.3) ---------------------
 
 REPO_ROOT = DECK_DIR.parent
-SAMPLE_VAULT_DIR = REPO_ROOT / "sample_vault_md"
+SAMPLE_VAULT_DIR = REPO_ROOT / "sample_vault"
 REVIEW_PROFILE_FILE = REPO_ROOT / "profiles" / "computational-sim" / "profile.yaml"
+FOLDERS_KEY = "folders"
+REVIEW_ROLE = "ppt_review"
+NOTE_SUFFIX = ".md"
+
+SEED_CANDIDATE_DECISION = "pending"
+SEED_CANDIDATE_LINK_METHOD = "llm_inferred"
 
 SEED_CANDIDATE_REASON = (
     "샘플 데이터: 슬라이드가 말하는 NPT 상자 부피의 요동은 이 개념 노트가 정의하는 "
     "등온 압축률을 재는 방법이다."
 )
+SEED_CANDIDATE_CONFIDENCE = 0.8
+SEED_CANDIDATE_ORIGIN = "llm:track_b"
+"""``generated_by`` of a Track B candidate (docs 03 5.4 step 7)."""
+
+
+def review_folder(profile_file: Path = REVIEW_PROFILE_FILE) -> str:
+    """The ``{ppt_review}`` role folder of the review profile (01 2.2)."""
+    profile = yaml.safe_load(profile_file.read_text(encoding="utf-8"))
+    return str(profile[FOLDERS_KEY][REVIEW_ROLE]).strip("/")
+
+
+def file_sha256(path: Path) -> str:
+    """SHA-256 of the file's bytes: the ``source_sha256`` of an import (03 4.2)."""
+    return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
 def sample_deck_name() -> str:
@@ -230,8 +293,7 @@ def seed_candidate_path(
     """``{ppt_review}/<deck>/<candidate name>.md`` (03 5.3)."""
     deck = sample_deck_name()
     name = candidate_name(record, deck_name=deck)
-    folder = review_folder(REVIEW_PROFILE_FILE)
-    return vault_root / folder / deck / f"{name}{NOTE_SUFFIX}"
+    return vault_root / review_folder() / deck / f"{name}{NOTE_SUFFIX}"
 
 
 def write_seed_candidate(
@@ -256,7 +318,7 @@ def parse_args(argv: Sequence[str]) -> argparse.Namespace:
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    """Write the md sample deck (unless asked not to) and the seed candidate."""
+    """Write the sample deck (unless asked not to) and the seed candidate."""
     args = parse_args(sys.argv[1:] if argv is None else argv)
     if not args.candidate_only:
         deck = write_deck()

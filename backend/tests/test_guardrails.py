@@ -29,7 +29,13 @@ from backend.core.guardrails import (
     validate_origin_detail,
     writes_suspended_error,
 )
+from backend.core.knap_runner import KNAP_BIN, KnapRunner
 from backend.core.profile_loader import ProfileRegistry
+from backend.tests.conftest import (
+    BUILTIN_PROFILE_ID,
+    CLONE_PROFILE_ID,
+    clone_builtin_profile,
+)
 
 REPO_ROOT: Final = Path(__file__).resolve().parents[2]
 PROFILES_DIR: Final = REPO_ROOT / "profiles"
@@ -57,16 +63,16 @@ SAMPLE_PATHS: Final[Mapping[PathClass, str]] = {
     PathClass.TEMPLATE: "99_Templates/Daily.md",
     PathClass.LIT_IMPORT: "40_Literature/@smith2020.import.md",
     PathClass.LIT_HUMAN: "40_Literature/@smith2020.md",
-    PathClass.PROJECT_HUB: "70_Projects/TBG.md",
-    PathClass.CANDIDATE: "00_Inbox/PPT_연결검토/LabMeeting-261006.s07.md",
-    PathClass.PPT_IMPORT: "30_Analysis/PPT_Imports/TBG/LabMeeting-261006.import.md",
-    PathClass.PPT_KNOWLEDGE: "30_Analysis/PPT_Knowledge/LabMeeting-261006.md",
+    PathClass.PROJECT_HUB: "70_Projects/apoE-FH.md",
+    PathClass.CANDIDATE: "00_Inbox/PPT_연결검토/LabMeeting-261118.s07.md",
+    PathClass.PPT_IMPORT: "30_Analysis/PPT_Imports/apoE-FH/LabMeeting-261118.import.md",
+    PathClass.PPT_KNOWLEDGE: "30_Analysis/PPT_Knowledge/LabMeeting-261118.md",
     PathClass.AUDIT_REPORT: "90_Dashboards/Weekly_Audit_2026-10-06.md",
     PathClass.CANVAS: "90_Dashboards/lineage.canvas",
-    PathClass.GENERATED_ATTACHMENT: "_attachments/Analysis_Plots/M-1.spectrum.png",
+    PathClass.GENERATED_ATTACHMENT: "_attachments/Analysis_Plots/SIM-1.summary.png",
     PathClass.ATTACHMENT: "_attachments/photo.png",
     PathClass.INBOX_NOTE: "00_Inbox/clip.md",
-    PathClass.ENTITY_NOTE: "20_Measurements/Raman/M-261006-01.md",
+    PathClass.ENTITY_NOTE: "25_Sim_Runs/SIM-261112-01.md",
     PathClass.OTHER_NOTE: "Scratch/note.md",
 }
 
@@ -101,7 +107,7 @@ CANDIDATE_TEXT: Final = """---
 type: ppt_link_candidate
 decision: {decision}
 slide_number: 7
-target_note: "[[S-261006-01]]"
+target_note: "[[SYS-001]]"
 ---
 Evidence.
 """
@@ -111,12 +117,16 @@ OK_NOTE: Final = '---\ntype: ppt_knowledge\ntitle: "x"\n---\nBody\n'
 # --- fixtures and helpers ------------------------------------------------------
 
 
-def make_registry(tmp_path: Path, user_root: Path | None = None) -> ProfileRegistry:
+def make_registry(
+    tmp_path: Path, user_root: Path | None = None, *, knap: KnapRunner | None = None
+) -> ProfileRegistry:
     users = user_root if user_root is not None else tmp_path / "user_profiles"
     users.mkdir(exist_ok=True)
     state = tmp_path / "registry_state"
     state.mkdir(exist_ok=True)
-    return ProfileRegistry(PROFILES_DIR, users, state, active_profile="evidence-lab")
+    return ProfileRegistry(
+        PROFILES_DIR, users, state, active_profile=BUILTIN_PROFILE_ID, knap=knap
+    )
 
 
 @pytest.fixture(scope="module")
@@ -215,16 +225,17 @@ def test_classify_sample_path_returns_its_class(
         ("40_literature/@x.md", PathClass.LIT_HUMAN),
         ("40_LITERATURE/Sub/@x.IMPORT.md", PathClass.LIT_IMPORT),
         ("99_Templates/sub/deep/x.md", PathClass.TEMPLATE),
-        ("70_Projects/TBG/board.canvas", PathClass.CANVAS),
+        ("70_Projects/apoE-FH/board.canvas", PathClass.CANVAS),
         ("70_Projects/Sub/hub.md", PathClass.PROJECT_HUB),
         ("90_Dashboards/Sub/Weekly_Audit_x.md", PathClass.OTHER_NOTE),
         ("90_Dashboards/Overview.md", PathClass.OTHER_NOTE),
         ("_attachments/PPT_Imports/abc/slide-07.png", PathClass.GENERATED_ATTACHMENT),
         ("_attachments/PPT_Imports/abc/notes.pdf", PathClass.ATTACHMENT),
-        ("10_Samples/S-261006-01.md", PathClass.ENTITY_NOTE),
-        ("22_Runs/R-1.md", PathClass.ENTITY_NOTE),
-        ("30_Analysis/A-1.md", PathClass.ENTITY_NOTE),
-        ("30_Analysis/PPT_Imports/x.md", PathClass.ENTITY_NOTE),
+        ("17_Systems/SYS-001.md", PathClass.ENTITY_NOTE),
+        ("25_sim_runs/SIM-1.md", PathClass.ENTITY_NOTE),
+        ("35_Sim_Analysis/SAN-1.md", PathClass.ENTITY_NOTE),
+        ("35_Sim_Analysis/PPT_Imports/x.import.md", PathClass.ENTITY_NOTE),
+        ("30_Analysis/PPT_Imports/x.md", PathClass.OTHER_NOTE),
         ("README.md", PathClass.OTHER_NOTE),
     ],
 )
@@ -378,7 +389,7 @@ def test_projects_note_refuses_non_human_create_frontmatter_and_body(
 def test_projects_canvas_refuses_non_human_canvas_write(
     policy: EffectivePolicy, origin: WriteOrigin
 ) -> None:
-    path = "70_Projects/TBG.canvas"
+    path = "70_Projects/apoE-FH.canvas"
     error = refusal(lambda: policy.authorize(intent(origin, W, path)))
     assert error.code == "default_deny"
     assert error.path_class is PathClass.CANVAS
@@ -388,14 +399,13 @@ def test_projects_note_is_hub_even_though_project_is_an_entity(
     policy: EffectivePolicy, registry: ProfileRegistry
 ) -> None:
     assert "70_Projects" in registry.entity_folders()
-    assert policy.classify("70_Projects/TBG.md") is PathClass.PROJECT_HUB
+    assert policy.classify(SAMPLE_PATHS[PathClass.PROJECT_HUB]) is PathClass.PROJECT_HUB
 
 
 def test_projects_note_human_edit_is_allowed(policy: EffectivePolicy) -> None:
     for op in (C, O, P, T):
-        assert policy.authorize(intent(HE, op, "70_Projects/TBG.md")).rule == (
-            "human_edit"
-        )
+        decision = policy.authorize(intent(HE, op, SAMPLE_PATHS[PathClass.PROJECT_HUB]))
+        assert decision.rule == "human_edit"
 
 
 # --- agent patches are limited to agent_patch_keys (02 3.2 P(선언 키)) ------------
@@ -425,32 +435,42 @@ def check_patch(
 def test_agent_patch_declared_analysis_keys_is_allowed(
     policy: EffectivePolicy, origin: WriteOrigin
 ) -> None:
-    keys = ("peak_position", "peak_width", "intensity_ratio", "status", "quality")
+    keys = ("obs_mean", "rmsd_mean", "rg_mean", "status", "quality")
     path = SAMPLE_PATHS[PathClass.ENTITY_NOTE]
-    check_patch(policy, origin, path, keys, "measurement")
+    check_patch(policy, origin, path, keys, "sim_run")
 
 
 def test_agent_patch_keys_from_other_profile_analysis_entity_are_allowed(
-    policy: EffectivePolicy,
+    tmp_path: Path, policy: EffectivePolicy
 ) -> None:
-    check_patch(policy, AG, "22_Runs/R-1.md", ("Ic", "Rn", "IcRn", "status"), "run")
+    user_root = tmp_path / "users"
+    user_root.mkdir()
+    install_second_profile(user_root)
+    union = EffectivePolicy.build(
+        load_rules(DEFAULT_RULES_PATH), make_registry(tmp_path, user_root)
+    )
+    keys = ("obs_mean", "rg_mean", "status")
+    check_patch(union, AG, SECOND_RUN_NOTE, keys, SECOND_RUN_TYPE)
+    assert union.classify(SECOND_RUN_NOTE) is PathClass.ENTITY_NOTE
+    error = refusal(
+        lambda: check_patch(policy, AG, SECOND_RUN_NOTE, keys, SECOND_RUN_TYPE)
+    )
+    assert error.path_class is PathClass.OTHER_NOTE
 
 
-@pytest.mark.parametrize("key", ["sample", "date", "raw_path", "technique", "type"])
+@pytest.mark.parametrize("key", ["input", "date", "data_path", "kind", "type"])
 def test_agent_patch_undeclared_key_is_refused(
     policy: EffectivePolicy, key: str
 ) -> None:
     path = SAMPLE_PATHS[PathClass.ENTITY_NOTE]
-    error = refusal(
-        lambda: check_patch(policy, AG, path, ("quality", key), "measurement")
-    )
+    error = refusal(lambda: check_patch(policy, AG, path, ("quality", key), "sim_run"))
     assert error.code == "patch_key_not_allowed"
     assert error.details["keys"] == [key]
 
 
 def test_agent_patch_non_analysis_entity_is_refused(policy: EffectivePolicy) -> None:
     error = refusal(
-        lambda: check_patch(policy, AG, "10_Samples/S-1.md", ("status",), "sample")
+        lambda: check_patch(policy, AG, "17_Systems/SYS-1.md", ("status",), "system")
     )
     assert error.code == "patch_key_not_allowed"
 
@@ -467,11 +487,12 @@ def test_agent_patch_unknown_type_is_refused(
 def test_agent_patch_keys_match_registry(
     policy: EffectivePolicy, registry: ProfileRegistry
 ) -> None:
-    for note_type in ("measurement", "run", "sim_run", "sample", "nothing"):
+    for note_type in ("sim_run", "system", "codebase", "nothing"):
         assert policy.agent_patch_keys(note_type) == registry.agent_patch_keys(
             note_type
         )
-    assert policy.agent_patch_keys("sample") == frozenset()
+    assert "obs_mean" in policy.agent_patch_keys("sim_run")
+    assert policy.agent_patch_keys("system") == frozenset()
 
 
 def test_llm_origin_patch_entity_note_denied(policy: EffectivePolicy) -> None:
@@ -515,19 +536,38 @@ def test_llm_origin_candidate_create_is_allowed(policy: EffectivePolicy) -> None
 # --- protection is a union over profiles (02 3.4, 01 1.2, D-06) -------------------
 
 
+BUILTIN_RUN_TYPE: Final = "sim_run"
+SECOND_RUN_TYPE: Final = "sim_job"
+"""The second profile's analysis entity: a type no other profile declares."""
+SECOND_RUN_NOTE: Final = "26_Sim_Jobs/SIM-261120-01.md"
+
+
 def install_second_profile(user_root: Path) -> None:
+    """A user copy of ``computational-sim`` with other folders, whose analysis
+    entity ``sim_run`` is renamed ``sim_job`` (folder ``26_Sim_Jobs``)."""
     target = user_root / "hub-lab"
     shutil.copytree(
-        PROFILES_DIR / "evidence-lab",
+        PROFILES_DIR / BUILTIN_PROFILE_ID,
         target,
         ignore=shutil.ignore_patterns("__pycache__"),
     )
+    templates = target / "templates"
+    run_template = templates / f"{BUILTIN_RUN_TYPE}.knap.md"
+    (templates / f"{SECOND_RUN_TYPE}.knap.md").write_text(
+        run_template.read_text(encoding="utf-8").replace(
+            BUILTIN_RUN_TYPE, SECOND_RUN_TYPE
+        ),
+        encoding="utf-8",
+    )
+    run_template.unlink()
     profile_file = target / "profile.yaml"
-    data = yaml.safe_load(profile_file.read_text(encoding="utf-8"))
+    text = profile_file.read_text(encoding="utf-8")
+    text = text.replace(BUILTIN_RUN_TYPE, SECOND_RUN_TYPE)
+    data = yaml.safe_load(text.replace("25_Sim_Runs", "26_Sim_Jobs"))
     data["id"] = "hub-lab"
     data["folders"]["projects"] = "80_Hubs"
     data["folders"]["templates"] = "98_Tpl"
-    data["entities"]["sample"]["folder"] = "19_Hub_Samples"
+    data["entities"]["system"]["folder"] = "19_Hub_Systems"
     profile_file.write_text(yaml.safe_dump(data, allow_unicode=True), "utf-8")
 
 
@@ -554,13 +594,13 @@ def test_second_profile_folders_are_protected_too(tmp_path: Path) -> None:
     registry = make_registry(tmp_path, user_root)
     assert any(r.id == "hub-lab" and r.valid for r in registry.reports())
     policy = EffectivePolicy.build(load_rules(DEFAULT_RULES_PATH), registry)
-    assert policy.classify("80_Hubs/Graphene.md") is PathClass.PROJECT_HUB
+    assert policy.classify("80_Hubs/apoE-FH.md") is PathClass.PROJECT_HUB
     assert policy.classify("98_Tpl/x.md") is PathClass.TEMPLATE
-    assert policy.classify("70_Projects/TBG.md") is PathClass.PROJECT_HUB
-    assert policy.classify("19_Hub_Samples/S-1.md") is PathClass.ENTITY_NOTE
+    assert policy.classify(SAMPLE_PATHS[PathClass.PROJECT_HUB]) is PathClass.PROJECT_HUB
+    assert policy.classify("19_Hub_Systems/SYS-1.md") is PathClass.ENTITY_NOTE
     for origin in (HT, AG):
         error = refusal(
-            lambda o=origin: policy.authorize(intent(o, C, "80_Hubs/Graphene.md"))
+            lambda o=origin: policy.authorize(intent(o, C, "80_Hubs/apoE-FH.md"))
         )
         assert error.code == "human_area"
 
@@ -599,9 +639,11 @@ def test_invalid_user_profile_entity_folders_are_not_entity_notes(
 
 def test_policy_is_the_same_whatever_profile_is_active(tmp_path: Path) -> None:
     rules = load_rules(DEFAULT_RULES_PATH)
-    first = make_registry(tmp_path)
-    first.set_active("device-lineage-eln")
+    first = make_registry(tmp_path, knap=KnapRunner([str(KNAP_BIN)]))
+    first.set_active(clone_builtin_profile(first))
+    assert first.active_id() == CLONE_PROFILE_ID
     second = make_registry(tmp_path)
+    assert second.active_id() == BUILTIN_PROFILE_ID
     assert EffectivePolicy.build(rules, first).describe() == (
         EffectivePolicy.build(rules, second).describe()
     )
@@ -872,7 +914,7 @@ def test_human_triggered_write_on_held_path_is_allowed(
 
 @pytest.mark.parametrize(
     "detail",
-    ["api:notes.save", "worker:ppt_watcher", "plugin:raman_spectrum", "llm:track_b",
+    ["api:notes.save", "worker:ppt_watcher", "plugin:trajectory_summary", "llm:track_b",
      "system:rollback", "system:bootstrap", "api:approvals.unlink"],
 )  # fmt: skip
 def test_valid_origin_detail_is_accepted(detail: str) -> None:
@@ -932,7 +974,7 @@ def test_describe_lists_roots_expanded_patterns_and_protected_classes(
     classes = {item["id"]: item for item in described["classes"]}
     assert list(classes) == [item["id"] for item in rules_dict()["path_classes"]]
     assert classes["project_hub"]["patterns"] == ["70_Projects/**/*.md"]
-    assert "20_Measurements/**/*.md" in classes["entity_note"]["patterns"]
+    assert "25_Sim_Runs/**/*.md" in classes["entity_note"]["patterns"]
     assert classes["project_hub"]["protected"] is True
     assert classes["candidate"]["allowed"]["agent"] == [
         {"op": "create", "rule": "create.machine", "when": []},
@@ -1143,7 +1185,10 @@ def test_broken_rules_keep_human_edits_on_notes_and_canvases(
 ) -> None:
     policy = EffectivePolicy.load(tmp_path / "absent.yaml", registry)
     assert policy.status == "error"
-    assert policy.authorize(intent(HE, O, "70_Projects/TBG.md")).rule == "human_edit"
+    assert (
+        policy.authorize(intent(HE, O, SAMPLE_PATHS[PathClass.PROJECT_HUB])).rule
+        == "human_edit"
+    )
     assert policy.authorize(intent(HE, W, "x/board.canvas")).require_if_match
     for op, path in ((W, "x/note.md"), (C, "x/board.canvas"), (C, "_a/p.png")):
         error = refusal(lambda o=op, p=path: policy.authorize(intent(HE, o, p)))
@@ -1155,4 +1200,4 @@ def test_load_with_valid_rules_returns_working_policy(
 ) -> None:
     policy = EffectivePolicy.load(DEFAULT_RULES_PATH, registry)
     assert policy.status == "ok"
-    assert policy.classify("70_Projects/TBG.md") is PathClass.PROJECT_HUB
+    assert policy.classify(SAMPLE_PATHS[PathClass.PROJECT_HUB]) is PathClass.PROJECT_HUB
