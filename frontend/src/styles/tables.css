@@ -1,0 +1,45 @@
+/* Tables screen (06 9). Status badges are components/common/StatusBadge
+   (Tailwind names of the JSON Canvas preset variables, 06 2.5). */
+
+@layer components {
+  /* ⟦?⟧ cells: "needs checking" (06 9.2). */
+  .table-uncertain {
+    display: inline-block;
+    border: 1px dashed var(--warning);
+    border-radius: 0.25rem;
+    background: color-mix(in srgb, var(--warning) 10%, transparent);
+    color: var(--warning);
+    padding: 0 0.375rem;
+    font-size: 0.75rem;
+    line-height: 1.25rem;
+  }
+
+  .note-table th {
+    position: sticky;
+    top: 0;
+    z-index: 1;
+    background: var(--surface);
+  }
+
+  .note-table tbody tr[data-clickable='true'] {
+    cursor: pointer;
+  }
+
+  .note-table tbody tr[data-clickable='true']:hover {
+    background: var(--surface-alt);
+  }
+
+  .bar-chart .bar {
+    fill: var(--accent);
+  }
+
+  .bar-chart .bar-label,
+  .bar-chart .bar-value {
+    fill: var(--fg);
+    font-size: 12px;
+  }
+
+  .bar-chart .bar-label {
+    fill: var(--muted);
+  }
+}
