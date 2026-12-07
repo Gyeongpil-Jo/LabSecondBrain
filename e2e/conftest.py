@@ -95,8 +95,8 @@ COMMAND_TIMEOUT_S: Final = 120.0
 HTTP_TIMEOUT_S: Final = 60.0
 
 TERMINAL_JOB_STATES: Final = frozenset({"succeeded", "failed", "suspended"})
-SAMPLE_DECK_NAME: Final = "LabMeeting-261006"
-SAMPLE_DECK_SOURCE: Final = "TBG/LabMeeting-261006.pptx"
+SAMPLE_DECK_NAME: Final = "LabMeeting-261118"
+SAMPLE_DECK_SOURCE: Final = "apoE-FH/LabMeeting-261118.pptx"
 
 
 def nfc(text: str) -> str:
@@ -644,10 +644,12 @@ class App:
 
 @dataclass(frozen=True)
 class ProfileLists:
-    """What changes with the active profile: template entities and preset ids."""
+    """What changes with the active profile: template entities, the entities Quick
+    Capture offers, and preset ids."""
 
     profile_id: str
     entity_types: frozenset[str]
+    quick_capture: frozenset[str]
     preset_ids: frozenset[str]
 
 
@@ -655,10 +657,69 @@ def profile_lists(app: App) -> ProfileLists:
     templates = expect(app.api.get("/api/templates"), 200)
     presets = expect(app.api.get("/api/tables/presets"), 200)
     assert templates["profile_id"] == presets["profile_id"]
+    entities = templates["entities"]
     return ProfileLists(
         profile_id=templates["profile_id"],
-        entity_types=frozenset(item["type"] for item in templates["entities"]),
+        entity_types=frozenset(item["type"] for item in entities),
+        quick_capture=frozenset(i["type"] for i in entities if i["quick_capture"]),
         preset_ids=frozenset(item["id"] for item in presets["items"]),
+    )
+
+
+# --- a user clone of the built-in profile (07 6.1 scenario 6) -------------------------
+
+BUILTIN_PROFILE: Final = "computational-sim"
+PROFILE_FILE: Final = "profile.yaml"
+# The clone is changed in two places so that a switch to it is visible: one entity
+# leaves Quick Capture and one preset is added (01 11: a clone is edited, not the
+# built-in pack).
+CLONE_UNCAPTURED_ENTITY: Final = "codebase"
+CLONE_PRESET_ID: Final = "runs_by_kind"
+CLONE_CAPTURE_ANCHOR: Final = f"    template: {CLONE_UNCAPTURED_ENTITY}.knap.md\n"
+CLONE_CAPTURE_LINE: Final = "    quick_capture: false\n"
+CLONE_PRESET_ANCHOR: Final = "\nanalysis:\n"
+CLONE_PRESET_BLOCK: Final = (
+    f"  - id: {CLONE_PRESET_ID}\n"
+    "    title: {ko: 종류별 런 수, en: Runs by kind}\n"
+    "    kind: table\n"
+    "    spec:\n"
+    "      entity: sim_run\n"
+    "      group_by: kind\n"
+    "      aggregates: [{fn: count, as: runs}]\n"
+)
+
+
+def customized_clone_text(text: str) -> str:
+    """The clone's ``profile.yaml`` with the two changes above (each anchor once)."""
+    for anchor in (CLONE_CAPTURE_ANCHOR, CLONE_PRESET_ANCHOR):
+        assert text.count(anchor) == 1, f"{anchor!r} is not in profile.yaml once"
+    text = text.replace(CLONE_CAPTURE_ANCHOR, CLONE_CAPTURE_ANCHOR + CLONE_CAPTURE_LINE)
+    return text.replace(CLONE_PRESET_ANCHOR, CLONE_PRESET_BLOCK + CLONE_PRESET_ANCHOR)
+
+
+def customize_clone(app: App, profile_id: str) -> Json:
+    """Save the changed ``profile.yaml`` through ``PUT /api/profiles/{id}/file``."""
+    path = f"/api/profiles/{profile_id}/file"
+    current = expect(app.api.get(path, params={"path": PROFILE_FILE}), 200)
+    assert current["editable"] is True, current
+    return expect(
+        app.api.put(
+            path,
+            params={"path": PROFILE_FILE},
+            json_body={"text": customized_clone_text(current["text"])},
+            headers=if_match(current["sha256"]),
+        ),
+        200,
+    )
+
+
+def trust_plugins(app: App, profile_id: str) -> Json:
+    """``POST /api/profiles/{id}/trust`` with exactly the listed plugin files."""
+    listed = expect(app.api.get(f"/api/profiles/{profile_id}/plugins"), 200)
+    files = [{"path": f["path"], "sha256": f["sha256"]} for f in listed["files"]]
+    return expect(
+        app.api.post(f"/api/profiles/{profile_id}/trust", json_body={"files": files}),
+        200,
     )
 
 

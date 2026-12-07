@@ -19,9 +19,9 @@ function clip(overrides: Partial<ClipPreview> = {}): ClipPreview {
     clip_id: 'clip-1',
     expires_at: '2026-12-06T10:15:00+09:00',
     result: {
-      source_url: 'https://example.org/jj',
-      requested_url: 'https://example.org/jj',
-      title: 'Josephson Junctions',
+      source_url: 'https://example.org/rmsd',
+      requested_url: 'https://example.org/rmsd',
+      title: 'Thermal Fluctuations in MD',
       authors: [],
       published: null,
       year: 2024,
@@ -33,22 +33,22 @@ function clip(overrides: Partial<ClipPreview> = {}): ClipPreview {
       description: '',
       language: 'en',
       word_count: 812,
-      markdown: '# Josephson Junctions\n\nText.',
+      markdown: '# Thermal Fluctuations in MD\n\nText.',
       math_count: 3,
       warnings: ['no_authors', 'no_doi'],
     },
     suggested_target: 'inbox',
-    citekey: 'kim2024josephson',
+    citekey: 'kim2024thermal',
     citekey_conflict: false,
-    suggested_name: 'Josephson Junctions',
+    suggested_name: 'Thermal Fluctuations in MD',
     name_conflict: false,
     ...overrides,
   }
 }
 
 const SAVED: ClipSaveResult = {
-  path: '00_Inbox/Josephson Junctions.md',
-  name: 'Josephson Junctions',
+  path: '00_Inbox/Thermal Fluctuations in MD.md',
+  name: 'Thermal Fluctuations in MD',
   sha256: 'a'.repeat(64),
   filled_keys: [],
 }
@@ -61,7 +61,7 @@ function renderModal(onClose = vi.fn()) {
 }
 
 async function fetchClip(): Promise<void> {
-  await userEvent.type(screen.getByLabelText('Web address'), 'https://example.org/jj')
+  await userEvent.type(screen.getByLabelText('Web address'), 'https://example.org/rmsd')
   await userEvent.click(screen.getByRole('button', { name: 'Fetch' }))
 }
 
@@ -103,12 +103,12 @@ describe('WebClipModal', () => {
     expect(screen.getByText('No DOI was found.')).toBeInTheDocument()
     expect(screen.getByText(/812 words/)).toHaveTextContent('3 formulas')
     expect(await screen.findByTestId('markdown-preview')).toHaveAttribute('data-variant', 'note')
-    expect(api.last('POST /api/clip/preview')?.body).toEqual({ url: 'https://example.org/jj' })
+    expect(api.last('POST /api/clip/preview')?.body).toEqual({ url: 'https://example.org/rmsd' })
     // Starts at suggested_target and names the file to create.
     expect(screen.getByRole('radio', { name: 'Inbox note' })).toBeChecked()
-    expect(screen.getByText('Creates Josephson Junctions')).toBeInTheDocument()
+    expect(screen.getByText('Creates Thermal Fluctuations in MD')).toBeInTheDocument()
     await userEvent.click(screen.getByRole('radio', { name: 'Literature import' }))
-    expect(screen.getByText('Creates @kim2024josephson.import.md')).toBeInTheDocument()
+    expect(screen.getByText('Creates @kim2024thermal.import.md')).toBeInTheDocument()
   })
 
   it('test_web_clip_save_sends_changed_overrides_and_opens_note', async () => {

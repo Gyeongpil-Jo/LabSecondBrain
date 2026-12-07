@@ -8,12 +8,12 @@ import { getUi, initUi } from '@/lib/store'
 import { envelope, json, mockApi } from '@/test/api'
 
 const TEMPLATES: TemplatesInfo = {
-  profile_id: 'evidence-lab',
+  profile_id: 'computational-sim',
   entities: [
     {
-      type: 'sample',
-      label: { ko: '시료', en: 'Sample' },
-      template: 's.knap.md',
+      type: 'sim_run',
+      label: { ko: '시뮬레이션 런', en: 'Simulation run' },
+      template: 'sim_run.knap.md',
       quick_capture: true,
       name_input: false,
     },
@@ -29,31 +29,39 @@ const TEMPLATES: TemplatesInfo = {
 }
 
 const PROFILE = {
-  id: 'evidence-lab',
-  profile: { entities: { sample: { fields: [{ key: 'operator' }, { key: 'material' }] } } },
+  id: 'computational-sim',
+  profile: { entities: { sim_run: { fields: [{ key: 'host' }, { key: 'kind' }] } } },
 } as unknown as ProfileDetail
 
 function preview(overrides: Partial<BatchPreview> = {}): BatchPreview {
   return {
     job_id: 'imp-1',
-    entity: 'sample',
+    entity: 'sim_run',
     total: 3,
     ok: 2,
     errors: 1,
     conflicts: 0,
-    ignored_columns: ['Operator Name'],
+    ignored_columns: ['Host Name'],
     expires_at: '2026-12-06T10:45:00+09:00',
     rows: [
       {
         row: 1,
         status: 'ok',
-        name: 'S-01',
-        path: '10_Samples/S-01.md',
-        filled_keys: ['operator'],
+        name: 'SIM-261112-01',
+        path: '25_Sim_Runs/SIM-261112-01.md',
+        filled_keys: ['host'],
         warnings: [],
         errors: [],
       },
-      { row: 2, status: 'ok', name: 'S-02', path: '10_Samples/S-02.md', filled_keys: [], warnings: [], errors: [] },
+      {
+        row: 2,
+        status: 'ok',
+        name: 'SIM-261112-02',
+        path: '25_Sim_Runs/SIM-261112-02.md',
+        filled_keys: [],
+        warnings: [],
+        errors: [],
+      },
       {
         row: 3,
         status: 'error',
@@ -75,8 +83,8 @@ function renderModal(limit = 5_242_880) {
   return renderWithProviders(<BatchImportModal onClose={() => {}} />, { client })
 }
 
-async function chooseCsv(content = 'name,Operator Name\nS-01,Kim\n'): Promise<File> {
-  const file = new File([content], 'samples.csv', { type: 'text/csv' })
+async function chooseCsv(content = 'name,Host Name\nSIM-261112-01,cluster-a\n'): Promise<File> {
+  const file = new File([content], 'runs.csv', { type: 'text/csv' })
   await userEvent.upload(screen.getByLabelText('File (.csv, .json, .bib)'), file)
   return file
 }
@@ -90,7 +98,7 @@ describe('BatchImportModal', () => {
   it('test_batch_import_preview_shows_rows_and_needs_skip_for_error_rows', async () => {
     const result: BatchCommitResult = {
       batch_id: 'batch-7',
-      created: ['10_Samples/S-01.md', '10_Samples/S-02.md'],
+      created: ['25_Sim_Runs/SIM-261112-01.md', '25_Sim_Runs/SIM-261112-02.md'],
       skipped: [{ row: 3, code: 'bad_date' }],
     }
     const api = mockApi({
@@ -100,15 +108,15 @@ describe('BatchImportModal', () => {
       'POST /api/templates/batch': json(result),
     })
     renderModal()
-    await screen.findByRole('option', { name: 'Sample (sample)' })
+    await screen.findByRole('option', { name: 'Simulation run (sim_run)' })
     await chooseCsv()
-    await userEvent.selectOptions(screen.getByLabelText('Note type'), 'sample')
+    await userEvent.selectOptions(screen.getByLabelText('Note type'), 'sim_run')
     await userEvent.click(screen.getByRole('button', { name: 'Preview' }))
     expect(await screen.findByText('3 rows: 2 ready, 1 with errors, 0 conflicts')).toBeInTheDocument()
     const sent = api.last('POST /api/templates/batch/preview')?.body as FormData
-    expect(sent.get('entity')).toBe('sample')
+    expect(sent.get('entity')).toBe('sim_run')
     expect(sent.get('format')).toBe('csv')
-    expect((sent.get('file') as File).name).toBe('samples.csv')
+    expect((sent.get('file') as File).name).toBe('runs.csv')
 
     // Error rows need "skip rows with problems".
     const run = screen.getByRole('button', { name: 'Import 2 notes' })
@@ -138,8 +146,8 @@ describe('BatchImportModal', () => {
             {
               row: 1,
               status: 'ok',
-              name: 'S-01',
-              path: '10_Samples/S-01.md',
+              name: 'SIM-261112-01',
+              path: '25_Sim_Runs/SIM-261112-01.md',
               filled_keys: [],
               warnings: ['4:2 INVALID_FILTER_INPUT: Could not parse "x" as a date', 'raw_path file not found'],
               errors: [],
@@ -147,7 +155,7 @@ describe('BatchImportModal', () => {
             {
               row: 2,
               status: 'conflict',
-              name: 'S-01',
+              name: 'SIM-261112-01',
               path: null,
               filled_keys: [],
               warnings: [],
@@ -170,9 +178,9 @@ describe('BatchImportModal', () => {
       ),
     })
     renderModal()
-    await screen.findByRole('option', { name: 'Sample (sample)' })
+    await screen.findByRole('option', { name: 'Simulation run (sim_run)' })
     await chooseCsv()
-    await userEvent.selectOptions(screen.getByLabelText('Note type'), 'sample')
+    await userEvent.selectOptions(screen.getByLabelText('Note type'), 'sim_run')
     await userEvent.click(screen.getByRole('button', { name: 'Preview' }))
     const table = await screen.findByRole('table')
     const warning = within(table).getByText(
@@ -192,24 +200,24 @@ describe('BatchImportModal', () => {
       'POST /api/templates/batch/preview': json(preview({ errors: 0, rows: [] })),
     })
     renderModal()
-    await screen.findByRole('option', { name: 'Sample (sample)' })
+    await screen.findByRole('option', { name: 'Simulation run (sim_run)' })
     await chooseCsv()
-    await userEvent.selectOptions(screen.getByLabelText('Note type'), 'sample')
+    await userEvent.selectOptions(screen.getByLabelText('Note type'), 'sim_run')
     await userEvent.click(screen.getByRole('button', { name: 'Preview' }))
-    const column = await screen.findByText('Operator Name')
+    const column = await screen.findByText('Host Name')
     const select = within(column.closest('label') as HTMLElement).getByRole('combobox')
-    await waitFor(() => expect(within(select).getByRole('option', { name: 'operator' })).toBeInTheDocument())
-    await userEvent.selectOptions(select, 'operator')
+    await waitFor(() => expect(within(select).getByRole('option', { name: 'host' })).toBeInTheDocument())
+    await userEvent.selectOptions(select, 'host')
     await userEvent.click(screen.getByRole('button', { name: 'Preview again with these columns' }))
     await waitFor(() => expect(api.calls('POST /api/templates/batch/preview')).toHaveLength(2))
     const body = api.last('POST /api/templates/batch/preview')?.body as FormData
-    expect(JSON.parse(body.get('column_map') as string)).toEqual({ 'Operator Name': 'operator' })
+    expect(JSON.parse(body.get('column_map') as string)).toEqual({ 'Host Name': 'host' })
   })
 
   it('test_batch_import_file_over_limit_is_not_sent', async () => {
     const api = mockApi({ 'GET /api/templates': json(TEMPLATES) })
     renderModal(10)
-    await chooseCsv('name\nS-01\nS-02\n')
+    await chooseCsv('name\nSIM-261112-01\nSIM-261112-02\n')
     expect(screen.getByText(/the limit is 10 bytes/)).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Preview' })).toBeDisabled()
     expect(api.calls('POST /api/templates/batch/preview')).toHaveLength(0)
@@ -256,20 +264,20 @@ describe('BatchImportModal', () => {
       'POST /api/templates/batch/preview': json(preview({ errors: 0, total: 2 })),
       'POST /api/templates/batch': envelope(409, 'batch_partially_committed', {
         message: 'the import stopped after 1 notes; roll back batch batch-9',
-        details: { batch_id: 'batch-9', created: ['10_Samples/S-01.md'], cause: 'index_not_ready' },
+        details: { batch_id: 'batch-9', created: ['25_Sim_Runs/SIM-261112-01.md'], cause: 'index_not_ready' },
       }),
     })
     renderModal()
-    await screen.findByRole('option', { name: 'Sample (sample)' })
+    await screen.findByRole('option', { name: 'Simulation run (sim_run)' })
     await chooseCsv()
-    await userEvent.selectOptions(screen.getByLabelText('Note type'), 'sample')
+    await userEvent.selectOptions(screen.getByLabelText('Note type'), 'sim_run')
     await userEvent.click(screen.getByRole('button', { name: 'Preview' }))
     await userEvent.click(await screen.findByRole('button', { name: 'Import 2 notes' }))
 
     const alert = await screen.findByRole('alert')
     expect(within(alert).getByText('The import stopped after 1 notes were created.')).toBeInTheDocument()
     expect(within(alert).getByText('Reason: The search index is still being built.')).toBeInTheDocument()
-    expect(within(alert).getByRole('listitem')).toHaveTextContent('10_Samples/S-01.md')
+    expect(within(alert).getByRole('listitem')).toHaveTextContent('25_Sim_Runs/SIM-261112-01.md')
     expect(alert).not.toHaveTextContent('roll back batch batch-9')
     // The preview is used up: no second import of the same preview.
     expect(screen.queryByRole('button', { name: 'Import 2 notes' })).not.toBeInTheDocument()
@@ -285,13 +293,13 @@ describe('BatchImportModal', () => {
       'GET /api/profiles/:id': json(PROFILE),
       'POST /api/templates/batch/preview': json(preview({ errors: 0, total: 2 })),
       'POST /api/templates/batch': envelope(409, 'batch_partially_committed', {
-        details: { batch_id: 'batch-9', created: ['10_Samples/S-01.md'], cause: 'brand_new_cause' },
+        details: { batch_id: 'batch-9', created: ['25_Sim_Runs/SIM-261112-01.md'], cause: 'brand_new_cause' },
       }),
     })
     renderModal()
-    await screen.findByRole('option', { name: 'Sample (sample)' })
+    await screen.findByRole('option', { name: 'Simulation run (sim_run)' })
     await chooseCsv()
-    await userEvent.selectOptions(screen.getByLabelText('Note type'), 'sample')
+    await userEvent.selectOptions(screen.getByLabelText('Note type'), 'sim_run')
     await userEvent.click(screen.getByRole('button', { name: 'Preview' }))
     await userEvent.click(await screen.findByRole('button', { name: 'Import 2 notes' }))
     const alert = await screen.findByRole('alert')
@@ -308,9 +316,9 @@ describe('BatchImportModal', () => {
       'POST /api/templates/batch': envelope(404, 'import_expired', { message: 'the preview has expired' }),
     })
     renderModal()
-    await screen.findByRole('option', { name: 'Sample (sample)' })
+    await screen.findByRole('option', { name: 'Simulation run (sim_run)' })
     await chooseCsv()
-    await userEvent.selectOptions(screen.getByLabelText('Note type'), 'sample')
+    await userEvent.selectOptions(screen.getByLabelText('Note type'), 'sim_run')
     await userEvent.click(screen.getByRole('button', { name: 'Preview' }))
     await userEvent.click(await screen.findByRole('button', { name: 'Import 2 notes' }))
     const alert = await screen.findByRole('alert')
@@ -334,9 +342,9 @@ describe('BatchImportModal', () => {
       'POST /api/templates/batch/preview': envelope(413, 'size_limit', { details }),
     })
     renderModal()
-    await screen.findByRole('option', { name: 'Sample (sample)' })
+    await screen.findByRole('option', { name: 'Simulation run (sim_run)' })
     await chooseCsv()
-    await userEvent.selectOptions(screen.getByLabelText('Note type'), 'sample')
+    await userEvent.selectOptions(screen.getByLabelText('Note type'), 'sim_run')
     await userEvent.click(screen.getByRole('button', { name: 'Preview' }))
     expect(await screen.findByRole('alert')).toHaveTextContent(text)
   })
@@ -345,8 +353,8 @@ describe('BatchImportModal', () => {
     expect(formatForFile('a.BIB')).toBe('bibtex')
     expect(formatForFile('a.json')).toBe('json')
     expect(formatForFile('a.csv')).toBe('csv')
-    expect(entityFieldKeys(PROFILE.profile, 'sample')).toEqual(['operator', 'material'])
+    expect(entityFieldKeys(PROFILE.profile, 'sim_run')).toEqual(['host', 'kind'])
     expect(entityFieldKeys(PROFILE.profile, 'missing')).toEqual([])
-    expect(entityFieldKeys(null, 'sample')).toEqual([])
+    expect(entityFieldKeys(null, 'sim_run')).toEqual([])
   })
 })

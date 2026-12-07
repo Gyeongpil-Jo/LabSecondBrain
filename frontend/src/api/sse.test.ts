@@ -18,7 +18,7 @@ async function caught(promise: Promise<unknown>): Promise<unknown> {
 describe('askAssistant', () => {
   it('test_sse_ask_posts_with_request_header_and_reads_split_utf8_chunks', async () => {
     const stream = new TextEncoder().encode(
-      sseFrame('text', { seg: 0, text: '시료 ' }) +
+      sseFrame('text', { seg: 0, text: '단백질 ' }) +
         sseFrame('text', { seg: 0, text: '한국어' }) +
         sseFrame('done', {
           conversation_id: 'c1',
@@ -41,7 +41,7 @@ describe('askAssistant', () => {
     expect(request?.body).toEqual({ conversation_id: null, question: 'Q?' })
     expect(events.map((e) => e.type)).toEqual(['text', 'text', 'done'])
     expect(terminal).toMatchObject({ type: 'done', conversation_id: 'c1' })
-    expect(events.reduce(applyAssistantEvent, EMPTY_ANSWER).segments[0]?.text).toBe('시료 한국어')
+    expect(events.reduce(applyAssistantEvent, EMPTY_ANSWER).segments[0]?.text).toBe('단백질 한국어')
   })
 
   it('test_sse_error_event_with_discard_partial_is_terminal', async () => {

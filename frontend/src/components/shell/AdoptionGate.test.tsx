@@ -41,7 +41,7 @@ function adoption(dirty: string[] = []): VaultAdoption {
       symlinks: 0,
       frontmatter_errors: 0,
     },
-    profiles: [profile('evidence-lab'), profile('broken', { valid: false, source: 'user' })],
+    profiles: [profile('computational-sim'), profile('broken', { valid: false, source: 'user' })],
   }
 }
 
@@ -52,14 +52,14 @@ beforeEach(() => {
 
 describe('AdoptionGate', () => {
   it('test_adoption_gate_dirty_worktree_lists_paths_and_disables_confirm', async () => {
-    mockApi({ 'GET /api/vault/adoption': json(adoption(['notes/a.md', '20_Measurements/b.md'])) })
+    mockApi({ 'GET /api/vault/adoption': json(adoption(['notes/a.md', '25_Sim_Runs/b.md'])) })
     renderWithProviders(<AdoptionGate />)
     const list = await screen.findByRole('list', { name: 'The Git working tree has uncommitted changes' })
     expect(
       within(list)
         .getAllByRole('listitem')
         .map((item) => item.textContent),
-    ).toEqual(['notes/a.md', '20_Measurements/b.md'])
+    ).toEqual(['notes/a.md', '25_Sim_Runs/b.md'])
     expect(screen.getByText('Commit or revert these changes first, then try again.')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Use as vault' })).toBeDisabled()
   })
@@ -76,7 +76,7 @@ describe('AdoptionGate', () => {
     const list = await screen.findByRole('list', { name: 'The Git working tree has uncommitted changes' })
     expect(within(list).getByText('late.md')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Use as vault' })).toBeDisabled()
-    expect(api.last('POST /api/vault/adoption')?.body).toEqual({ profile_id: 'evidence-lab' })
+    expect(api.last('POST /api/vault/adoption')?.body).toEqual({ profile_id: 'computational-sim' })
   })
 
   it('test_adoption_gate_confirm_stores_returned_status', async () => {
@@ -88,7 +88,7 @@ describe('AdoptionGate', () => {
     })
     const client = createTestQueryClient()
     renderWithProviders(<AdoptionGate />, { client })
-    expect(await screen.findByText('evidence-lab English')).toBeInTheDocument()
+    expect(await screen.findByText('computational-sim English')).toBeInTheDocument()
     expect(screen.getByRole('radio', { name: /broken/ })).toBeDisabled()
     await userEvent.click(screen.getByRole('button', { name: 'Use as vault' }))
     await waitFor(() => expect(client.getQueryData(keys.status())).toEqual(adopted))

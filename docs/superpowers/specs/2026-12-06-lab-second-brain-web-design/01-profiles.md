@@ -1,6 +1,6 @@
 # 01. 연구 프로파일 팩
 
-이 문서는 `profile.yaml` 스키마, 폴더 역할, 엔티티·필드 정의, 계보 선언, 교차 질의 프리셋, 분석 플러그인 계약, 내장 프로파일 3종의 전체 정의, 프로파일 복제 규칙을 소유한다.
+이 문서는 `profile.yaml` 스키마, 폴더 역할, 엔티티·필드 정의, 계보 선언, 교차 질의 프리셋, 분석 플러그인 계약, 공통 엔티티와 내장 프로파일 `computational-sim`의 전체 정의, 프로파일 복제 규칙을 소유한다.
 가드레일 정책 표·값 타입·색인 뷰·순번 할당(`02-vault-core.md`), 생성 노트 형식과 워커 동작(`03-workers.md`), HTTP 경로(`05-api.md`), 화면(`06-frontend.md`)은 이름으로만 가리키고 다시 정의하지 않는다.
 
 ## 1. 팩 구조와 탐색
@@ -29,7 +29,7 @@
 
 - **1단계(정적)**: 기동과 `reload()` 때 모든 프로파일에 적용한다. 256 KiB 이하의 UTF-8 파일을 `yaml.load(text, Loader=UniqueKeySafeLoader)`로 읽는다. `UniqueKeySafeLoader`는 `yaml.SafeLoader`의 하위 클래스이고 `construct_mapping`에서 같은 키가 두 번 나오면 깊이와 상관없이 `ConstructorError`를 낸다(`yaml.safe_load`는 중복 키를 오류로 내지 않고 뒤의 값을 쓴다). 그 뒤 모르는 키를 금지한 Pydantic 모델로 검증하고 교차 참조를 확인한다. `plugins/` 폴더의 내용(1.1)도 이 단계에서 본다. 테스트: `test_profile_yaml_duplicate_key_is_yaml_error`.
 - **2단계(실행)**: 사용자 프로파일을 저장할 때와 활성화할 때, 그리고 내장 프로파일은 CI에서 적용한다. 템플릿마다 `knap validate`와 시험 렌더(3.1)를 하고, `sql` 프리셋과 `audit_checks`를 빈 뷰 스키마(`backend/core/index_schema.py`의 `VIEW_SCHEMA`, `02` 9.2의 세 뷰)에 `EXPLAIN`으로 prepare한다. prepare는 세 뷰의 읽기와 함수 호출만 허용하는 authorizer 아래에서 한다. knap을 쓸 수 없으면 2단계는 `bad_template`으로 실패한다. 초안 템플릿은 `<STATE_PATH>/tmp` 아래 임시 폴더에 써서 렌더한다.
-- **내장 프로파일끼리의 규칙**: CI의 `test_builtin_profiles_share_only_common_entities`가 확인한다. 둘 이상의 내장 프로파일이 선언한 타입은 엔티티 정의 전체와 템플릿 파일의 바이트가 같아야 한다(8.4의 공통 엔티티). 그 밖의 타입과 엔티티 폴더는 내장 프로파일 사이에서 겹치면 안 된다. 사용자 프로파일에는 이 규칙을 적용하지 않는다(복제본은 원본과 같은 타입을 선언한다).
+- **내장 프로파일의 규칙**: 내장 프로파일은 `computational-sim` 하나다(개요 D-34, `BUILTIN_ORDER`). CI의 `test_builtin_profiles_static.py`가 확인한다. 내장 프로파일은 공통 엔티티 넷(8.4)을 템플릿과 함께 모두 선언하고(`test_builtin_profile_declares_every_common_entity_with_a_template`), `literature` 블록은 그 두 엔티티를 가리키며(`test_builtin_profile_literature_block_names_common_entities`), 공통 엔티티가 아닌 엔티티 폴더는 서로 다르고 공통 역할 폴더와 겹치지 않는다(`test_builtin_profile_own_entity_folders_are_distinct`). 사용자 프로파일에는 이 규칙을 적용하지 않는다(복제본은 원본과 같은 타입을 선언한다).
 
 | 오류 코드 | 단계 | 조건 |
 |---|---|---|
@@ -85,7 +85,7 @@ class ProfileRegistry:                                            # backend/core
 - `set_active()`는 검증에 실패한 프로파일이면 `ProfileInvalidError`(422 `profile_invalid`)를 낸다. 사용자 프로파일은 1·2단계 검증을 다시 돌려 실패하면 같은 오류를 내고, 신뢰 상태가 `required`이면 `PluginTrustRequiredError`(409 `plugin_trust_required`, 파일 목록 포함)를 낸다. 내장 프로파일은 2단계를 다시 돌리지 않는다(CI가 확인한다). 통과하면 `persist_active(profile_id)`로 `vault.yaml`에 쓰고 활성 id를 바꾼다.
 - 같은 id가 두 곳에 있으면(내장 id와 같은 이름의 사용자 폴더) 두 보고서가 모두 `reports()`에 나오고 사용자 쪽은 `bad_id`다. id로 찾는 모든 함수(`get`, `validate`, `list_files`, `read_file`, `save_file`, `trust_status`, `clone`의 원본)는 내장 프로파일을 돌려주므로 그 사용자 폴더는 화면에서 고칠 수 없다. 호스트에서 폴더 이름을 바꾼다.
 - 검증에 실패한 프로파일(내장과 사용자 모두)마다 `profile_invalid` 알림(`warning`, `03-workers.md` 8.2)이 하나 열려 있다. `path`는 없고 `params`는 `{profile_id, source, codes}`다. `source`는 `builtin` 또는 `user`, `codes`는 보고서의 오류 코드를 중복 없이 정렬한 목록이다. 보고서 본문과 메시지는 싣지 않고 설정 화면이 `reports()`로 보여 준다. `fingerprint`는 `params`를 키 순서로 직렬화한 JSON이다. `AppContext.report_profile_problems()`가 기동 때(서비스 설치 뒤, 색인 시작 전), 볼트 편입 뒤, 그리고 모든 `apply_profile_change()`(`reload`, 전환, 복제, 파일 저장. 11장, 12장) 안에서 `reports()`와 열린 알림을 맞춘다. 프로파일이 유효해지거나 없어지거나 오류 코드 집합이 바뀌면 열린 알림을 `resolve_param("profile_invalid", "profile_id", <id>)`로 닫고, 여전히 무효이면 새 `params`로 다시 올린다. 같은 `params`의 알림이 이미 열려 있으면 다시 올리지 않으므로 건수가 늘지 않는다. 사람이 닫은(dismiss) 알림은 오류 코드 집합이 바뀔 때까지 다시 나오지 않는다. 알림 서비스가 없거나 `vault.yaml`이 아직 없으면(볼트가 `unavailable`이거나 편입 전) 아무것도 하지 않는다. 알림을 맞추다 난 오류는 로그에만 남고 프로파일 변경을 막지 않는다.
-- `entity_for_type`, `field_type`, `required_keys`, `agent_patch_keys`, `literature`는 활성 프로파일, 내장 프로파일(`evidence-lab`, `device-lineage-eln`, `computational-sim` 순), 사용자 프로파일(id 오름차순) 순서로 찾아 처음 나온 정의를 쓴다.
+- `entity_for_type`, `field_type`, `required_keys`, `agent_patch_keys`, `literature`는 활성 프로파일, 내장 프로파일(`BUILTIN_ORDER` 순. 지금은 `computational-sim` 하나), 사용자 프로파일(id 오름차순) 순서로 찾아 처음 나온 정의를 쓴다.
 - `agent_patch_keys`는 그 타입이 `analysis.entity`이면 모든 `analysis_plugins[].output_fields`와 `state_field`, `quality_field`이고, 아니면 빈 집합이다(D-05, D-18). 분석 출처는 노트의 키가 아니므로 여기에 없다. 워커는 배치를 시작할 때 받은 스냅샷으로 그 배치를 끝낸다.
 - `required_keys`는 `VaultWriter`와 폼이 `fill_required`(`02` 10.2)에 넘길 필수 키를 구할 때, 그리고 `patch` 빠른 동작의 호출자가 패치를 적용한 뒤의 값에서 빈 필수 키를 찾을 때(3.2의 3) 부른다. `values`는 선언 타입으로 읽은 그 노트의 값이고 `required_when`은 3.3의 평가기로 판정한다. 선언이 없는 타입이면 빈 튜플이다.
 - `id_patterns`는 질문 속 ID 참조 인식(`04-claude-mcp.md` 3.1)이, `lineage_edges`는 계보 계산(`LineageService`, `05-api.md` 3.9)이 쓴다. 다른 프로파일 타입의 노트 하나에 대한 계보 요약은 `entity_for_type()`이 준 정의의 `parent_link_fields`를 읽는다.
@@ -117,9 +117,9 @@ class ProfileRegistry:                                            # backend/core
 
 ### 2.2 `folders`
 
-모든 프로파일은 아래 11개 역할을 선언한다. 내장 3종은 값도 같다. `develop.md` 4.2의 `samples`, `measurements` 키는 두지 않고 엔티티의 `folder`로 옮겼다(D-06).
+모든 프로파일은 아래 11개 역할을 선언한다. 값은 내장 프로파일 `computational-sim`의 것이고 복제본도 이 값으로 시작한다. `develop.md` 4.2의 `samples`, `measurements` 키는 두지 않고 엔티티의 `folder`로 옮겼다(D-06).
 
-| 역할 | 내장 3종의 값 | 쓰임 |
+| 역할 | 내장 프로파일의 값 | 쓰임 |
 |---|---|---|
 | `inbox` | `00_Inbox` | 분류 전 노트, 웹 클립 |
 | `ppt_review` | `00_Inbox/PPT_연결검토` | PPT 연결 후보 |
@@ -133,7 +133,7 @@ class ProfileRegistry:                                            # backend/core
 | `templates` | `99_Templates` | 색인·감시·점검 제외(D-12) |
 | `attachments` | `_attachments` | 슬라이드 이미지, 분석 플롯 |
 
-프로파일은 역할을 더 선언할 수 있다. 이름은 `^[a-z][a-z0-9_]*$`이다. `evidence-lab`은 `instruments`와 `ideas`를 더 둔다. 값은 `/`로 나눈 상대 경로이고 NFC로 쓴다. `..`, 빈 세그먼트, `.`으로 시작하는 세그먼트, 앞뒤의 `/`는 쓸 수 없다. 두 역할이 같은 경로를 가질 수 없다.
+프로파일은 역할을 더 선언할 수 있다(예: 장비 노트를 둘 `instruments`). 이름은 `^[a-z][a-z0-9_]*$`이다. `computational-sim`은 공통 역할만 쓴다. 값은 `/`로 나눈 상대 경로이고 NFC로 쓴다. `..`, 빈 세그먼트, `.`으로 시작하는 세그먼트, 앞뒤의 `/`는 쓸 수 없다. 두 역할이 같은 경로를 가질 수 없다.
 
 ### 2.3 `entities.<type>`
 
@@ -142,7 +142,7 @@ class ProfileRegistry:                                            # backend/core
 | 키 | 타입 | 필수 | 의미 |
 |---|---|---|---|
 | `label` | LocalizedText | 예 | 화면에 보이는 이름 |
-| `folder` | string | 예 | 새 노트를 만드는 폴더. 첫 세그먼트에 `{역할}`, 둘째 세그먼트부터 text·enum 필드의 `{필드키}`를 쓸 수 있다. 예: `"{literature}"`, `20_Measurements/{technique}`. `{ppt_review}`, `{ppt_imports}`, `{ppt_knowledge}`, `{templates}`, `{attachments}` 아래는 쓸 수 없다 |
+| `folder` | string | 예 | 새 노트를 만드는 폴더. 첫 세그먼트에 `{역할}`, 둘째 세그먼트부터 text·enum 필드의 `{필드키}`를 쓸 수 있다. 예: `"{literature}"`, `25_Sim_Runs/{kind}`. `{ppt_review}`, `{ppt_imports}`, `{ppt_knowledge}`, `{templates}`, `{attachments}` 아래는 쓸 수 없다 |
 | `id_pattern`, `id_example` | 정규식, string | 아니오 | basename 전체에 맞춰 보는 패턴(`re.fullmatch`)과 이름 입력란에 보이는 예시. 패턴은 표준 `re`로 컴파일하고 200자 이하여야 하며 255자 이하의 basename에만 적용한다(표준 `re`에는 시간 제한이 없어 길이 제한으로 대신한다). 예시는 패턴에 맞아야 한다 |
 | `filename_template`, `sequence` | string, `{scope: [필드키]}` | 아니오 | 파일 이름 생성 규칙(4장). 없으면 사람이 이름을 입력한다. `{seq}` 토큰이 있으면 `sequence`가 필수이고 `scope`는 일련번호를 따로 세는 범위다(`[]`이면 엔티티 전체에서 하나로 센다) |
 | `id_field` | 필드키 | 아니오 | basename과 같은 값을 갖는 frontmatter 키. 그 필드는 `owner: system`이다 |
@@ -188,94 +188,93 @@ class ProfileRegistry:                                            # backend/core
 
 ### 2.6 주석 예시
 
-`device-lineage-eln`에서 엔티티 셋만 남긴 축약본이다. 이대로 1단계 검증을 통과한다.
+`computational-sim`을 복제한 사용자 프로파일에서 엔티티 셋(`system`, `sim_input`, `sim_run`)만 남기고, 내장 프로파일이 쓰지 않는 키(`status_colors`, `required_when`, `options_filter`, `default_query`, `quick_actions`, `audit_checks`, 런의 `system` 링크)를 더해 스키마를 보이는 축약본이다. 이대로 1단계 검증을 통과한다(같은 폴더에 `templates/`의 세 템플릿과 `plugins/trajectory_summary.py`가 있을 때). 테스트도 같은 방식으로 복제본에 이 키들을 더해 확인한다(`backend/tests/test_note_creation.py`의 `clone_with_form_features`).
 
 ```yaml
 schema_version: 1
-id: device-lineage-eln
-name: {ko: 소자 계보 ELN, en: Device lineage ELN}
+id: my-sim
+name: {ko: 내 시뮬레이션, en: My simulations}
+cloned_from: computational-sim            # 복제할 때 서버가 적는다(11장)
 folders:                                  # 공통 역할 11개는 모두 필수
   {inbox: 00_Inbox, ppt_review: 00_Inbox/PPT_연결검토, analysis: 30_Analysis, ppt_imports: 30_Analysis/PPT_Imports,
    ppt_knowledge: 30_Analysis/PPT_Knowledge, literature: 40_Literature, concepts: 50_Concepts, projects: 70_Projects,
    dashboards: 90_Dashboards, templates: 99_Templates, attachments: _attachments}
 entities:
-  device:
-    label: {ko: 소자, en: Device}
-    folder: 14_Devices
-    id_pattern: "^[A-Z]{1,3}-[A-Z]{2}-[0-9]{3}$"
-    id_example: G-JJ-003                  # filename_template이 없으므로 이름은 사람이 입력한다
-    template: device.knap.md
-    required_fields: [status]
-    status_enum: [fabricated, bonded, measured, dead]
-    status_colors: {fabricated: "5", bonded: "3", measured: "4", dead: "1"}
+  system:
+    label: {ko: 계, en: System}
+    folder: 17_Systems
+    id_pattern: "^SYS-[0-9]{3,}$"
+    id_example: SYS-001
+    filename_template: "SYS-{seq:03d}"
+    sequence: {scope: []}                 # 볼트 전체에서 001부터
+    template: system.knap.md
+    status_enum: [prepared, in_use, retired]
+    status_colors: {prepared: "5", in_use: "4", retired: "1"}
     fields:
-      - {key: L, type: number, unit: nm}
-      - {key: status, type: enum, default: fabricated}
-      - {key: death_cause, type: text, required_when: "status == dead"}
-  cooldown:
-    label: {ko: 쿨다운, en: Cooldown}
-    folder: 21_Cooldowns
-    id_pattern: "^CD-[0-9]{6}-[0-9]{2,}$"
-    filename_template: "CD-{date_start:YYMMDD}-{seq:02d}"
-    sequence: {scope: [date_start]}       # 시작일마다 01부터
-    template: cooldown.knap.md
-    required_fields: [fridge, devices, date_start]
+      - {key: force_field, type: text}
+      - {key: status, type: enum, default: prepared}
+      - {key: retired_reason, type: text, required_when: "status == retired"}
+  sim_input:
+    label: {ko: 입력, en: Input}
+    folder: 18_Sim_Inputs
+    id_pattern: "^INP-[0-9]{6}-[0-9]{2,}$"
+    filename_template: "INP-{date:YYMMDD}-{seq:02d}"
+    sequence: {scope: [date]}             # 작성일마다 01부터
+    template: sim_input.knap.md
+    required_fields: [system, date]
     fields:
-      - {key: fridge, type: text}
-      - {key: devices, type: link_list, link_to: [device], options_filter: "status != dead"}
-      - {key: date_start, type: date, default: "$today"}
-      - {key: date_end, type: date}
-    parent_link_fields:                   # 선언하는 쪽이 자식이다: device → cooldown
-      - {field: devices, parent: device, cardinality: many, required: true}
-  run:
-    label: {ko: 런, en: Run}
-    folder: 22_Runs
-    id_pattern: "^[0-9]{4}-[0-9]{2}-[0-9]{2} R[0-9]{2,} .+$"
-    filename_template: "{date:YYYY-MM-DD} R{seq:02d} {device} {kind:label}"
+      - {key: system, type: link, link_to: [system], options_filter: "status != retired"}
+      - {key: date, type: date, default: "$today"}
+      - {key: temperature_K, type: number, unit: K}
+    parent_link_fields:                   # 선언하는 쪽이 자식이다: system → sim_input
+      - {field: system, parent: system, cardinality: one, required: true}
+  sim_run:
+    label: {ko: 시뮬레이션 런, en: Simulation run}
+    folder: 25_Sim_Runs
+    id_pattern: "^SIM-[0-9]{6}-[0-9]{2,}$"
+    filename_template: "SIM-{date:YYMMDD}-{seq:02d}"
     sequence: {scope: [date]}
-    template: run.knap.md
-    required_fields: [device, kind, date]
+    template: sim_run.knap.md
+    required_fields: [input, date, kind, status]
     status_enum: [raw, processed]
     fields:
-      - {key: device, type: link, link_to: [device], options_filter: "status != dead"}
-      - {key: cooldown, type: link, link_to: [cooldown],
-         default_query: {entity: cooldown, where: "date_end is empty and devices contains $device"}}
-      - {key: kind, type: enum, values: [{value: IV-gate, file_label: gate sweep}, Fraunhofer, Shapiro, PCARS]}
+      - {key: system, type: link, link_to: [system], options_filter: "status != retired"}
+      - {key: input, type: link, link_to: [sim_input],
+         default_query: {entity: sim_input, where: "system == $system"}}
       - {key: date, type: date, default: "$today"}
+      - {key: kind, type: enum, values: [{value: md, file_label: MD}, mc, scf]}
       - {key: data_path, type: path}
-      - {key: IcRn, type: number, unit: uV, owner: plugin}
+      - {key: obs_mean, type: number, owner: plugin}
       - {key: status, type: enum, owner: system, default: raw}
       - {key: quality, type: enum, values: [ok, check], owner: system}
     parent_link_fields:
-      - {field: device, parent: device, cardinality: one, required: true}
-      - {field: cooldown, parent: cooldown, cardinality: one, required: false}
-lineage_chain: [device, cooldown, run]    # 열 순서. 엣지는 parent_link_fields에서 나온다
+      - {field: input, parent: sim_input, cardinality: one, required: true}
+lineage_chain: [system, sim_input, sim_run]   # 열 순서. 엣지는 parent_link_fields에서 나온다
 quick_actions:
-  - {id: new_run, title: {ko: 새 런, en: New run}, action: create, entity: run, fields: [device, kind, date]}
-  - {id: set_device_status, title: 소자 상태 변경, action: patch, entity: device, fields: [status, death_cause]}
+  - {id: new_run, title: {ko: 새 런, en: New run}, action: create, entity: sim_run, fields: [system, kind, date]}
+  - {id: set_system_status, title: 계 상태 변경, action: patch, entity: system, fields: [status, retired_reason]}
 query_presets:
-  - {id: death_causes, title: {ko: 고장 원인 분포, en: Death causes}, kind: table,
-     spec: {entity: device, where: "status == dead", group_by: death_cause,
-            aggregates: [{fn: count, as: devices}], sort: [{by: devices, dir: desc}]},
-     view: {type: bar, x: death_cause, y: devices}}
-analysis: {entity: run, selector_field: kind, state_field: status, pending_value: raw, done_value: processed,
+  - {id: runs_by_quality, title: {ko: 품질별 런 수, en: Runs by quality}, kind: table,
+     spec: {entity: sim_run, group_by: quality, aggregates: [{fn: count, as: runs}], sort: [{by: runs, dir: desc}]},
+     view: {type: bar, x: quality, y: runs}}
+analysis: {entity: sim_run, selector_field: kind, state_field: status, pending_value: raw, done_value: processed,
            quality_field: quality, data_path_field: data_path}
-analysis_plugins:                         # module은 plugins/iv_transport.py
-  - {id: iv_transport, when: [IV-gate], module: iv_transport, output_fields: [IcRn],
-     params: {v_threshold_V: 5.0e-6, min_points: 50}, timeout_s: 60}
-ppt_target_entities: [{entity: device}]
-audit_checks:                             # 활성 소자의 누락 기록: 쿨다운에 넣었지만 그 쿨다운의 런이 없는 소자
-  - id: cooldown_device_without_run
-    title: {ko: 쿨다운에 넣었지만 런이 없는 소자, en: Cooldown device without a run}
+analysis_plugins:                         # module은 plugins/trajectory_summary.py
+  - {id: trajectory_summary, when: [md, mc], module: trajectory_summary, output_fields: [obs_mean],
+     params: {time_column: time, observable: [energy, potential_kJmol], min_frames: 100}, timeout_s: 60}
+ppt_target_entities: [{entity: system}]
+audit_checks:                             # 폐기한 계에서 나온 분석 대기 런
+  - id: raw_run_of_retired_system
+    title: {ko: 폐기한 계의 분석 대기 런, en: Raw run of a retired system}
     severity: warning
     sql: |
-      SELECT c.name AS note, dv.name AS detail FROM notes c
-      JOIN links m ON m.src_id = c.note_id AND m.kind = 'property' AND m.field = 'devices'
-      JOIN notes dv ON dv.note_id = m.dst_id AND dv.type = 'device'
-      LEFT JOIN props st ON st.note_id = dv.note_id AND st.key = 'status'
-      WHERE c.type = 'cooldown' AND COALESCE(st.text, '') <> 'dead' AND NOT EXISTS (
-        SELECT 1 FROM links rc JOIN links rd ON rd.src_id = rc.src_id AND rd.kind = 'property' AND rd.field = 'device'
-        WHERE rd.dst_id = dv.note_id AND rc.kind = 'property' AND rc.field = 'cooldown' AND rc.dst_id = c.note_id)
+      SELECT r.name AS note, sy.name AS detail FROM notes r
+      JOIN props rs ON rs.note_id = r.note_id AND rs.key = 'status' AND rs.text = 'raw'
+      JOIN links li ON li.src_id = r.note_id AND li.kind = 'property' AND li.field = 'input'
+      JOIN links ls ON ls.src_id = li.dst_id AND ls.kind = 'property' AND ls.field = 'system'
+      JOIN notes sy ON sy.note_id = ls.dst_id AND sy.type = 'system'
+      JOIN props st ON st.note_id = sy.note_id AND st.key = 'status' AND st.text = 'retired'
+      WHERE r.type = 'sim_run'
 ```
 
 ## 3. 속성 타입, 폼, 필터 식
@@ -332,9 +331,9 @@ value  = 숫자 | "true" | "false" | 큰따옴표 문자열 | 공백 없는 단�
 
 - `==`, `!=`, `in`은 모든 스칼라 타입에 쓰고 선언 타입으로 비교한다. 문자열은 대소문자를 구분하고, `link`는 같은 노트로 해석되는지를 본다(평가기는 `[[ ]]`, `|별칭`, `#헤딩`, `.md`, 앞의 폴더 부분을 떼고 대소문자를 무시한 basename으로 비교한다). `<`, `<=`, `>`, `>=`는 `number`, `date`, `datetime`에만 쓴다. `contains`는 `list`의 항목, `link_list`의 링크 대상, `text`의 부분 문자열을 본다.
 - 문법의 공백은 너그럽게 읽는다. 토큰 사이에는 공백이 몇 개든 되고 `[`, `]`, `,` 둘레에는 공백이 없어도 된다. 연산자는 따로 떨어진 낱말이어야 한다(`status==dead`는 오류). 따옴표 문자열 안의 이스케이프는 `\"`와 `\\`뿐이다. 식은 NFC로 맞춘 뒤 읽는다. `and`와 `or`는 필드 키나 따옴표 없는 값으로 쓸 수 없다. 필드 키 자리에는 2.4의 키 말고도 유니코드 식별자(`str.isidentifier`)를 받으므로 선언하지 않은 한국어 frontmatter 키도 거를 수 있다.
-- 빈 값(3.1)은 `is empty`와 `!=`에서만 참이다. `status != dead`는 상태가 빈 소자도 포함한다. 리터럴 `""`와 `⟦?⟧`는 쓸 수 없고 `is empty`, `is not empty`를 쓴다.
+- 빈 값(3.1)은 `is empty`와 `!=`에서만 참이다. `status != retired`는 상태가 빈 계도 포함한다. 리터럴 `""`와 `⟦?⟧`는 쓸 수 없고 `is empty`, `is not empty`를 쓴다.
 - `$이름`은 프리셋에서는 파라미터, 폼에서는 같은 폼의 다른 필드 값이다. 비었거나 없는 `$이름`은 `==`, `in`, `contains`, 순서 비교에서 거짓이고 `!=`에서 참이다. `$today`는 어디서나 오늘 날짜(`clock.today_local()`)이고 `date`, `datetime`, `text`, `enum`, `path` 필드에만 쓴다.
-- `default_query: {entity, where}`는 `entity` 타입의 노트 중 `where`를 만족하는 것이 정확히 하나일 때만 그 노트를 기본값으로 넣는다. 없거나 둘 이상이면 비워 두고, 둘 이상이면 그 노트들을 선택지 맨 위에 올린다. `where`가 참조하는 `$필드`가 바뀔 때마다 다시 계산하되 사람이 직접 고른 값은 덮어쓰지 않는다. 폼에 나오지 않는 필드는 서버가 저장할 때 계산한다. "이 소자가 들어 있는 활성 쿨다운"은 `date_end is empty and devices contains $device`다.
+- `default_query: {entity, where}`는 `entity` 타입의 노트 중 `where`를 만족하는 것이 정확히 하나일 때만 그 노트를 기본값으로 넣는다. 없거나 둘 이상이면 비워 두고, 둘 이상이면 그 노트들을 선택지 맨 위에 올린다. `where`가 참조하는 `$필드`가 바뀔 때마다 다시 계산하되 사람이 직접 고른 값은 덮어쓰지 않는다. 폼에 나오지 않는 필드는 서버가 저장할 때 계산한다. "이 계에서 만든 입력"은 `system == $system`이다(2.6). 둘 이상이면 비워 두고 그 입력들을 선택지 맨 위에 올린다.
 - 식의 파싱과 평가는 `backend/core/filter_expr.py` 한 곳에 둔다: `parse_filter(text, fields=None) -> FilterExpr`와 `FilterExpr.matches(values, variables=None, *, note_name=None) -> bool`. `fields`(필드 키 → 3.1의 `type`)를 주면 타입도 검사하고, 없으면 문법만 보고 값의 실제 타입으로 비교한다(`link_to: any`인 `options_filter`가 그렇다). `name`은 `note_name`을 읽는다. 링크 값은 `[[ ]]`이 있든 없든 받는다. 오류는 `FilterError(code, position, message)`이고 `code`는 문법 오류 `too_long`, `empty_expression`, `unterminated_string`, `bad_escape`, `unsupported_syntax`(괄호, `or`), `expected_field`, `expected_operator`, `expected_value`, `expected_list`, `unclosed_list`, `unexpected_token`, `bad_variable`, `empty_value_literal`과 타입 오류 `unknown_field`, `operator_not_allowed`, `value_type_mismatch`다. 1단계 검증은 `unknown_field`를 `unknown_reference`로, 나머지를 `bad_filter`로 보고한다(1.2). 1단계 검증, 폼의 선택지와 `default_query`, `required_keys()`, 표 조회의 `TableService`(`05-api.md` 3.8), 계보의 `LineageService`(`05-api.md` 3.9), 점검 워커가 모두 이 평가기를 쓰고 같은 문법을 따로 구현하지 않는다.
 
 ## 4. 동일성과 파일 이름
@@ -358,7 +357,7 @@ value  = 숫자 | "true" | "false" | 큰따옴표 문자열 | 공백 없는 단�
 
 - **엣지**는 `parent_link_fields` 한 곳에서만 나온다(D-07). 선언하는 엔티티가 자식이고 `parent`가 부모다. `field`는 자식의 링크 필드이고 그 `link_to`에 `parent`가 있어야 한다. `cardinality`가 `one`이면 `link`, `many`면 `link_list` 필드여야 한다.
 - **`lineage_chain`**은 계보도와 `.canvas` 저장에서 왼쪽부터 놓는 열의 순서이고 엣지를 만들지 않는다. 엣지에 나오는 모든 타입이 목록에 한 번씩 있어야 하고, 모든 엣지에서 부모의 열이 자식의 열보다 앞이어야 한다. 둘째 규칙 때문에 계보에는 순환이 생기지 않는다.
-- **역참조 필드**: `inverse_of: "stack.protocol"`처럼 선언한 `link_list` 필드는 자식 쪽 링크를 부모 노트에 다시 적은 표시용 값이다. 엣지를 만들지 않고 기준은 항상 자식 쪽 필드다. 앱은 이 필드를 자동으로 고치지 않으며 어긋나면 점검이 알린다.
+- **역참조 필드**: 계 노트의 `inputs` 필드에 `inverse_of: "sim_input.system"`을 적는 것처럼 선언한 `link_list` 필드는 자식 쪽 링크를 부모 노트에 다시 적은 표시용 값이다. 엣지를 만들지 않고 기준은 항상 자식 쪽 필드다. 앱은 이 필드를 자동으로 고치지 않으며 어긋나면 점검이 알린다.
 - **PPT 근거**: `ppt_target_entities`에 든 타입의 노트는 그 노트를 대상으로 적은 `ppt_import` 노트를 자손으로 갖는다. 이 엣지는 코어가 더하고 프로파일에는 적지 않는다. `data`는 노드가 아니고 `analysis.data_path_field`의 값으로만 다룬다.
 
 점검 워커는 활성 프로파일이 선언한 타입의 노트에 아래 무결성 규칙을 적용한다.
@@ -451,7 +450,7 @@ class BaseAnalysisPlugin(ABC):
 - 플러그인 코드는 실행마다 띄우는 자식 프로세스에서만 실행하고 앱 프로세스는 import하지 않는다. 자식은 `python -B -m backend.plugin_runner <job_dir>`이다. `plugins/<module>.py`를 한 번 읽어 그 SHA-256이 실행 직전에 분석기가 `trust_status()`(11장)로 구한 값과 같을 때만 그 바이트를 실행하고, `Plugin().run(ctx)`의 결과를 `<job_dir>/result.json`에 쓴다. 종료 코드는 0(결과를 씀), 2(쓸 수 없는 요청), 3(`PluginInputError`), 4(확인 뒤 플러그인 파일이 바뀜), 1(그 밖)이다. 자식 프로세스의 환경, 시간·메모리 한도, 결과 전달 방식, 종료 코드와 시간 초과를 오류 코드로 바꾸는 일, 플롯을 `{attachments}/Analysis_Plots/<노트 이름>.<플롯 이름>.png`로 옮기는 일은 `03-workers.md` 3장이 소유한다.
 - 쓸 수 있는 것은 표준 라이브러리, `numpy`, `scipy`, `matplotlib`(`Agg`), `backend.plugin_api`, 같은 `plugins/` 안의 모듈이다. `plugins/` 안의 모듈은 `.py` 원본에서만 불러온다. 그 폴더의 `.pyc`, `__pycache__`, 확장 모듈은 보이지 않고 바이트 코드도 쓰지 않는다.
 - 같은 입력 바이트와 같은 `params`에는 같은 `fields`를 돌려준다. 난수를 쓰려면 고정 시드를 쓴다. 시계와 네트워크를 쓰지 않고, `data_path` 밖을 읽지 않으며 `output_dir` 밖에 쓰지 않는다.
-- 계산할 수 없는 값은 추정하지 않는다. 그 필드를 결과에서 빼고 이유를 `quality_reasons`에 적는다. 다만 입력에 그 출력이 읽는 열이 아예 없어 계산하지 않은 출력은 `quality_reasons` 대신 `not_computed`에 이름을 적는다(10장의 `trajectory_summary`). `not_computed`가 없는 결과(이 필드가 생기기 전의 플러그인)는 빈 목록과 같다. 물리적 해석을 문장으로 만들지 않고, `quality_reasons`에는 판정 조건만 적는다(예: `snr 3.1 < min_snr 5.0`).
+- 계산할 수 없는 값은 추정하지 않는다. 그 필드를 결과에서 빼고 이유를 `quality_reasons`에 적는다. 다만 입력에 그 출력이 읽는 열이 아예 없어 계산하지 않은 출력은 `quality_reasons` 대신 `not_computed`에 이름을 적는다(10장의 `trajectory_summary`). `not_computed`가 없는 결과(이 필드가 생기기 전의 플러그인)는 빈 목록과 같다. 물리적 해석을 문장으로 만들지 않고, `quality_reasons`에는 판정 조건만 적는다(예: `valid frames 80 < min_frames 100`).
 - `AnalysisResult.shape_errors()`는 프로파일과 파일 시스템 없이 알 수 있는 위반을 문자열 목록으로 돌려준다: `quality`가 `QUALITY_VALUES` 밖, `check`인데 이유가 없음, 빈 문자열(공백뿐인 것 포함)이거나 문자열이 아닌 이유, 숫자가 아닌 `fields` 값(불리언 포함), `MAX_PLOTS` 초과, `PLOT_NAME_PATTERN`에 맞지 않는 플롯 이름, 이름 목록이 아닌 `not_computed`(문자열 하나) 또는 빈 문자열이거나 문자열이 아닌 그 항목, `fields`에도 있는 `not_computed` 이름. `output_fields` 밖의 키(`fields`와 `not_computed` 모두)와 플롯 파일의 위치·크기는 실행기가 확인한다. NaN과 무한대는 여기서 위반이 아니고 아래 표대로 분석기가 그 필드를 비운다.
 
 분석기는 `output_fields`, 상태 필드, 품질 필드만 줄 단위로 바꾼다(D-05, D-18).
@@ -466,79 +465,26 @@ class BaseAnalysisPlugin(ABC):
 
 ### 7.2 내장 플러그인
 
-세 플러그인 모두 입력은 UTF-8 CSV(BOM 허용, 쉼표 구분, 첫 행이 헤더)이고 열은 헤더 이름으로 찾는다. 숫자가 아닌 행은 버리고, 버린 행의 비율이 `params`의 `max_bad_row_fraction`(기본 0.01)을 넘으면 `check`다. 플롯은 이름이 `quicklook`인 PNG 하나다(예: `plots = {"quicklook": "quicklook.png"}`). 아래 기본값은 모두 제안이다 (검토 필요).
+내장 플러그인은 `computational-sim`의 `trajectory_summary` 하나다. 입력은 UTF-8 CSV(BOM 허용, 쉼표 구분, 첫 행이 헤더)이고 열은 헤더 이름으로 찾는다. 숫자가 아닌 행은 버리고, 버린 행의 비율이 `params`의 `max_bad_row_fraction`(기본 0.01)을 넘으면 `check`다. 플롯은 이름이 `quicklook`인 PNG 하나다(예: `plots = {"quicklook": "quicklook.png"}`). 아래 기본값은 모두 제안이다 (검토 필요).
 
 | 플러그인 | `params`와 기본값 | `quality: check` 조건 |
 |---|---|---|
-| `raman_spectrum` | `primary_window_cm1: [2600, 2800]`, `reference_window_cm1: [1500, 1650]`, `min_points: 50`, `min_window_points: 10`, `min_snr: 5.0`, `min_r2: 0.90`, `width_range_cm1: [5, 150]`, `max_bad_row_fraction: 0.01` | 유효 행이 `min_points` 미만. 창 안의 점이 `min_window_points` 미만. 피팅이 수렴하지 않음. 피크 높이를 잔차 표준편차로 나눈 값이 `min_snr` 미만. 피팅 R²가 `min_r2` 미만. 반치폭이 `width_range_cm1` 밖. 중심이 창 끝에서 한 점 이내. 기준 피크 높이가 0 이하 (검토 필요) |
-| `iv_transport` | `v_threshold_V: 5.0e-6`, `normal_fit_fraction: 0.2`, `min_points: 50`, `min_fit_points: 5`, `min_r2: 0.98`, `max_ic_fraction: 0.8`, `max_bad_row_fraction: 0.01` | 유효 행이 `min_points` 미만. 전압이 임계값을 넘는 점이 없음. 첫 점부터 임계값을 넘음. `Ic`가 최대 전류의 `max_ic_fraction`을 넘음. 정상 구간의 점이 `min_fit_points` 미만. 직선 피팅 R²가 `min_r2` 미만. `Rn`이 0 이하 (검토 필요) |
 | `trajectory_summary` | `time_column: time`, `observable: [energy, potential_kJmol]`(열 이름 하나나 후보 열 목록, 10장), `min_frames: 100`, `equil_tol: 0.25`, `max_discard: 0.5`, `n_blocks: 5`, `max_drift_sigma: 1.0`, `max_rel_sem: 0.02`, `max_bad_row_fraction: 0.01`, 열 이름 여덟 개(`temperature_column: temperature_K`, `pressure_column: pressure_bar`, `density_column: density_kgm3`, `volume_column: volume_nm3`, `enthalpy_column: enthalpy_kJmol`, `conserved_column: conserved_kJmol`, `rmsd_column: rmsd_backbone_nm`, `rg_column: rg_nm`, 10장) | 유효 프레임이 `min_frames` 미만. 평형 시점을 찾지 못함. 드리프트의 절댓값이 `max_drift_sigma` × 표준편차를 넘음. 블록 표준오차가 `max_rel_sem` × 평균의 절댓값을 넘음. CSV에 있는 열역학·구조 열(10장)에서 평형 구간 안의 숫자가 아닌 행 비율이 `max_bad_row_fraction`을 넘음(이유 `<열>: <비율> bad rows`, `03` 3.4) (검토 필요) |
 
-## 8. `evidence-lab`
+## 8. 공통 엔티티와 문헌 블록
 
-8~10장의 필드 표는 `키: 타입, 필수 여부, owner, 설명` 순서로 적는다. `필수`가 없으면 선택이고 `owner`가 없으면 `human`이다. 문헌 가져오기, 문헌 해석, 개념, 프로젝트 허브는 내장 3종이 같은 선언으로 갖는 공통 엔티티이고 8.4에 한 번만 적는다.
+8.4와 10장의 필드 표는 `키: 타입, 필수 여부, owner, 설명` 순서로 적는다. `필수`가 없으면 선택이고 `owner`가 없으면 `human`이다. 8.1, 8.2와 9장은 비어 있다. 지운 내장 프로파일 `evidence-lab`, `device-lineage-eln`(개요 D-34)의 절이었고, 코드와 다른 문서가 8.3, 8.4, 10장을 번호로 가리키므로 번호를 당기지 않는다.
 
-### 8.1 폴더, 엔티티, 템플릿
+### 8.3 `literature` 블록과 citekey
 
-역할은 공통 11개에 `instruments: 60_Instruments`, `ideas: 80_Ideas`를 더한다. `10_Samples`와 `20_Measurements`는 엔티티 폴더다. 템플릿 파일은 `<타입>.knap.md`다. `measurement`는 `id_field: meas_id`다. 엔티티는 아래 다섯에 공통 엔티티 넷(8.4)을 바꾸지 않고 더한 아홉이다.
-
-| 타입 | `folder` | 파일 이름 규칙 | `id_pattern` | 예 | 템플릿 본문 구역 |
-|---|---|---|---|---|---|
-| `sample` | `10_Samples` | `S-{date:YYMMDD}-{seq:02d}`, 범위 `[date]` | `^S-[0-9]{6}-[0-9]{2,}$` | `S-261006-03` | `## 제작 조건`, `## 메모`. 접두어 `S-`와 구역 이름은 (검토 필요) |
-| `measurement` | `20_Measurements/{technique}` | `{technique}-{date:YYMMDD}-{seq:02d}`, 범위 `[technique, date]` | `^[A-Za-z0-9]+-[0-9]{6}-[0-9]{2,}$` | `Raman-261006-01` | `## 측정 조건`, `## 메모`. 구역 이름은 (검토 필요) |
-| `analysis` | `{analysis}` | `AN-{date:YYMMDD}-{seq:02d}`, 범위 `[date]` | `^AN-[0-9]{6}-[0-9]{2,}$` | `AN-261012-01` | `## 근거(슬라이드·측정)`, `## 해석`, `## 열린 질문`. 접두어 `AN-`과 구역 이름은 (검토 필요) |
-| `instrument` | `{instruments}` | 사람이 입력 | 없음 | `Raman-inVia` | `## 사양`, `## 이슈 기록`. 구역 이름은 (검토 필요) |
-| `idea` | `{ideas}` | `IDEA-{date:YYMMDD}-{seq:02d}`, 범위 `[date]` | `^IDEA-[0-9]{6}-[0-9]{2,}$` | `IDEA-261006-01` | `## 아이디어`, `## 근거`, `## 다음 행동`. 접두어 `IDEA-`와 구역 이름은 (검토 필요) |
-
-- 템플릿 11종은 엔티티 아홉(시료, 측정, 분석, 장비, 아이디어와 공통인 문헌 가져오기, 문헌 해석, 개념, 프로젝트 허브)에 PPT 가져오기(`ppt_import`, `{ppt_imports}`)와 PPT 연결 후보(`ppt_link_candidate`, `{ppt_review}`)를 더한 것이다. 뒤의 둘은 모든 프로파일에서 같은 코어 형식이라 프로파일의 엔티티로 선언하지 않으며 형식은 `03-workers.md`가 소유한다.
-- 분석 노트, 문헌 해석 노트, 프로젝트 허브는 사람만 쓴다. 워커는 이 타입의 노트를 만들지도 고치지도 않고, `literature`와 `project`는 일괄 가져오기로도 만들 수 없다(`02` 3.2). 가져오기 노트의 슬라이드 구역은 사람이 분석 노트에서 링크나 임베드로 가져온다.
-
-### 8.2 필드
-
-| 엔티티 | 필드 | `schema.md`에 없는 키 |
-|---|---|---|
-| `sample` | `date`: date, 필수, 기본 `$today`<br>`material`: text<br>`substrate`: text<br>`measurements`: link_list → `measurement`, `inverse_of: measurement.sample`<br>`projects`: link_list → `project` | `date`, `material`, `substrate` (검토 필요) |
-| `measurement` | `meas_id`: text, 필수, system, basename과 같다<br>`technique`: enum(`Raman`, `PL`, `AFM`, `XRD`, `Transport`), 필수<br>`sample`: link → `sample`, 필수, 부모 링크<br>`date`: date, 필수, 기본 `$today`<br>`raw_path`: path, 필수<br>`status`: enum(`raw`, `processed`), 필수, system, 기본 `raw`<br>`quality`: enum(`ok`, `check`), system<br>`peak_position`: number, plugin, 단위 `cm^-1`<br>`peak_width`: number, plugin, 단위 `cm^-1`<br>`intensity_ratio`: number, plugin | `technique`의 값 목록 (검토 필요) |
-| `analysis` | `date`: date, 필수, 기본 `$today`<br>`measurements`: link_list → `measurement`, 부모 링크<br>`related_papers`: link_list → `literature`<br>`projects`: link_list → `project` | `date` (검토 필요) |
-| `instrument` | `model`: text<br>`location`: text<br>`status`: enum(`ok`, `issue`, `retired`), 필수, 기본 `ok`<br>`issue`: text, `required_when: "status == issue"` | 전부 (검토 필요) |
-| `idea` | `date`: date, 필수, 기본 `$today`<br>`source_note`: link → `any`<br>`topics`: link_list → `concept`<br>`promoted_project`: link → `project` | `date` (검토 필요) |
-
-`schema.md`의 링크 필드 여덟 개(`sample`, `topics`, `measurements`, `ideas`, `source_note`, `related_papers`, `projects`, `promoted_project`)와 허브의 `key_*`를 어느 엔티티가 갖는지는 위 표와 8.4의 표가 정한다 (검토 필요).
-
-### 8.3 계보, 문헌, 프리셋, 점검, `raman_spectrum`
-
-- 엣지는 `sample → measurement`(`measurement.sample`, one, 필수)와 `measurement → analysis`(`analysis.measurements`, many, 선택)다. `lineage_chain: [sample, measurement, analysis]`.
-- `ppt_target_entities: [{entity: sample}, {entity: measurement, via: sample}]`. 측정 ID가 나오면 그 시료를 대상으로 삼는다.
-- `analysis` 블록은 `entity: measurement`, `selector_field: technique`, `state_field: status`(`raw` → `processed`), `quality_field: quality`, `data_path_field: raw_path`다. `analysis_plugins`는 `raman_spectrum`(`when: [Raman]`, `output_fields: [peak_position, peak_width, intensity_ratio]`) 하나다. 그 `params`는 7.2 표의 여덟 값이고 `max_bad_row_fraction: 0.01`도 그중 하나다.
-- `literature` 블록은 `import_entity: literature_import`, `note_entity: literature`, `citekey: {pattern: "^[a-z][a-z0-9_-]{2,63}$", generate: "{author}{year}{word}"}`다. 내장 3종이 같은 블록을 갖는다(8.4). citekey는 다음 순서로 정한다.
+- `literature` 블록은 `import_entity: literature_import`, `note_entity: literature`, `citekey: {pattern: "^[a-z][a-z0-9_-]{2,63}$", generate: "{author}{year}{word}"}`다. 내장 프로파일이 이 블록을 갖고 복제본은 그대로 물려받는다(8.4). citekey는 다음 순서로 정한다.
   1. 가져온 자료(BibTeX, CSL-JSON)에 키가 있으면 소문자로 바꾸고 `[a-z0-9_-]` 밖의 문자를 지운 뒤 `pattern`에 맞으면 쓴다.
   2. 아니면 `generate`로 만든다. `{author}`는 첫 저자의 성, `{year}`는 출판 연도 네 자리다. 각 부분은 NFKD로 풀어 결합 문자를 지우고 소문자 `[a-z0-9]`만 남긴다. 남는 것이 없으면 저자는 `anon`, 연도는 `nd`다. `{word}`는 제목을 공백으로 나눈 낱말을 앞에서부터 같은 방식으로 정리해, 비지 않고 `a`, `an`, `the`, `on`, `of`, `in`, `for`, `and`, `to`가 아닌 첫 낱말이다. 정리하면 비는 낱말(문장 부호, 한글 등)은 건너뛰고, 그런 낱말이 없으면 단어는 생략한다.
   3. 같은 키의 노트가 DOI(없으면 URL)가 다른 자료이면 끝에 `a`부터 `z`까지 차례로 붙인다.
 
-| 프리셋 `id` | `kind` | `spec` | 결과 |
-|---|---|---|---|
-| `pending_analysis` | table | `entity: measurement`, `where: "status == raw"`, `columns: [name, technique, sample, date, raw_path]`, `sort: [{by: date, dir: desc}]` | 표 (검토 필요) |
-| `quality_check` | table | `entity: measurement`, `where: "quality == check"`, 열과 정렬은 위와 같음 | 표 (검토 필요) |
-| `measurements_by_technique` | table | `entity: measurement`, `group_by: technique`, `aggregates: [{fn: count, as: measurements}]` | 막대그래프 (검토 필요) |
-| `literature_by_status` | table | `entity: literature_import`, `group_by: status`, `aggregates: [{fn: count, as: papers}]` | 막대그래프 (검토 필요) |
-| `sample_lineage` | lineage | 파라미터 `sample`(note, `note_types: [sample]`), `root_param: sample`, `direction: descendants` | 계보도 (검토 필요) |
-| `concept_backlinks` | backlinks | 파라미터 `concept`(note, `note_types: [concept]`), `target_param: concept`, `source_types: [measurement, analysis, literature, idea]` | 표 (검토 필요) |
-
-`audit_checks`는 주간 점검에 장비 이슈를 올리는 `instrument_issue`(warning) 하나다.
-
-```sql
-SELECT n.name AS note, COALESCE(i.text, '') AS detail FROM notes n
-JOIN props s ON s.note_id = n.note_id AND s.key = 'status' AND s.text = 'issue'
-LEFT JOIN props i ON i.note_id = n.note_id AND i.key = 'issue' WHERE n.type = 'instrument'
-```
-
-- `raman_spectrum`의 입력은 열 `raman_shift_cm1`, `intensity`가 있는 CSV다. 다른 열은 무시한다.
-- 계산: 창마다 양 끝 10% 점의 중앙값을 잇는 직선을 기준선으로 빼고 로렌츠 함수 하나를 피팅한다 (검토 필요).
-- 출력: `peak_position`은 `primary_window_cm1` 피크의 중심, `peak_width`는 그 피크의 반치폭, `intensity_ratio`는 그 피크의 높이를 `reference_window_cm1` 피크의 높이로 나눈 값이다. 기본 창에서는 2D 대 G의 비다. 피팅하지 못한 값은 기록하지 않는다. 품질 조건은 7.2에 있다 (검토 필요).
-
 ### 8.4 공통 엔티티
 
-공유 역할 `{literature}`, `{concepts}`, `{projects}`에 사는 네 엔티티는 내장 3종이 똑같이 선언한다(D-06). 필드, `folder`, 파일 이름 규칙, `quick_capture`, `id_example`, 템플릿 파일, 그리고 8.3의 `literature` 블록이 세 프로파일에서 같다(1.2의 규칙). 이름 예시(`id_example`)는 기본 샘플 세트(`md`, 개요 D-33)의 노트 이름이다. 그래서 어느 내장 프로파일이 활성이어도 문헌 해석, 개념, 프로젝트 허브가 Quick-Capture에 나온다. 표의 열은 8.1, 8.2와 같다.
+공유 역할 `{literature}`, `{concepts}`, `{projects}`에 사는 네 엔티티는 내장 프로파일이 이 절의 선언으로 갖는다(D-06, 1.2의 규칙). 필드, `folder`, 파일 이름 규칙, `quick_capture`, `id_example`, 템플릿 파일, 그리고 8.3의 `literature` 블록이 이 절과 같고, 복제본은 바이트 그대로 물려받는다(11장). 이름 예시(`id_example`)는 번들 샘플(개요 D-33, D-34)의 노트 이름이다. 그래서 내장 프로파일이나 그 복제본이 활성이면 문헌 해석, 개념, 프로젝트 허브가 Quick-Capture에 나온다. 첫 표의 열은 타입, 폴더, 파일 이름 규칙, 이름 패턴, 이름 예, 템플릿 본문 구역이다.
 
 | 타입 | `folder` | 파일 이름 규칙 | `id_pattern` | 예 | 템플릿 본문 구역 |
 |---|---|---|---|---|---|
@@ -555,100 +501,18 @@ LEFT JOIN props i ON i.note_id = n.note_id AND i.key = 'issue' WHERE n.type = 'i
 | `project` | `status`: enum(`active`, `paused`, `done`), 기본 `active`<br>`key_literature`: link_list → `literature`<br>`key_measurements`: link_list → `any`<br>`key_analyses`: link_list → `any`<br>`key_concepts`: link_list → `concept`<br>`ideas`: link_list → `any` | `status` (검토 필요) |
 
 - `literature_import`는 `quick_capture: false`이고 웹 클리퍼와 BibTeX·CSL-JSON 일괄 가져오기가 만든다. 템플릿은 `## 서지 정보`에 `clip_description`, `clip_published`, `clip_arxiv_id`, `clip_pdf_url`을, `## 본문`에 `clip_markdown`을 넣는다(3.1의 예약 변수). `status`는 사람 소유 키라서(`02` 3.3 `human_owned_keys`의 `lit_import: [status]`와 4장) 가져오기 노트를 다시 만들어도 유지된다.
-- 허브의 `key_measurements`, `key_analyses`, `ideas`는 `link_to: any`다. 세 프로파일의 선언이 같아야 하는데 측정·분석·아이디어에 해당하는 타입이 프로파일마다 다르기 때문이다(`measurement`, `run`, `sim_run` 등) (검토 필요). `key_*`는 사람만 고른다.
+- 허브의 `key_measurements`, `key_analyses`, `ideas`는 `link_to: any`다. 공통 선언이 어느 프로파일에서도 그대로 맞아야 하는데 측정·분석·아이디어에 해당하는 타입이 프로파일마다 다르기 때문이다(`computational-sim`은 `sim_run`, `sim_analysis`이고 사용자 프로파일은 저마다 다르다) (검토 필요). `key_*`는 사람만 고른다.
+- 문헌 해석 노트와 프로젝트 허브는 사람만 쓴다. 워커는 이 타입의 노트를 만들지도 고치지도 않고, `literature`와 `project`는 일괄 가져오기로도 만들 수 없다(`02` 3.2).
+- `schema.md`의 링크 필드 가운데 `topics`, `projects`, `ideas`와 허브의 `key_*`는 위 표가 정한다. 나머지(`sample`, `measurements`, `source_note`, `related_papers`, `promoted_project`)는 시료·측정·아이디어 같은 엔티티를 두는 프로파일이 정하고, 내장 `computational-sim`에는 그런 엔티티가 없다(개요 5장, D-34) (검토 필요).
 - 공통 엔티티에는 `parent_link_fields`가 없다. 계보, 분석 대상, 프리셋은 프로파일마다 따로 정한다.
 
-## 9. `device-lineage-eln`
+## 9. (비어 있음)
 
-### 9.1 엔티티
-
-역할은 공통 11개만 쓴다. 엔티티는 아래 여섯에 공통 엔티티 넷(8.4)을 바꾸지 않고 더한 것이다. 템플릿은 아래 여섯의 `<타입>.knap.md`와 공통 엔티티의 네 개다. `run`의 본문 구역은 `## 관측`, `## 메모`이고 예시의 "관측: [[Fraunhofer pattern]] …" 문장이 `## 관측`에 들어간다.
-
-| 타입 | `folder` | 파일 이름 규칙 | `id_pattern` | 예 |
-|---|---|---|---|---|
-| `protocol` | `11_Protocols` | 사람이 입력 | `^PRT-[A-Za-z0-9]+-v[0-9]+$` | `PRT-stack-v2` (폴더 이름과 ID 규칙은 검토 필요) |
-| `flake` | `12_Flakes` | `{material}-F{seq:02d}`, 범위 `[material]` | `^[A-Za-z0-9]+-F[0-9]{2,}$` | `hBN-F12`, `Gr-F07` (폴더 이름은 검토 필요) |
-| `stack` | `13_Stacks` | 사람이 입력 | `^STK-[A-Z0-9]+$` | `STK-A`, `STK-B` (폴더 이름은 검토 필요) |
-| `device` | `14_Devices` | 사람이 입력 | `^[A-Z]{1,3}-[A-Z]{2}-[0-9]{3}$` | `G-JJ-003`, `G-SQ-001` (폴더 이름은 검토 필요) |
-| `cooldown` | `21_Cooldowns` | `CD-{date_start:YYMMDD}-{seq:02d}`, 범위 `[date_start]` | `^CD-[0-9]{6}-[0-9]{2,}$` | `CD-261024-01` (폴더 이름과 ID 규칙은 검토 필요) |
-| `run` | `22_Runs` | `{date:YYYY-MM-DD} R{seq:02d} {device} {kind:label}`, 범위 `[date]` | `^[0-9]{4}-[0-9]{2}-[0-9]{2} R[0-9]{2,} .+$` | `2026-10-26 R01 G-JJ-001 gate sweep` (폴더 이름과 번호 범위는 검토 필요) |
-
-### 9.2 필드
-
-| 엔티티 | 필드 | `schema.md`가 정하지 않은 것 |
-|---|---|---|
-| `protocol` | `version`: text, 필수, 따옴표 문자열로 쓴다(`"2"`, `"1.10"`)<br>`date`: date, 적용 시작일이고 프리셋 4의 정렬 기준이다<br>`changes`: list, 바뀐 점을 항목마다 한 줄로<br>`stacks`: link_list → `stack`, `inverse_of: stack.protocol` | `date`, 키 이름 `changes`와 그 타입 (검토 필요) |
-| `flake` | `material`: enum(`hBN`, `Gr`, `graphite`, `NbSe2`, `WSe2`), 필수<br>`thickness_nm`: number, 단위 `nm`<br>`substrate`: text<br>`photo`: path, 원본 루트 기준 사진 경로 | `material`의 값 목록, 키 이름 `photo`와 그 기준 경로 (검토 필요) |
-| `stack` | `flakes`: link_list → `flake`, 필수, 부모 링크<br>`protocol`: link → `protocol`, 부모 링크<br>`success`: bool, 미정이면 비운다. 수율은 `success: true`의 비율이다 | 키 이름 `success`와 수율의 정의 (검토 필요) |
-| `device` | `stack`: link → `stack`, 부모 링크<br>`L`: number, 단위 `nm`<br>`W`: number, 단위 `nm`<br>`contact`: text<br>`status`: enum(`fabricated`, `bonded`, `measured`, `dead`), 필수, 기본 `fabricated`<br>`death_cause`: text, `required_when: "status == dead"` | `L`·`W`의 단위, 상태 값 `fabricated`, `death_cause`를 값 목록으로 고정할지 (검토 필요) |
-| `cooldown` | `fridge`: text, 필수<br>`base_T`: number, 단위 `K`<br>`devices`: link_list → `device`, 필수, 부모 링크, `options_filter: "status != dead"`<br>`wiring`: list, 배선 맵이고 항목은 `"<라인>=<소자>/<패드>"`<br>`date_start`: date, 필수, 기본 `$today`<br>`date_end`: date, 비어 있으면 진행 중이다 | `base_T`의 단위, 키 이름 `wiring`과 항목 형식, `date_start`, `date_end` (검토 필요) |
-| `run` | `device`: link → `device`, 필수, 부모 링크, `options_filter: "status != dead"`<br>`cooldown`: link → `cooldown`, 부모 링크, `default_query`는 2.6과 같다<br>`kind`: enum(`IV-gate`, `Fraunhofer`, `Shapiro`, `PCARS`), 필수<br>`date`: date, 필수, 기본 `$today`, 파일 이름의 `{DATE}`<br>`data_path`: path, 만들 때는 비워 둘 수 있고 점검이 빈 경로로 알린다<br>`Ic`: number, plugin, 단위 `uA`<br>`Rn`: number, plugin, 단위 `ohm`<br>`IcRn`: number, plugin, 단위 `uV`<br>`status`: enum(`raw`, `processed`), 필수, system, 기본 `raw`<br>`quality`: enum(`ok`, `check`), system | `date`, `Ic`·`Rn`·`IcRn`의 단위, `status`, `quality` (검토 필요) |
-
-`status_colors`는 `device`에만 둔다: `fabricated: "5"`, `bonded: "3"`, `measured: "4"`, `dead: "1"`.
-
-### 9.3 계보, 런 이름, 활성 쿨다운, 빠른 동작
-
-- 엣지는 여섯이다(D-07): `flake → stack`(`stack.flakes`, many, 필수), `protocol → stack`(`stack.protocol`, one, 선택), `stack → device`(`device.stack`, one, 선택), `device → cooldown`(`cooldown.devices`, many, 필수), `device → run`(`run.device`, one, 필수), `cooldown → run`(`run.cooldown`, one, 선택). `lineage_chain: [protocol, flake, stack, device, cooldown, run]`.
-- `device.stack`과 `run.cooldown`이 선택이라 단계적 도입이 된다. 처음에는 `device`와 `run`만 쓰고, 다음에 `cooldown`, 수율 분석이 필요해지면 `flake`, `stack`, `protocol`을 더해도 점검 경고가 생기지 않는다.
-- 런 번호는 날짜마다 `R01`부터 센다(`sequence.scope: [date]`). `{kind:label}`은 `IV-gate`만 `gate sweep`이고 `Fraunhofer`, `Shapiro`, `PCARS`는 값 그대로다 (검토 필요).
-- 활성 쿨다운은 `date_end`가 빈 `cooldown` 노트다. 새 런에는 선택한 소자가 `devices`에 들어 있는 활성 쿨다운이 정확히 하나일 때만 그것을 연결한다(3.3).
-- `ppt_target_entities: [{entity: device}]`. `analysis` 블록은 2.6과 같고 `iv_transport`의 `output_fields`는 `[Ic, Rn, IcRn]`이다. 플러그인은 YAML의 `kind`로만 고르고 파일 이름은 보지 않는다. `IV-gate`만 `iv_transport`가 맡고 나머지 셋은 `no_plugin`으로 보고된다. 사람이 다른 이름으로 만든 기존 런 노트도 그대로 쓴다. `audit_checks`는 2.6의 `cooldown_device_without_run` 하나다.
-- 빠른 동작 `new_run`: 폼은 (1) `device`(`type: device`이고 `status != dead`인 노트만 제안), (2) `kind`(네 값 중 하나), (3) `date`(기본 오늘)다. 이름을 `{date} R{번호} {소자} {종류}`로 만들고 `22_Runs`에 `run.knap.md`로 노트를 만든 뒤 연다. `cooldown`은 서버가 활성 쿨다운으로 채우고, 채웠는지를 응답에 담는다.
-- 빠른 동작 `set_device_status`: 소자 하나를 골라 `status`를 바꾼다(예: `bonded` → `dead`). `dead`를 고르면 `death_cause`를 함께 묻고, 비워 두면 `death_cause: "⟦?⟧"`로 적어 `filled_keys`로 알린다(3.2의 3). 그 소자 노트의 `status`, `death_cause` 줄만 바뀐다.
-
-### 9.4 프리셋 6종
-
-| # | `id` | `kind` | 파라미터 | `spec`과 `view` |
-|---|---|---|---|---|
-| 1 | `top_icrn_short` | sql | `max_L`(number, 기본 500), `top_n`(integer, 기본 5) | 아래 SQL 1. `note_columns: [device]`, 표. 소자별 최대 `IcRn`으로 순위를 매긴다 |
-| 2 | `death_causes` | table | 없음 | 2.6의 예시와 같다. 막대그래프 |
-| 3 | `yield_by_hbn_thickness` | sql | `material`(text, 기본 `hBN`), `bin_nm`(integer, 기본 5, 최소 1) | 아래 SQL 3. `view: {type: bar, x: thickness_from_nm, y: yield_pct}`. `success`가 빈 스택은 세지 않고 한 스택은 두께 구간마다 한 번만 센다 |
-| 4 | `yield_by_protocol` | sql | 없음 | 아래 SQL 4. `note_columns: [protocol]`, `view: {type: bar, x: version, y: yield_pct}`. 적용 시작일 순으로 놓아 버전 전후를 비교한다 |
-| 5 | `flake_usage` | lineage | `flake`(note, `note_types: [flake]`) | `root_param: flake`, `direction: descendants`, `include_types: [flake, stack, device]` |
-| 6 | `term_backlink_runs` | backlinks | `term`(note, 타입 제한 없음) | `target_param: term`, `source_types: [run]`, `columns: [device, kind, date]` |
-
-```sql
--- 1. top_icrn_short
-SELECT d.name AS device, pl.num AS L_nm, MAX(pi.num) AS IcRn_max_uV, COUNT(*) AS runs FROM notes d
-JOIN props pl ON pl.note_id = d.note_id AND pl.key = 'L' AND pl.num IS NOT NULL
-JOIN links lk ON lk.dst_id = d.note_id AND lk.kind = 'property' AND lk.field = 'device'
-JOIN notes r ON r.note_id = lk.src_id AND r.type = 'run'
-JOIN props pi ON pi.note_id = r.note_id AND pi.key = 'IcRn' AND pi.num IS NOT NULL
-WHERE d.type = 'device' AND pl.num < :max_L
-GROUP BY d.note_id, d.name, pl.num ORDER BY IcRn_max_uV DESC, d.name LIMIT :top_n
--- 3. yield_by_hbn_thickness
-WITH sb AS (
-  SELECT DISTINCT s.note_id AS stack_id, CAST(pt.num / :bin_nm AS INTEGER) * :bin_nm AS bin_from_nm,
-         CASE WHEN ps.text = 'true' THEN 1 ELSE 0 END AS ok FROM notes s
-  JOIN props ps ON ps.note_id = s.note_id AND ps.key = 'success' AND ps.text IN ('true', 'false')
-  JOIN links lk ON lk.src_id = s.note_id AND lk.kind = 'property' AND lk.field = 'flakes'
-  JOIN notes f ON f.note_id = lk.dst_id AND f.type = 'flake'
-  JOIN props pm ON pm.note_id = f.note_id AND pm.key = 'material' AND pm.text = :material
-  JOIN props pt ON pt.note_id = f.note_id AND pt.key = 'thickness_nm' AND pt.num IS NOT NULL
-  WHERE s.type = 'stack')
-SELECT bin_from_nm AS thickness_from_nm, COUNT(*) AS stacks, SUM(ok) AS succeeded,
-       ROUND(100.0 * SUM(ok) / COUNT(*), 1) AS yield_pct FROM sb GROUP BY bin_from_nm ORDER BY bin_from_nm
--- 4. yield_by_protocol
-SELECT p.name AS protocol, pv.text AS version, pd.text AS date, COUNT(*) AS stacks,
-       SUM(CASE WHEN ps.text = 'true' THEN 1 ELSE 0 END) AS succeeded,
-       ROUND(100.0 * SUM(CASE WHEN ps.text = 'true' THEN 1 ELSE 0 END) / COUNT(*), 1) AS yield_pct FROM notes s
-JOIN props ps ON ps.note_id = s.note_id AND ps.key = 'success' AND ps.text IN ('true', 'false')
-JOIN links lk ON lk.src_id = s.note_id AND lk.kind = 'property' AND lk.field = 'protocol'
-JOIN notes p ON p.note_id = lk.dst_id AND p.type = 'protocol'
-LEFT JOIN props pv ON pv.note_id = p.note_id AND pv.key = 'version'
-LEFT JOIN props pd ON pd.note_id = p.note_id AND pd.key = 'date'
-WHERE s.type = 'stack' GROUP BY p.note_id, p.name, pv.text, pd.text ORDER BY pd.text, p.name
-```
-
-### 9.5 `iv_transport`
-
-- 입력: 열 `current_A`, `voltage_V`가 있는 CSV. `gate_V` 열이 있으면 그 값마다 곡선 하나로 나눠 계산하고 `Ic`가 가장 큰 곡선의 값을 기록한다 (검토 필요).
-- 계산: `Ic`는 양의 전류 쪽에서 전압의 절댓값이 처음으로 `v_threshold_V`를 넘기 직전의 전류다. `Rn`은 전류의 절댓값이 최대의 `1 - normal_fit_fraction` 이상인 점들에 맞춘 직선의 기울기다. `IcRn`은 둘의 곱이다 (검토 필요).
-- 출력: `Ic`(µA), `Rn`(Ω), `IcRn`(µV). 품질 조건은 7.2에 있다. 임계값을 넘는 점이 없으면 `Ic`와 `IcRn`은 기록하지 않는다.
+내장 프로파일 `device-lineage-eln`의 장이었다. 개요 D-34로 지웠다.
 
 ## 10. `computational-sim` (검토 필요)
 
-이 장은 전부 제안이다. 아래 여섯 타입과 그 폴더는 다른 두 프로파일과 겹치지 않게 골랐고, 공통 엔티티 넷(8.4)은 바꾸지 않고 함께 선언한다. 역할은 공통 11개만 쓴다. 템플릿은 아래 여섯의 `<타입>.knap.md`와 공통 엔티티의 네 개다. 이 프로파일은 기본 샘플 세트 `md`(실제 단백질 MD 데이터, 개요 D-33, `07` 6.3)의 처음 활성 프로파일이고, 이름 예시(`id_example`)는 그 세트의 노트 이름이다. 예시는 모두 `id_pattern`에 맞는다(1.2의 `bad_pattern`).
+이 장은 전부 제안이다. 앱에 든 유일한 내장 프로파일이다(개요 D-34). 아래 여섯 타입과 그 폴더는 공통 엔티티(8.4)와 겹치지 않게 골랐고, 공통 엔티티 넷은 바꾸지 않고 함께 선언한다. 역할은 공통 11개만 쓴다. 템플릿은 아래 여섯의 `<타입>.knap.md`와 공통 엔티티의 네 개다. 이 프로파일은 번들 샘플(실제 단백질 MD 데이터, 개요 D-33, `07` 6.3)의 처음 활성 프로파일이고, 이름 예시(`id_example`)는 그 샘플의 노트 이름이다. 예시는 모두 `id_pattern`에 맞는다(1.2의 `bad_pattern`).
 
 | 타입 | `folder` | 파일 이름 규칙과 예 | 필드 |
 |---|---|---|---|
@@ -662,7 +526,7 @@ WHERE s.type = 'stack' GROUP BY p.note_id, p.name, pv.text, pd.text ORDER BY pd.
 - 엣지: `codebase → system`(`system.codebase`, one, 선택), `sim_protocol → system`(`system.protocol`, one, 선택), `system → sim_input`(`sim_input.system`, one, 필수), `sim_input → sim_run`(`sim_run.input`, one, 필수), `sim_run → sim_analysis`(`sim_analysis.runs`, many, 필수). `lineage_chain: [codebase, sim_protocol, system, sim_input, sim_run, sim_analysis]` (검토 필요).
 - `analysis`: `entity: sim_run`, `selector_field: kind`, `state_field: status`(`raw` → `processed`), `quality_field: quality`, `data_path_field: data_path`. `trajectory_summary`는 `when: [md, mc]`를 맡고 `output_fields`는 `[obs_mean, obs_std, obs_drift, obs_sem, equil_time, temperature_mean, pressure_mean, density_mean, energy_drift, rmsd_mean, rg_mean, heat_capacity, compressibility]`이다. `ppt_target_entities: [{entity: system}]` (검토 필요).
 - 프리셋: `pending_runs`(table, `sim_run`에서 `status == raw`), `quality_overview`(table, `sim_run`을 `group_by: quality`로 세어 막대그래프), `walltime_by_host`(table, `group_by: host`, `{fn: avg, field: walltime_h, as: hours}`, 막대그래프), `system_lineage`(lineage, 파라미터 `system`, `direction: descendants`) (검토 필요).
-- `trajectory_summary`의 입력: 시간 열(`time_column`)과 숫자 열이 하나 이상 있는 시계열 CSV. 요약할 열은 노트의 `observable` 값이다. 비어 있으면(`⟦?⟧` 포함) `params.observable`이 정한다. 이 값은 열 이름 하나이거나 후보 열 이름의 목록이고, 목록이면 CSV 헤더에 있는 첫 후보를 쓴다. 내장 프로파일은 `[energy, potential_kJmol]`이라 `tbg` 세트의 LAMMPS CSV(`energy`)와 `md` 세트의 GROMACS CSV(`potential_kJmol`)를 관측량 없이도 요약한다. 후보가 헤더에 하나도 없으면 후보 이름을 모두 적은 입력 오류(`PluginInputError`)다. 평형은 앞에서 0%, 10%, …, `max_discard`까지 버려 보며, 남은 구간의 앞 절반과 뒤 절반의 평균 차가 `equil_tol` × 표준편차 이하가 되는 첫 지점을 평형 시점으로 삼는다. 찾지 못하면 `equil_time`은 기록하지 않고 뒤쪽 절반으로 나머지를 계산하며 품질은 `check`다 (검토 필요).
+- `trajectory_summary`의 입력: 시간 열(`time_column`)과 숫자 열이 하나 이상 있는 시계열 CSV. 요약할 열은 노트의 `observable` 값이다. 비어 있으면(`⟦?⟧` 포함) `params.observable`이 정한다. 이 값은 열 이름 하나이거나 후보 열 이름의 목록이고, 목록이면 CSV 헤더에 있는 첫 후보를 쓴다. 내장 프로파일은 `[energy, potential_kJmol]`이라 LAMMPS처럼 `energy` 열을 쓰는 CSV와 샘플의 GROMACS CSV(`potential_kJmol`)를 관측량 없이도 요약한다. 후보가 헤더에 하나도 없으면 후보 이름을 모두 적은 입력 오류(`PluginInputError`)다. 평형은 앞에서 0%, 10%, …, `max_discard`까지 버려 보며, 남은 구간의 앞 절반과 뒤 절반의 평균 차가 `equil_tol` × 표준편차 이하가 되는 첫 지점을 평형 시점으로 삼는다. 찾지 못하면 `equil_time`은 기록하지 않고 뒤쪽 절반으로 나머지를 계산하며 품질은 `check`다 (검토 필요).
 - 출력: `obs_mean`, `obs_std`(표본 표준편차), `obs_drift`(직선 기울기 × 구간 길이), `obs_sem`(`n_blocks`개 블록 평균의 표준오차), `equil_time`. 플롯은 시계열에 평형 시점과 블록 평균을 겹쳐 그린 수렴 퀵룩이다 (검토 필요).
 - 열역학·구조 출력 여덟 개는 `obs_*`와 같은 평형 구간(평형 시점부터 끝까지, 평형 시점을 찾지 못하면 뒤쪽 절반)에서 계산한다. 읽는 열은 `params`가 정하고 기본값은 `07` 6.3의 런 CSV 열이다: `temperature_column: temperature_K`, `pressure_column: pressure_bar`, `density_column: density_kgm3`, `volume_column: volume_nm3`, `enthalpy_column: enthalpy_kJmol`, `conserved_column: conserved_kJmol`, `rmsd_column: rmsd_backbone_nm`, `rg_column: rg_nm`. `energy_drift`는 시간 열을 ps로 보고 ns 단위로 바꾼다. 식과 단위는 `03` 3.4에 있다.
 
@@ -677,7 +541,7 @@ WHERE s.type = 'stack' GROUP BY p.note_id, p.name, pv.text, pd.text ORDER BY pd.
 | `heat_capacity` | `enthalpy_column`, `temperature_column` | NPT 엔탈피 요동으로 구한 정압 열용량 Cp(kJ/mol/K) |
 | `compressibility` | `volume_column`, `temperature_column` | 부피 요동으로 구한 등온 압축률 κ_T(1/bar) |
 
-- 이 여덟 출력은 읽는 열이 CSV에 없으면 계산하지 않는다. 그 필드는 노트에서 빈 값으로 남고, 열이 없다는 것만으로 품질을 `check`로 낮추지 않는다(`03` 3.3, 3.4). 그래서 이 열이 없는 `tbg` 세트의 LAMMPS CSV(`sample_raw_data/sim/`)는 지금처럼 `obs_*`만 채워 분석된다. 열은 있는데 값을 구하지 못하면 그 필드는 7.1의 표대로 빈 값이고 품질은 `check`다. 열이 있는 출력은 그 열의 숫자 행으로 계산하고, 평형 구간 안에서 숫자가 아닌 행의 비율이 `max_bad_row_fraction`을 넘는 열마다 이유 `<열>: <비율> bad rows`를 더하고 품질을 `check`로 한다(`03` 3.4). `obs_*`의 계산은 바뀌지 않는다. 시드의 MD 런 노트는 `observable: potential_kJmol`을 적고, 비워 두어도 같은 열이 요약된다.
+- 이 여덟 출력은 읽는 열이 CSV에 없으면 계산하지 않는다. 그 필드는 노트에서 빈 값으로 남고, 열이 없다는 것만으로 품질을 `check`로 낮추지 않는다(`03` 3.3, 3.4). 그래서 이 열이 없는 CSV(LAMMPS의 `thermo` 출력처럼 `time`과 `energy`만 있는 파일)는 `obs_*`만 채워 분석된다. 열은 있는데 값을 구하지 못하면 그 필드는 7.1의 표대로 빈 값이고 품질은 `check`다. 열이 있는 출력은 그 열의 숫자 행으로 계산하고, 평형 구간 안에서 숫자가 아닌 행의 비율이 `max_bad_row_fraction`을 넘는 열마다 이유 `<열>: <비율> bad rows`를 더하고 품질을 `check`로 한다(`03` 3.4). `obs_*`의 계산은 바뀌지 않는다. 시드의 MD 런 노트는 `observable: potential_kJmol`을 적고, 비워 두어도 같은 열이 요약된다.
 
 ## 11. 복제, 편집, 플러그인 신뢰 확인
 
@@ -712,8 +576,9 @@ WHERE s.type = 'stack' GROUP BY p.note_id, p.name, pv.text, pd.text ORDER BY pd.
 - 전환하면 타입 해석의 우선순위가 바뀌므로 색인을 다시 만든다(`02` 8.2). 색인은 캐시이고 볼트 파일은 바뀌지 않는다. 같은 때에 쓰기 정책과 VaultWriter의 첨부 폴더를 새로 구하고 워커에 전환을 알린다(`03-workers.md` 1.3). 이미 활성인 id로 다시 전환하면 아무것도 다시 만들지 않는다. 활성 프로파일에 없는 타입의 노트는 색인, 검색, 편집, 역링크, 표 조회가 되고 계보 뷰, 점검, 자동 분석에서는 빠진다.
 - 역할 폴더 값이 다른 사용자 프로파일로 바꾸면 워커는 새 경로에 쓰고 예전 경로의 파일은 그대로 남는다. 보호는 합집합이라 두 경로 모두에 적용된다. 전환은 폴더를 만들지 않고, 폴더는 처음 쓸 때 VaultWriter가 만든다.
 - 새 파일을 둘 역할 폴더는 활성 프로파일의 값을 먼저 쓴다. 활성 프로파일이 없거나 그 역할을 선언하지 않았으면, 지식 연결기(`ppt_review`, `ppt_knowledge`, `03-workers.md` 5장)와 웹 클리퍼(`inbox`, `03-workers.md` 7장)는 그 역할을 선언한 설치된 프로파일의 값 가운데 `role_paths()`(1.2)의 첫 값, 곧 내장 프로파일(1.2의 순서)을 사용자 프로파일보다 먼저 본 첫 값을 쓴다. 그런 프로파일이 하나도 없을 때만 실패한다(지식 연결기는 `role_folder_missing`, 웹 클리퍼는 `param_invalid`). PPT 수집기와 볼트 점검기는 활성 프로파일의 값만 쓰고, 값이 없으면 작업이 `role_folder_missing`으로 실패한다. 공통 역할 11개(2.2)는 모든 프로파일이 선언하므로, 활성 프로파일이 있으면 언제나 그 값이다. 워커별 규칙은 `03-workers.md` 1.1에 있다.
-- 여러 프로파일이 같은 타입을 선언하면(복제본이 그렇다) 활성 프로파일의 정의가 우선하고, 그다음은 1.2의 순서다. 내장 3종끼리는 공통 엔티티(8.4)만 같은 선언으로 함께 갖고, 그 밖의 타입과 엔티티 폴더는 겹치지 않는다.
-- 공통 엔티티는 내장 3종이 모두 선언하므로 어느 내장 프로파일이 활성이어도 문헌 해석·개념·프로젝트 노트의 Quick-Capture가 나오고, 문헌 클립과 PPT 지식 연결도 그대로 동작한다. 공통 엔티티를 선언하지 않은 사용자 프로파일이 활성이면 그 Quick-Capture만 나오지 않고, 이미 있는 노트와 문헌 클립은 내장 선언으로 처리된다.
+- 여러 프로파일이 같은 타입을 선언하면(복제본이 그렇다) 활성 프로파일의 정의가 우선하고, 그다음은 1.2의 순서다. 내장 프로파일은 하나이므로 같은 타입이 겹치는 것은 내장 프로파일과 그 복제본, 또는 사용자 프로파일끼리다.
+- 공통 엔티티는 내장 프로파일이 선언하고 복제본이 물려받으므로, 내장 프로파일이나 그 복제본이 활성이면 문헌 해석·개념·프로젝트 노트의 Quick-Capture가 나오고 문헌 클립과 PPT 지식 연결도 그대로 동작한다. 공통 엔티티를 지운 사용자 프로파일이 활성이면 그 Quick-Capture만 나오지 않고, 이미 있는 노트와 문헌 클립은 내장 선언으로 처리된다.
+- 활성 프로파일로 적힌 id가 설치되어 있지 않으면(예: 지운 내장 프로파일 `evidence-lab`을 적은 예전 볼트) 앱은 1.2의 '활성 프로파일 없음' 상태로 뜬다. `vault.yaml`의 값은 지우지 않고 그대로 두며 알림은 따로 올리지 않는다. 색인, 검색, 편집, 보호 규칙은 동작하고, 활성 프로파일이 필요한 경로는 409 `no_active_profile`이며 화면은 그 기능을 끄고 설정의 프로파일 탭으로 안내한다(`06` 2.4). 설정에서 프로파일을 고르면(`PUT /api/profiles/active`) 그때 `vault.yaml`이 바뀌고 노트는 그대로다. 그 프로파일에 없는 타입의 노트는 위 표대로 색인, 검색, 편집이 되고 계보, 점검, 분석에서는 빠진다. `test_app_context.py`의 `test_old_vault_with_removed_profile_opens_without_active_profile`가 이 동작을 고정한다.
 
 ## 부록: 구현 반영 기록
 
@@ -774,3 +639,4 @@ WHERE s.type = 'stack' GROUP BY p.note_id, p.name, pv.text, pd.text ORDER BY pd.
 | 7(`AnalysisResult`), 7.1 | 열이 없어 계산하지 않은 출력을 알리는 통로를 `AnalysisResult.not_computed`(이름 목록, 기본 빈 목록)로 정하고, `shape_errors()`가 이름 목록이 아닌 값·잘못된 항목·`fields`와 겹치는 이름을, 분석기가 `output_fields` 밖의 이름을 거부하며, 이 키가 없는 이전 결과는 빈 목록과 같다고 적음 | 분석기가 결과에 없는 출력마다 품질을 `check`로 낮춰 `tbg` 세트의 LAMMPS CSV(열역학 열 없음)가 `check`가 되던 것을 막는다. 열이 없다는 것과 값을 구하지 못했다는 것을 구분하려면 플러그인이 명시적으로 알려야 한다(`plugin_api.AnalysisResult`, `plugin_runner.result_payload`, `measurement_analyzer.parse_result`·`result_errors`·`build_patch`) |
 | 7.2(`trajectory_summary` 행), 10 | `params.observable`은 열 이름 하나나 후보 목록이고, 노트의 `observable`이 비면 CSV 헤더에 있는 첫 후보를 쓴다. 내장 값은 `[energy, potential_kJmol]`, 후보가 없으면 후보를 모두 적은 입력 오류. 단일 문자열도 그대로 받는다 | 기본 세트가 `md`가 된 뒤 관측량을 비운 `sim_run`은 `md` CSV에 없는 `energy`를 찾다가 실패했다(`trajectory_summary.choose_observable`). `tbg` 결과는 바이트까지 같다 |
 | 7.2(`trajectory_summary` 품질 조건), 10 | CSV에 있는 열역학·구조 열에서 평형 구간 안의 숫자가 아닌 행 비율이 `max_bad_row_fraction`을 넘으면 이유 `<열>: <비율> bad rows`와 품질 `check`. 값은 남은 행으로 계산하고, 열이 없는 출력은 전처럼 품질을 낮추지 않는다 | 그 열의 나쁜 행이 아무 표시 없이 버려졌다. `max_bad_row_fraction`이 관측량 열만 셌다(`trajectory_summary.bad_row_reasons`). 두 샘플 세트의 CSV에는 나쁜 행이 없어 결과가 같다 |
+| 머리말, 1.2(내장 프로파일의 규칙, 찾는 순서), 2.2, 2.3, 2.6, 3.3, 5, 7.1, 7.2, 8, 9, 10, 12 | 내장 프로파일을 `computational-sim` 하나로 줄였다(개요 D-34). `evidence-lab`(8.1, 8.2, 8.3의 프리셋·점검·`raman_spectrum`)과 `device-lineage-eln`(9장 전체, `iv_transport`)을 지우고, 코드가 번호로 가리키는 8.3(citekey)과 8.4(공통 엔티티), 10장의 번호는 그대로 두었다. 8.1의 사람만 쓰는 노트 규칙과 `schema.md` 링크 필드의 소속은 8.4로 옮겼다. 1.2의 내장 프로파일끼리의 규칙을 지금의 정적 테스트 셋으로, 찾는 순서를 `BUILTIN_ORDER`로, 2.2의 값 열과 추가 역할의 예를, 2.6의 주석 예시를 `computational-sim` 복제본 축약본(내장이 쓰지 않는 키를 더한 것)으로, 3.3과 5장의 예를 계·입력의 것으로, 7.1의 이유 예와 7.2의 플러그인 표를 `trajectory_summary` 하나로, 10장의 `tbg` 문장을 일반 CSV의 문장으로 바꿨다. 12장에 공통 엔티티가 복제본으로 이어지는 점과, 지운 프로파일을 적은 예전 볼트가 '활성 프로파일 없음' 상태로 열린다는 항목을 더했다 | 소유자의 요청(2026-12-07). `backend/core/profile_registry.py`의 `BUILTIN_ORDER`, `profiles/computational-sim/`, `backend/tests/test_builtin_profiles_static.py`, `backend/tests/test_note_creation.py`의 `clone_with_form_features`, `backend/tests/test_app_context.py::test_old_vault_with_removed_profile_opens_without_active_profile` |

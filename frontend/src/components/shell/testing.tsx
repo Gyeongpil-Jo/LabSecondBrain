@@ -19,7 +19,7 @@ export function statusFixture(overrides: Partial<Status> = {}): Status {
     policy: 'ok',
     watch_mode: 'auto',
     reason: null,
-    active_profile: 'evidence-lab',
+    active_profile: 'computational-sim',
     claude: { enabled: true, model: 'claude-sonnet-5-5', reason: 'ok', last_error: null },
     workers: [],
     open_notifications: 0,

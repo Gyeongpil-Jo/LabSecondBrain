@@ -13,12 +13,12 @@ describe('StatusBadge', () => {
   it('test_status_badge_without_preset_color_is_neutral', () => {
     render(
       <>
-        <StatusBadge status="bonded" color={null} />
-        <StatusBadge status="grown" color="#ff0000" />
+        <StatusBadge status="in_use" color={null} />
+        <StatusBadge status="prepared" color="#ff0000" />
         <StatusBadge status="raw" />
       </>,
     )
-    for (const status of ['bonded', 'grown', 'raw']) {
+    for (const status of ['in_use', 'prepared', 'raw']) {
       const badge = screen.getByText(status)
       expect(badge).not.toHaveAttribute('data-color')
       expect(badge.className).toContain('border-border')

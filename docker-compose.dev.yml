@@ -19,7 +19,6 @@ services:
       - ./profiles:/app/profiles
       - ./config:/app/config
       - ./sample_vault:/app/sample_vault:ro
-      - ./sample_vault_md:/app/sample_vault_md:ro
       # The ./backend mount hides the image's node_modules; this volume is filled
       # from the image the first time it is attached.
       - lsb_node_tools:/app/backend/node_tools/node_modules

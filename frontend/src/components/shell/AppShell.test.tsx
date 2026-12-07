@@ -11,10 +11,13 @@ beforeEach(() => {
 })
 
 describe('VaultUnavailable', () => {
-  it('test_seed_reasons_have_their_own_message', () => {
-    expect(vaultUnavailableReasonText('ko', 'seed_profile_mismatch')).toContain('SEED_SAMPLE_SET')
-    expect(vaultUnavailableReasonText('ko', 'seed_profile_mismatch')).toContain('SEED_SAMPLE_VAULT=false')
-    expect(vaultUnavailableReasonText('en', 'seed_source_missing')).toContain('SEED_SAMPLE_SET')
+  it('test_seed_source_missing_has_its_own_message', () => {
+    expect(vaultUnavailableReasonText('ko', 'seed_source_missing')).toContain('SEED_SAMPLE_VAULT=false')
+    expect(vaultUnavailableReasonText('en', 'seed_source_missing')).toContain('sample_vault/')
+  })
+
+  it('test_removed_seed_profile_mismatch_has_no_message', () => {
+    expect(vaultUnavailableReasonText('ko', 'seed_profile_mismatch')).toBeNull()
   })
 
   it('test_other_reasons_have_no_message', () => {
@@ -23,10 +26,10 @@ describe('VaultUnavailable', () => {
     expect(vaultUnavailableReasonText('ko', null)).toBeNull()
   })
 
-  it('test_seed_profile_mismatch_replaces_the_generic_description', () => {
-    renderWithProviders(<VaultUnavailable reason="seed_profile_mismatch" />)
+  it('test_seed_source_missing_replaces_the_generic_description', () => {
+    renderWithProviders(<VaultUnavailable reason="seed_source_missing" />)
 
-    expect(screen.getByText(translate('ko', 'vaultUnavailable.reason.seedProfileMismatch'))).toBeInTheDocument()
+    expect(screen.getByText(translate('ko', 'vaultUnavailable.reason.seedSourceMissing'))).toBeInTheDocument()
     expect(screen.queryByText(translate('ko', 'vaultUnavailable.description'))).toBeNull()
   })
 

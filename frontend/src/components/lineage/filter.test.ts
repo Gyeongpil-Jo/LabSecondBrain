@@ -15,20 +15,20 @@ describe('lineage filter', () => {
   it('test_filter_inputs_become_lineage_filter_fields', () => {
     const filter = toLineageFilter(
       {
-        types: ['device', 'run'],
+        types: ['system', 'sim_run'],
         statuses: ' raw, ,processed ',
-        q: '  JJ ',
+        q: '  apoE ',
         direction: 'ancestors',
         depth: 3,
         includePpt: false,
       },
-      'devices/D1.md',
+      '25_Sim_Runs/SIM-261112-01.md',
     )
     expect(filter).toEqual({
-      types: ['device', 'run'],
+      types: ['system', 'sim_run'],
       statuses: ['raw', 'processed'],
-      q: 'JJ',
-      root: 'devices/D1.md',
+      q: 'apoE',
+      root: '25_Sim_Runs/SIM-261112-01.md',
       direction: 'ancestors',
       depth: 3,
       include_ppt: false,

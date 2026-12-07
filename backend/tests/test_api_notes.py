@@ -18,10 +18,13 @@ from backend.tests.conftest import ApiTestClient
 if TYPE_CHECKING:
     import httpx2 as httpx
 
-SAMPLE: Final = "10_Samples/S-261006-01.md"
-RAMAN: Final = "20_Measurements/Raman/Raman-261006-01.md"
-PROJECT: Final = "70_Projects/트위스트 이중층 그래핀.md"
-CANVAS: Final = "90_Dashboards/Device lineage.canvas"
+SYSTEM: Final = "17_Systems/SYS-001.md"
+CODEBASE: Final = "15_Codebases/CODE-gromacs.md"
+INPUT: Final = "18_Sim_Inputs/INP-261110-01.md"
+RUN: Final = "25_Sim_Runs/SIM-261112-01.md"
+PROJECT_NAME: Final = "apoE2–FH 복합체 안정성"
+PROJECT: Final = f"70_Projects/{PROJECT_NAME}.md"
+CANVAS: Final = "90_Dashboards/Simulation lineage.canvas"
 STALE_SHA: Final = "0" * 64
 LARGE_NOTE_BYTES: Final = 6 * 1024 * 1024
 
@@ -197,15 +200,15 @@ def test_tree_default_lists_notes_and_canvases_as_tree_files(
     assert set(body) == {"folders", "items", "truncated"}
     assert body["truncated"] is False
     paths = {item["path"] for item in body["items"]}
-    assert {SAMPLE, CANVAS, PROJECT} <= paths
+    assert {SYSTEM, CANVAS, PROJECT} <= paths
     assert all(set(item) == TREE_FILE_KEYS for item in body["items"])
     assert all(item["ext"] in ("md", "canvas") for item in body["items"])
-    assert "10_Samples" in body["folders"]
-    assert "20_Measurements/Raman" in body["folders"]
-    sample = next(item for item in body["items"] if item["path"] == SAMPLE)
-    assert sample["type"] == "sample"
-    assert sample["fm_state"] == "ok"
-    assert sample["title"] == "S-261006-01"
+    assert "17_Systems" in body["folders"]
+    assert "00_Inbox/PPT_연결검토/LabMeeting-261118" in body["folders"]
+    system = next(item for item in body["items"] if item["path"] == SYSTEM)
+    assert system["type"] == "system"
+    assert system["fm_state"] == "ok"
+    assert system["title"] == "SYS-001"
 
 
 def test_tree_with_attachment_kind_includes_attachments(client: ApiTestClient) -> None:
@@ -243,47 +246,62 @@ def test_tree_while_index_builds_returns_503_with_retry_after(
 
 
 def test_read_note_returns_note_doc_with_etag(client: ApiTestClient) -> None:
-    response = client.get("/api/notes/file", params={"path": SAMPLE})
+    response = client.get("/api/notes/file", params={"path": SYSTEM})
 
     assert response.status_code == 200
     doc = response.json()
-    data = _disk(client, SAMPLE)
+    data = _disk(client, SYSTEM)
     assert set(doc) == NOTE_DOC_KEYS
-    assert doc["path"] == SAMPLE
-    assert doc["name"] == "S-261006-01"
+    assert doc["path"] == SYSTEM
+    assert doc["name"] == "SYS-001"
     assert doc["sha256"] == _sha(data)
     assert response.headers["etag"] == f'"{_sha(data)}"'
     assert doc["size"] == len(data)
     assert doc["text"] == data.decode("utf-8")
-    assert doc["text"][doc["body_offset"] :].startswith("# S-261006-01")
+    assert doc["text"][doc["body_offset"] :].startswith("# SYS-001")
     assert doc["fm_state"] == "ok"
     assert doc["fm_error"] is None
-    assert doc["type"] == "sample"
+    assert doc["type"] == "system"
     assert doc["read_only"] is None
     assert doc["generated"] is None
     assert doc["path_class"] == "entity_note"
     assert doc["mtime"].endswith("+09:00")
     keys = [prop["key"] for prop in doc["properties"]]
-    assert keys == ["type", "date", "material", "substrate", "measurements", "projects"]
+    assert keys == [
+        "type",
+        "codebase",
+        "protocol",
+        "composition",
+        "n_atoms",
+        "force_field",
+        "water_model",
+        "ions",
+        "box",
+        "structure_path",
+        "status",
+    ]
     assert all(set(prop) == PROPERTY_KEYS for prop in doc["properties"])
-    measurements = doc["properties"][4]
-    assert measurements["type"] == "link_list"
-    assert measurements["value"][0] == "[[Raman-261006-01]]"
+    codebase = doc["properties"][1]
+    assert codebase["type"] == "link"
+    assert codebase["value"] == "[[CODE-gromacs]]"
+    n_atoms = doc["properties"][4]
+    assert n_atoms["type"] == "number"
+    assert n_atoms["value"] == 170210
 
 
 def test_read_note_entity_carries_localized_field_defs(client: ApiTestClient) -> None:
-    doc = _read(client, RAMAN)
+    doc = _read(client, RUN)
 
     entity = doc["entity"]
     assert isinstance(entity, dict)
-    assert entity["profile_id"] == "evidence-lab"
-    assert entity["type"] == "measurement"
+    assert entity["profile_id"] == "computational-sim"
+    assert entity["type"] == "sim_run"
     assert set(entity["label"]) == {"ko", "en"}
     fields = {item["key"]: item for item in entity["fields"]}
     assert all(set(item) == FIELD_DEF_KEYS for item in fields.values())
     assert all(set(item["label"]) == {"ko", "en"} for item in fields.values())
     assert fields["status"]["values"] == ["raw", "processed"]
-    assert fields["sample"]["type"] == "link"
+    assert fields["input"]["type"] == "link"
 
 
 def test_read_note_body_offset_counts_utf16_units(client: ApiTestClient) -> None:
@@ -303,7 +321,7 @@ def test_read_korean_note_returns_nfc_path(client: ApiTestClient) -> None:
 
     assert response.status_code == 200
     assert response.json()["path"] == PROJECT
-    assert response.json()["name"] == "트위스트 이중층 그래핀"
+    assert response.json()["name"] == PROJECT_NAME
 
 
 def test_read_note_stored_with_nfd_name_resolves_from_nfc_request(
@@ -328,15 +346,15 @@ def test_read_note_stored_with_nfd_name_resolves_from_nfc_request(
     ("path", "status", "code"),
     [
         ("../outside.md", 400, "path_traversal"),
-        ("10_Samples/../10_Samples/S-261006-01.md", 400, "path_traversal"),
+        ("17_Systems/../17_Systems/SYS-001.md", 400, "path_traversal"),
         ("/etc/hosts", 400, "path_absolute"),
         ("~/notes.md", 400, "path_absolute"),
-        ("10_Samples\\S-261006-01.md", 400, "path_backslash"),
+        ("17_Systems\\SYS-001.md", 400, "path_backslash"),
         (".obsidian/app.json", 400, "path_dot_component"),
         (".labsb/audit_log.jsonl", 400, "path_dot_component"),
         ("", 400, "path_empty"),
-        ("10_Samples/missing.md", 404, "path_not_found"),
-        ("10_Samples", 400, "path_is_directory"),
+        ("17_Systems/missing.md", 404, "path_not_found"),
+        ("17_Systems", 400, "path_is_directory"),
     ],
 )
 def test_read_note_with_bad_path_returns_path_error(
@@ -447,36 +465,36 @@ def test_read_generated_note_reports_edit_state_and_pending_id(
 def test_save_note_with_if_match_returns_save_result_and_etag(
     client: ApiTestClient,
 ) -> None:
-    doc = _read(client, SAMPLE)
+    doc = _read(client, SYSTEM)
     text = str(doc["text"]) + "\n추가한 줄\n"
 
     response = client.put(
         "/api/notes/file",
-        params={"path": SAMPLE},
+        params={"path": SYSTEM},
         json={"text": text},
         headers=_etag(str(doc["sha256"])),
     )
 
     assert response.status_code == 200, response.text
     result = response.json()
-    data = _disk(client, SAMPLE)
+    data = _disk(client, SYSTEM)
     assert set(result) == SAVE_RESULT_KEYS
     assert data == text.encode("utf-8")
     assert result["sha256"] == _sha(data)
     assert response.headers["etag"] == f'"{_sha(data)}"'
     assert result["changed"] is True
-    assert result["path"] == SAMPLE
-    assert result["name"] == "S-261006-01"
+    assert result["path"] == SYSTEM
+    assert result["name"] == "SYS-001"
     assert result["fm_state"] == "ok"
     assert result["fm_error"] is None
 
 
 def test_save_same_text_returns_changed_false(client: ApiTestClient) -> None:
-    doc = _read(client, SAMPLE)
+    doc = _read(client, SYSTEM)
 
     response = client.put(
         "/api/notes/file",
-        params={"path": SAMPLE},
+        params={"path": SYSTEM},
         json={"text": doc["text"]},
         headers=_etag(str(doc["sha256"])),
     )
@@ -488,7 +506,7 @@ def test_save_same_text_returns_changed_false(client: ApiTestClient) -> None:
 
 def test_save_note_without_if_match_returns_428(client: ApiTestClient) -> None:
     response = client.put(
-        "/api/notes/file", params={"path": SAMPLE}, json={"text": "x\n"}
+        "/api/notes/file", params={"path": SYSTEM}, json={"text": "x\n"}
     )
 
     assert response.status_code == 428
@@ -501,7 +519,7 @@ def test_save_note_with_malformed_if_match_returns_400(
 ) -> None:
     response = client.put(
         "/api/notes/file",
-        params={"path": SAMPLE},
+        params={"path": SYSTEM},
         json={"text": "x\n"},
         headers={"If-Match": value},
     )
@@ -513,11 +531,11 @@ def test_save_note_with_malformed_if_match_returns_400(
 def test_save_note_with_stale_if_match_returns_409_with_current(
     client: ApiTestClient,
 ) -> None:
-    before = _disk(client, SAMPLE)
+    before = _disk(client, SYSTEM)
 
     response = client.put(
         "/api/notes/file",
-        params={"path": SAMPLE},
+        params={"path": SYSTEM},
         json={"text": "overwritten\n"},
         headers=_etag(STALE_SHA),
     )
@@ -526,12 +544,12 @@ def test_save_note_with_stale_if_match_returns_409_with_current(
     assert _code(response) == "write_conflict"
     details = _details(response)
     assert set(details) == CONFLICT_KEYS
-    assert details["path"] == SAMPLE
+    assert details["path"] == SYSTEM
     assert details["expected_sha256"] == STALE_SHA
     assert details["actual_sha256"] == _sha(before)
     assert isinstance(details["actual_mtime"], str)
     assert details["current"] == {"sha256": _sha(before), "text": before.decode()}
-    assert _disk(client, SAMPLE) == before
+    assert _disk(client, SYSTEM) == before
 
 
 def test_save_note_restores_bom_and_crlf_of_the_file(client: ApiTestClient) -> None:
@@ -555,19 +573,19 @@ def test_save_note_restores_bom_and_crlf_of_the_file(client: ApiTestClient) -> N
 def test_save_note_with_broken_frontmatter_saves_and_reports_error(
     client: ApiTestClient,
 ) -> None:
-    doc = _read(client, SAMPLE)
+    doc = _read(client, SYSTEM)
 
     response = client.put(
         "/api/notes/file",
-        params={"path": SAMPLE},
-        json={"text": "---\ntype: [sample\n---\nbody\n"},
+        params={"path": SYSTEM},
+        json={"text": "---\ntype: [system\n---\nbody\n"},
         headers=_etag(str(doc["sha256"])),
     )
 
     assert response.status_code == 200
     assert response.json()["fm_state"] == "error"
     assert response.json()["fm_error"] == "yaml_syntax"
-    assert _disk(client, SAMPLE) == b"---\ntype: [sample\n---\nbody\n"
+    assert _disk(client, SYSTEM) == b"---\ntype: [system\n---\nbody\n"
 
 
 def test_save_note_not_utf8_on_disk_returns_422_encoding(
@@ -592,11 +610,11 @@ def test_save_note_not_utf8_on_disk_returns_422_encoding(
 def test_save_note_over_size_limit_returns_413_guardrail_envelope(
     client: ApiTestClient,
 ) -> None:
-    doc = _read(client, SAMPLE)
+    doc = _read(client, SYSTEM)
 
     response = client.put(
         "/api/notes/file",
-        params={"path": SAMPLE},
+        params={"path": SYSTEM},
         json={"text": "a" * LARGE_NOTE_BYTES},
         headers=_etag(str(doc["sha256"])),
     )
@@ -605,16 +623,16 @@ def test_save_note_over_size_limit_returns_413_guardrail_envelope(
     assert _code(response) == "size_limit"
     guardrail = _details(response)["guardrail"]
     assert isinstance(guardrail, dict)
-    assert guardrail["path"] == SAMPLE
+    assert guardrail["path"] == SYSTEM
     assert guardrail["origin"] == "human_edit"
 
 
 def test_save_request_with_origin_field_returns_422(client: ApiTestClient) -> None:
-    doc = _read(client, SAMPLE)
+    doc = _read(client, SYSTEM)
 
     response = client.put(
         "/api/notes/file",
-        params={"path": SAMPLE},
+        params={"path": SYSTEM},
         json={"text": "x\n", "origin": "agent"},
         headers=_etag(str(doc["sha256"])),
     )
@@ -624,11 +642,11 @@ def test_save_request_with_origin_field_returns_422(client: ApiTestClient) -> No
 
 
 def test_save_writes_human_edit_audit_record(client: ApiTestClient) -> None:
-    doc = _read(client, SAMPLE)
+    doc = _read(client, SYSTEM)
 
     client.put(
         "/api/notes/file",
-        params={"path": SAMPLE},
+        params={"path": SYSTEM},
         json={"text": "changed\n"},
         headers=_etag(str(doc["sha256"])),
     )
@@ -638,14 +656,14 @@ def test_save_writes_human_edit_audit_record(client: ApiTestClient) -> None:
     record = audit.tail(1, result="allowed")[0]
     assert record.origin == "human_edit"
     assert record.origin_detail == "api:notes.save"
-    assert record.path == SAMPLE
+    assert record.path == SYSTEM
 
 
 def test_save_without_browser_headers_returns_403(client: ApiTestClient) -> None:
     response = client.without_browser_headers(
         "PUT",
         "/api/notes/file",
-        params={"path": SAMPLE},
+        params={"path": SYSTEM},
         json={"text": "x\n"},
         headers=_etag(STALE_SHA),
     )
@@ -669,66 +687,67 @@ def _patch(
 def test_patch_property_changes_one_line_and_keeps_every_other_byte(
     client: ApiTestClient,
 ) -> None:
-    before = _disk(client, SAMPLE).decode("utf-8")
+    before = _disk(client, SYSTEM).decode("utf-8")
 
     response = _patch(
-        client, SAMPLE, {"set": [{"key": "substrate", "value": "Si"}], "remove": []}
+        client,
+        SYSTEM,
+        {"set": [{"key": "water_model", "value": "TIP4P"}], "remove": []},
     )
 
     assert response.status_code == 200, response.text
-    after = _disk(client, SAMPLE).decode("utf-8")
-    expected = before.replace('substrate: "hBN/SiO2/Si"', 'substrate: "Si"')
+    after = _disk(client, SYSTEM).decode("utf-8")
+    expected = before.replace('water_model: "TIP3P"', 'water_model: "TIP4P"')
     assert after == expected
     result = response.json()
     assert set(result) == SAVE_RESULT_KEYS | {"properties"}
     assert result["sha256"] == _sha(after.encode("utf-8"))
     assert result["changed"] is True
-    substrate = next(p for p in result["properties"] if p["key"] == "substrate")
-    assert substrate["value"] == "Si"
+    water = next(p for p in result["properties"] if p["key"] == "water_model")
+    assert water["value"] == "TIP4P"
     assert response.headers["etag"] == f'"{result["sha256"]}"'
 
 
 def test_patch_properties_removes_and_adds_keys(client: ApiTestClient) -> None:
-    before = _disk(client, SAMPLE).decode("utf-8")
+    before = _disk(client, SYSTEM).decode("utf-8")
 
     response = _patch(
         client,
-        SAMPLE,
+        SYSTEM,
         {
             "set": [
-                {"key": "thickness_nm", "value": 20},
-                {"key": "checked_on", "value": "2026-10-07", "type": "date"},
+                {"key": "replicas", "value": 3},
+                {"key": "checked_on", "value": "2026-11-20", "type": "date"},
             ],
-            "remove": ["substrate"],
+            "remove": ["water_model"],
         },
     )
 
     assert response.status_code == 200, response.text
-    after = _disk(client, SAMPLE).decode("utf-8")
-    expected = before.replace('substrate: "hBN/SiO2/Si"\n', "").replace(
-        '  - "[[트위스트 이중층 그래핀]]"\n---',
-        '  - "[[트위스트 이중층 그래핀]]"\nthickness_nm: 20\n'
-        'checked_on: "2026-10-07"\n---',
+    after = _disk(client, SYSTEM).decode("utf-8")
+    expected = before.replace('water_model: "TIP3P"\n', "").replace(
+        'status: "in_use"\n---',
+        'status: "in_use"\nreplicas: 3\nchecked_on: "2026-11-20"\n---',
     )
     assert after == expected
     props = {p["key"]: p for p in response.json()["properties"]}
-    assert props["thickness_nm"]["type"] == "number"
+    assert props["replicas"]["type"] == "number"
     assert props["checked_on"]["type"] == "date"
-    assert "substrate" not in props
+    assert "water_model" not in props
 
 
 def test_patch_declared_number_with_text_returns_422_invalid_value(
     client: ApiTestClient,
 ) -> None:
-    before = _disk(client, RAMAN)
+    before = _disk(client, RUN)
 
     response = _patch(
-        client, RAMAN, {"set": [{"key": "peak_width", "value": "wide"}], "remove": []}
+        client, RUN, {"set": [{"key": "walltime_h", "value": "long"}], "remove": []}
     )
 
     assert response.status_code == 422
     assert _code(response) == "invalid_value"
-    assert _disk(client, RAMAN) == before
+    assert _disk(client, RUN) == before
 
 
 def test_patch_with_request_type_not_matching_value_returns_422(
@@ -736,8 +755,8 @@ def test_patch_with_request_type_not_matching_value_returns_422(
 ) -> None:
     response = _patch(
         client,
-        SAMPLE,
-        {"set": [{"key": "layers", "value": 2, "type": "text"}], "remove": []},
+        SYSTEM,
+        {"set": [{"key": "replicas", "value": 2, "type": "text"}], "remove": []},
     )
 
     assert response.status_code == 422
@@ -757,9 +776,9 @@ def test_patch_note_with_frontmatter_error_returns_422(client: ApiTestClient) ->
 @pytest.mark.parametrize(
     ("line", "code"),
     [
-        ("sample: [[S-261006-01]]", "target_nested"),
-        ("sample:\n  nested: 1", "target_nested"),
-        ("sample: |\n  two\n  lines", "target_multiline"),
+        ("system: [[SYS-001]]", "target_nested"),
+        ("system:\n  nested: 1", "target_nested"),
+        ("system: |\n  two\n  lines", "target_multiline"),
     ],
 )
 def test_patch_unsupported_key_returns_422(
@@ -770,7 +789,7 @@ def test_patch_unsupported_key_returns_422(
     _put_file(client, rel, data)
 
     response = _patch(
-        client, rel, {"set": [{"key": "sample", "value": "x"}], "remove": []}
+        client, rel, {"set": [{"key": "system", "value": "x"}], "remove": []}
     )
 
     assert response.status_code == 422
@@ -783,8 +802,8 @@ def test_patch_with_stale_if_match_returns_409_with_current(
 ) -> None:
     response = _patch(
         client,
-        SAMPLE,
-        {"set": [{"key": "substrate", "value": "Si"}], "remove": []},
+        SYSTEM,
+        {"set": [{"key": "water_model", "value": "TIP4P"}], "remove": []},
         sha=STALE_SHA,
     )
 
@@ -792,14 +811,14 @@ def test_patch_with_stale_if_match_returns_409_with_current(
     assert _code(response) == "write_conflict"
     current = _details(response)["current"]
     assert isinstance(current, dict)
-    assert current["text"] == _disk(client, SAMPLE).decode("utf-8")
+    assert current["text"] == _disk(client, SYSTEM).decode("utf-8")
 
 
 def test_patch_without_if_match_returns_428(client: ApiTestClient) -> None:
     response = client.patch(
         "/api/notes/properties",
-        params={"path": SAMPLE},
-        json={"set": [], "remove": ["substrate"]},
+        params={"path": SYSTEM},
+        json={"set": [], "remove": ["water_model"]},
     )
 
     assert response.status_code == 428
@@ -809,18 +828,19 @@ def test_patch_without_if_match_returns_428(client: ApiTestClient) -> None:
 
 
 def test_create_note_returns_201_with_filled_keys(client: ApiTestClient) -> None:
-    rel = "10_Samples/S-261010-01.md"
+    rel = "16_Sim_Protocols/SPR-nvt310-v1.md"
 
     response = client.post(
-        "/api/notes", json={"path": rel, "text": "---\ntype: sample\n---\n# new\n"}
+        "/api/notes",
+        json={"path": rel, "text": "---\ntype: sim_protocol\n---\n# new\n"},
     )
 
     assert response.status_code == 201, response.text
     result = response.json()
     data = _disk(client, rel)
     assert set(result) == SAVE_RESULT_KEYS | {"filled_keys"}
-    assert result["filled_keys"] == ["date"]
-    assert 'date: "⟦?⟧"' in data.decode("utf-8")
+    assert result["filled_keys"] == ["version"]
+    assert 'version: "⟦?⟧"' in data.decode("utf-8")
     assert result["sha256"] == _sha(data)
     assert response.headers["etag"] == f'"{_sha(data)}"'
     assert result["changed"] is True
@@ -851,27 +871,27 @@ def test_create_korean_note_with_nfd_request_writes_nfc_name(
 
 
 def test_create_existing_note_returns_409_note_exists(client: ApiTestClient) -> None:
-    before = _disk(client, SAMPLE)
+    before = _disk(client, SYSTEM)
 
-    response = client.post("/api/notes", json={"path": SAMPLE, "text": "x\n"})
+    response = client.post("/api/notes", json={"path": SYSTEM, "text": "x\n"})
 
     assert response.status_code == 409
     assert _code(response) == "note_exists"
-    assert _details(response) == {"path": SAMPLE}
-    assert _disk(client, SAMPLE) == before
+    assert _details(response) == {"path": SYSTEM}
+    assert _disk(client, SYSTEM) == before
 
 
 def test_create_duplicate_basename_returns_409_name_conflict(
     client: ApiTestClient,
 ) -> None:
     response = client.post(
-        "/api/notes", json={"path": "00_Inbox/S-261006-01.md", "text": "x\n"}
+        "/api/notes", json={"path": "00_Inbox/SYS-001.md", "text": "x\n"}
     )
 
     assert response.status_code == 409
     assert _code(response) == "name_conflict"
-    assert _details(response) == {"path": SAMPLE}
-    assert not (_vault(client) / "00_Inbox" / "S-261006-01.md").exists()
+    assert _details(response) == {"path": SYSTEM}
+    assert not (_vault(client) / "00_Inbox" / "SYS-001.md").exists()
 
 
 @pytest.mark.parametrize(
@@ -914,16 +934,16 @@ def test_create_note_while_index_builds_returns_503(
 
 
 def test_trash_note_moves_it_to_trash(client: ApiTestClient) -> None:
-    data = _disk(client, SAMPLE)
+    data = _disk(client, SYSTEM)
 
     response = client.post(
-        "/api/notes/trash", json={"path": SAMPLE}, headers=_etag(_sha(data))
+        "/api/notes/trash", json={"path": SYSTEM}, headers=_etag(_sha(data))
     )
 
     assert response.status_code == 200, response.text
-    assert response.json() == {"path": SAMPLE, "trashed_to": ".trash/S-261006-01.md"}
-    assert not (_vault(client) / SAMPLE).exists()
-    assert (_vault(client) / ".trash" / "S-261006-01.md").read_bytes() == data
+    assert response.json() == {"path": SYSTEM, "trashed_to": ".trash/SYS-001.md"}
+    assert not (_vault(client) / SYSTEM).exists()
+    assert (_vault(client) / ".trash" / "SYS-001.md").read_bytes() == data
 
 
 def test_trash_same_name_twice_reports_the_second_name(client: ApiTestClient) -> None:
@@ -951,7 +971,7 @@ def test_trash_same_name_twice_reports_the_second_name(client: ApiTestClient) ->
 def test_trash_reports_writer_destination_when_trash_gains_other_files(
     client: ApiTestClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    data = _disk(client, SAMPLE)
+    data = _disk(client, SYSTEM)
     original = WriteBatch.trash
 
     def trash_with_a_concurrent_arrival(
@@ -964,11 +984,11 @@ def test_trash_reports_writer_destination_when_trash_gains_other_files(
     monkeypatch.setattr(WriteBatch, "trash", trash_with_a_concurrent_arrival)
 
     response = client.post(
-        "/api/notes/trash", json={"path": SAMPLE}, headers=_etag(_sha(data))
+        "/api/notes/trash", json={"path": SYSTEM}, headers=_etag(_sha(data))
     )
 
     assert response.status_code == 200, response.text
-    assert response.json()["trashed_to"] == ".trash/S-261006-01.md"
+    assert response.json()["trashed_to"] == ".trash/SYS-001.md"
 
 
 def test_trash_canvas_is_allowed(client: ApiTestClient) -> None:
@@ -979,7 +999,7 @@ def test_trash_canvas_is_allowed(client: ApiTestClient) -> None:
     )
 
     assert response.status_code == 200
-    assert response.json()["trashed_to"] == ".trash/Device lineage.canvas"
+    assert response.json()["trashed_to"] == ".trash/Simulation lineage.canvas"
 
 
 def test_trash_attachment_returns_422(client: ApiTestClient) -> None:
@@ -999,27 +1019,27 @@ def test_trash_with_stale_if_match_returns_409_with_current(
     client: ApiTestClient,
 ) -> None:
     response = client.post(
-        "/api/notes/trash", json={"path": SAMPLE}, headers=_etag(STALE_SHA)
+        "/api/notes/trash", json={"path": SYSTEM}, headers=_etag(STALE_SHA)
     )
 
     assert response.status_code == 409
     assert _code(response) == "write_conflict"
     assert set(_details(response)) == CONFLICT_KEYS
-    assert (_vault(client) / SAMPLE).exists()
+    assert (_vault(client) / SYSTEM).exists()
 
 
 def test_trash_without_if_match_returns_428(client: ApiTestClient) -> None:
-    response = client.post("/api/notes/trash", json={"path": SAMPLE})
+    response = client.post("/api/notes/trash", json={"path": SYSTEM})
 
     assert response.status_code == 428
-    assert (_vault(client) / SAMPLE).exists()
+    assert (_vault(client) / SYSTEM).exists()
 
 
 # --- search and names ---------------------------------------------------------------
 
 
 def test_search_returns_paged_search_hits(client: ApiTestClient) -> None:
-    response = client.get("/api/search", params={"q": "그래핀"})
+    response = client.get("/api/search", params={"q": "CHARMM36m"})
 
     assert response.status_code == 200
     body = response.json()
@@ -1029,19 +1049,19 @@ def test_search_returns_paged_search_hits(client: ApiTestClient) -> None:
     assert body["total"] >= len(body["items"]) > 0
     assert all(set(hit) == SEARCH_HIT_KEYS for hit in body["items"])
     assert all(isinstance(hit["title"], str) for hit in body["items"])
-    assert SAMPLE in {hit["path"] for hit in body["items"]}
+    assert SYSTEM in {hit["path"] for hit in body["items"]}
 
 
 def test_search_filters_by_type_and_folder(client: ApiTestClient) -> None:
     response = client.get(
         "/api/search",
-        params={"q": "Raman", "types": "measurement", "folder": "20_Measurements"},
+        params={"q": "RMSD", "types": "sim_run", "folder": "25_Sim_Runs"},
     )
 
     items = response.json()["items"]
     assert response.status_code == 200
     assert items
-    assert all(hit["type"] == "measurement" for hit in items)
+    assert all(hit["type"] == "sim_run" for hit in items)
 
 
 @pytest.mark.parametrize(
@@ -1074,7 +1094,7 @@ def test_search_huge_offset_is_422(client: ApiTestClient, query: str) -> None:
 def test_search_offset_at_upper_bound_returns_empty_page(
     client: ApiTestClient,
 ) -> None:
-    response = client.get("/api/search", params={"q": "Raman", "offset": 1_000_000})
+    response = client.get("/api/search", params={"q": "RMSD", "offset": 1_000_000})
 
     assert response.status_code == 200
     assert response.json()["items"] == []
@@ -1082,25 +1102,25 @@ def test_search_offset_at_upper_bound_returns_empty_page(
 
 
 def test_names_returns_name_hits(client: ApiTestClient) -> None:
-    response = client.get("/api/notes/names", params={"q": "S-2610"})
+    response = client.get("/api/notes/names", params={"q": "SYS-0"})
 
     assert response.status_code == 200
     items = response.json()["items"]
     assert set(response.json()) == {"items"}
     assert all(set(hit) == NAME_HIT_KEYS for hit in items)
-    sample = next(hit for hit in items if hit["path"] == SAMPLE)
-    assert sample["name"] == "S-261006-01"
-    assert sample["unique"] is True
-    assert sample["ext"] == "md"
+    system = next(hit for hit in items if hit["path"] == SYSTEM)
+    assert system["name"] == "SYS-001"
+    assert system["unique"] is True
+    assert system["ext"] == "md"
 
 
 def test_names_kind_file_returns_only_files(client: ApiTestClient) -> None:
-    _put_file(client, "_attachments/S-2610 plot.png", b"\x89PNG")
+    _put_file(client, "_attachments/SYS-0 plot.png", b"\x89PNG")
 
-    response = client.get("/api/notes/names", params={"q": "S-2610", "kind": "file"})
+    response = client.get("/api/notes/names", params={"q": "SYS-0", "kind": "file"})
 
     items = response.json()["items"]
-    assert [hit["path"] for hit in items] == ["_attachments/S-2610 plot.png"]
+    assert [hit["path"] for hit in items] == ["_attachments/SYS-0 plot.png"]
 
 
 def test_names_limit_above_50_returns_422(client: ApiTestClient) -> None:
@@ -1113,20 +1133,20 @@ def test_names_limit_above_50_returns_422(client: ApiTestClient) -> None:
 
 
 def test_links_returns_outlinks_and_backlinks(client: ApiTestClient) -> None:
-    response = client.get("/api/notes/links", params={"path": SAMPLE})
+    response = client.get("/api/notes/links", params={"path": SYSTEM})
 
     assert response.status_code == 200
     body = response.json()
     assert set(body) == {"outlinks", "backlinks", "truncated"}
     assert all(set(item) == OUTLINK_KEYS for item in body["outlinks"])
     assert all(set(item) == BACKLINK_KEYS for item in body["backlinks"])
-    outlink = next(o for o in body["outlinks"] if o["name"] == "Raman-261006-01")
-    assert outlink["path"] == RAMAN
+    outlink = next(o for o in body["outlinks"] if o["name"] == "CODE-gromacs")
+    assert outlink["path"] == CODEBASE
     assert outlink["kind"] == "property"
-    assert outlink["field"] == "measurements"
-    assert outlink["target_type"] == "measurement"
-    backlink = next(b for b in body["backlinks"] if b["path"] == RAMAN)
-    assert backlink["field"] == "sample"
+    assert outlink["field"] == "codebase"
+    assert outlink["target_type"] == "codebase"
+    backlink = next(b for b in body["backlinks"] if b["path"] == INPUT)
+    assert backlink["field"] == "system"
     assert backlink["kind"] == "property"
 
 
@@ -1148,21 +1168,21 @@ def test_notes_resolve_returns_path_null_or_ambiguous(client: ApiTestClient) -> 
         assert set(body) == {"path", "ambiguous"}
         return body
 
-    assert resolve("S-261006-01") == {"path": SAMPLE, "ambiguous": False}
-    assert resolve("S-261006-01|alias") == {"path": SAMPLE, "ambiguous": False}
-    assert resolve("S-261006-01#제작 조건") == {"path": SAMPLE, "ambiguous": False}
-    assert resolve("10_Samples/S-261006-01") == {"path": SAMPLE, "ambiguous": False}
-    assert resolve(unicodedata.normalize("NFD", "트위스트 이중층 그래핀")) == {
+    assert resolve("SYS-001") == {"path": SYSTEM, "ambiguous": False}
+    assert resolve("SYS-001|alias") == {"path": SYSTEM, "ambiguous": False}
+    assert resolve("SYS-001#준비 과정") == {"path": SYSTEM, "ambiguous": False}
+    assert resolve("17_Systems/SYS-001") == {"path": SYSTEM, "ambiguous": False}
+    assert resolve(unicodedata.normalize("NFD", PROJECT_NAME)) == {
         "path": PROJECT,
         "ambiguous": False,
     }
     assert resolve("missing note") == {"path": None, "ambiguous": False}
     assert resolve("Twin") == {"path": None, "ambiguous": True}
-    assert resolve("#제작 조건", **{"from": SAMPLE}) == {
-        "path": SAMPLE,
+    assert resolve("#준비 과정", **{"from": SYSTEM}) == {
+        "path": SYSTEM,
         "ambiguous": False,
     }
-    assert resolve("#제작 조건") == {"path": None, "ambiguous": False}
+    assert resolve("#준비 과정") == {"path": None, "ambiguous": False}
 
 
 # --- related slides, lineage, pending -----------------------------------------------
@@ -1177,9 +1197,9 @@ RELATED_SLIDE_KEYS: Final = {
     "evidence_sentence",
     "candidate_path",
 }
-DECK_IMPORT: Final = "30_Analysis/PPT_Imports/TBG/S-261006-01/meeting.import.md"
+DECK_IMPORT: Final = "30_Analysis/PPT_Imports/apoE-FH/SYS-001/meeting.import.md"
 DECK_IMAGE: Final = "_attachments/PPT_Imports/" + "c" * 64 + "/slide-01.png"
-RAMAN_CONCEPT: Final = "50_Concepts/Raman 2D band.md"
+RMSD_CONCEPT: Final = "50_Concepts/RMSD.md"
 
 
 def _slide_hash(text: str) -> str:
@@ -1204,9 +1224,9 @@ def _write_deck(client: ApiTestClient, texts: list[str], *, target: str) -> None
     )
     frontmatter = ImportFrontmatter(
         title="meeting",
-        project="TBG",
+        project="apoE-FH",
         target=target,
-        source_path="TBG/S-261006-01/meeting.pptx",
+        source_path="apoE-FH/SYS-001/meeting.pptx",
         source_sha256="1" * 64,
         content_hash="c" * 64,
         slide_hashes=tuple(_slide_hash(text) for text in texts),
@@ -1222,7 +1242,7 @@ def _write_deck(client: ApiTestClient, texts: list[str], *, target: str) -> None
 def test_related_slides_without_decks_returns_empty_items(
     client: ApiTestClient,
 ) -> None:
-    response = client.get("/api/notes/related-slides", params={"path": SAMPLE})
+    response = client.get("/api/notes/related-slides", params={"path": SYSTEM})
 
     assert response.status_code == 200
     assert response.json() == {"items": []}
@@ -1231,9 +1251,11 @@ def test_related_slides_without_decks_returns_empty_items(
 def test_related_slides_lists_every_slide_of_deck_targeting_note(
     client: ApiTestClient,
 ) -> None:
-    _write_deck(client, ["Overview of the device.", "Raman map."], target="S-261006-01")
+    _write_deck(
+        client, ["Overview of the system.", "RMSD over time."], target="SYS-001"
+    )
 
-    response = client.get("/api/notes/related-slides", params={"path": SAMPLE})
+    response = client.get("/api/notes/related-slides", params={"path": SYSTEM})
 
     assert response.status_code == 200
     items = response.json()["items"]
@@ -1257,10 +1279,10 @@ def test_related_slides_lists_auto_link_from_knowledge_note(
 ) -> None:
     from backend.workers.knowledge_linker import KnowledgeLinker
 
-    _write_deck(client, ["Our [[Raman 2D band]] fits."], target="")
+    _write_deck(client, ["Our [[RMSD]] levels off."], target="")
     KnowledgeLinker(client.ctx, follow_index=False).sync()
 
-    response = client.get("/api/notes/related-slides", params={"path": RAMAN_CONCEPT})
+    response = client.get("/api/notes/related-slides", params={"path": RMSD_CONCEPT})
 
     assert response.status_code == 200
     assert response.json()["items"] == [
@@ -1270,7 +1292,7 @@ def test_related_slides_lists_auto_link_from_knowledge_note(
             "slide_number": 1,
             "image_path": DECK_IMAGE,
             "link_method": "explicit_link",
-            "evidence_sentence": "Our [[Raman 2D band]] fits.",
+            "evidence_sentence": "Our [[RMSD]] levels off.",
             "candidate_path": None,
         }
     ]
@@ -1283,26 +1305,26 @@ def test_related_slides_of_missing_note_returns_404(client: ApiTestClient) -> No
     assert _code(response) == "path_not_found"
 
 
-def test_lineage_summary_lists_parent_of_measurement(client: ApiTestClient) -> None:
-    response = client.get("/api/notes/lineage-summary", params={"path": RAMAN})
+def test_lineage_summary_lists_parent_of_run(client: ApiTestClient) -> None:
+    response = client.get("/api/notes/lineage-summary", params={"path": RUN})
 
     assert response.status_code == 200
     summary = response.json()
     assert set(summary) == LINEAGE_KEYS
-    assert summary["type"] == "measurement"
-    assert summary["profile_id"] == "evidence-lab"
+    assert summary["type"] == "sim_run"
+    assert summary["profile_id"] == "computational-sim"
     assert summary["in_active_profile"] is True
     assert summary["parents"] == [
         {
-            "field": "sample",
-            "parent_type": "sample",
+            "field": "input",
+            "parent_type": "sim_input",
             "cardinality": "one",
             "required": True,
             "items": [
                 {
-                    "name": "S-261006-01",
-                    "path": SAMPLE,
-                    "type": "sample",
+                    "name": "INP-261110-01",
+                    "path": INPUT,
+                    "type": "sim_input",
                     "status": None,
                 }
             ],
@@ -1311,8 +1333,8 @@ def test_lineage_summary_lists_parent_of_measurement(client: ApiTestClient) -> N
     assert summary["warnings"] == []
 
 
-def test_lineage_summary_lists_children_of_sample(client: ApiTestClient) -> None:
-    response = client.get("/api/notes/lineage-summary", params={"path": SAMPLE})
+def test_lineage_summary_lists_children_of_codebase(client: ApiTestClient) -> None:
+    response = client.get("/api/notes/lineage-summary", params={"path": CODEBASE})
 
     summary = response.json()
     assert response.status_code == 200
@@ -1320,12 +1342,12 @@ def test_lineage_summary_lists_children_of_sample(client: ApiTestClient) -> None
     child = next(
         c
         for c in summary["children"]
-        if c["type"] == "measurement" and c["field"] == "sample"
+        if c["type"] == "system" and c["field"] == "codebase"
     )
     assert set(child) == {"type", "field", "total", "items"}
     assert child["total"] == len(child["items"]) >= 1
-    raman = next(item for item in child["items"] if item["path"] == RAMAN)
-    assert raman == {"name": "Raman-261006-01", "path": RAMAN, "status": "processed"}
+    system = next(item for item in child["items"] if item["path"] == SYSTEM)
+    assert system == {"name": "SYS-001", "path": SYSTEM, "status": "in_use"}
 
 
 def test_lineage_summary_warns_about_missing_and_broken_parents(
@@ -1333,18 +1355,18 @@ def test_lineage_summary_warns_about_missing_and_broken_parents(
 ) -> None:
     _put_file(
         client,
-        "20_Measurements/Raman/Raman-261099-01.md",
-        b'---\ntype: measurement\nsample: "[[S-missing]]"\n---\n',
+        "25_Sim_Runs/SIM-261199-01.md",
+        b'---\ntype: sim_run\ninput: "[[INP-missing]]"\n---\n',
     )
     _put_file(
         client,
-        "20_Measurements/Raman/Raman-261099-02.md",
-        b'---\ntype: measurement\nsample: "\xe2\x9f\xa6?\xe2\x9f\xa7"\n---\n',
+        "25_Sim_Runs/SIM-261199-02.md",
+        b'---\ntype: sim_run\ninput: "\xe2\x9f\xa6?\xe2\x9f\xa7"\n---\n',
     )
     _put_file(
         client,
-        "20_Measurements/Raman/Raman-261099-03.md",
-        b'---\ntype: measurement\nsample: "[[Raman-261006-01]]"\n---\n',
+        "25_Sim_Runs/SIM-261199-03.md",
+        b'---\ntype: sim_run\ninput: "[[SIM-261112-01]]"\n---\n',
     )
 
     def warnings(rel: str) -> list[dict[str, object]]:
@@ -1354,14 +1376,14 @@ def test_lineage_summary_warns_about_missing_and_broken_parents(
         assert isinstance(result, list)
         return result
 
-    assert warnings("20_Measurements/Raman/Raman-261099-01.md") == [
-        {"code": "broken_parent", "field": "sample"}
+    assert warnings("25_Sim_Runs/SIM-261199-01.md") == [
+        {"code": "broken_parent", "field": "input"}
     ]
-    assert warnings("20_Measurements/Raman/Raman-261099-02.md") == [
-        {"code": "missing_parent", "field": "sample"}
+    assert warnings("25_Sim_Runs/SIM-261199-02.md") == [
+        {"code": "missing_parent", "field": "input"}
     ]
-    assert warnings("20_Measurements/Raman/Raman-261099-03.md") == [
-        {"code": "wrong_parent_type", "field": "sample"}
+    assert warnings("25_Sim_Runs/SIM-261199-03.md") == [
+        {"code": "wrong_parent_type", "field": "input"}
     ]
 
 
@@ -1386,14 +1408,14 @@ def test_lineage_summary_of_untyped_note_returns_empty_shape(
 
 
 def test_pending_returns_pending_detail(client: ApiTestClient) -> None:
-    proposed = "---\ntype: sample\n---\nnew body\n"
+    proposed = "---\ntype: system\n---\nnew body\n"
     put = client.ctx.vault_state.pending.put(
-        SAMPLE,
+        SYSTEM,
         proposed,
         reason="body_edited",
         origin="agent",
         origin_detail="worker:ppt_watcher",
-        batch_id="20261006T090000-abcdef",
+        batch_id="20261118T090000-abcdef",
         action="import deck",
         current_sha256=None,
     )
@@ -1402,10 +1424,10 @@ def test_pending_returns_pending_detail(client: ApiTestClient) -> None:
 
     assert response.status_code == 200
     detail = response.json()
-    data = _disk(client, SAMPLE)
+    data = _disk(client, SYSTEM)
     assert set(detail) == PENDING_KEYS
     assert detail["id"] == put.entry.id
-    assert detail["path"] == SAMPLE
+    assert detail["path"] == SYSTEM
     assert detail["reason"] == "body_edited"
     assert detail["origin_detail"] == "worker:ppt_watcher"
     assert detail["action"] == "import deck"

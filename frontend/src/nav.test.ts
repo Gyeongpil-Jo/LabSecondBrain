@@ -24,17 +24,20 @@ afterEach(() => unbind())
 
 describe('nav', () => {
   it('test_open_note_navigates_to_workspace_with_encoded_path', () => {
-    openNote('10_Samples/S #1 시료.md')
-    expect(navigate).toHaveBeenCalledWith(`/workspace?path=${encodeURIComponent('10_Samples/S #1 시료.md')}`)
+    openNote('17_Systems/SYS #1 계.md')
+    expect(navigate).toHaveBeenCalledWith(`/workspace?path=${encodeURIComponent('17_Systems/SYS #1 계.md')}`)
     expect(workspaceUrl('a.md')).toBe('/workspace?path=a.md')
     expect(canvasUrl('b/c.canvas')).toBe('/lineage?canvas=b%2Fc.canvas')
   })
 
   it('test_open_note_by_name_md_opens_path_from_resolve_with_from', async () => {
-    const api = mockApi({ 'GET /api/notes/resolve': json({ path: '10_Samples/S-001.md', ambiguous: false }) })
-    await expect(openNoteByName('S-001', 'notes/a.md')).resolves.toEqual({ kind: 'note', path: '10_Samples/S-001.md' })
-    expect(Object.fromEntries(api.last()?.query ?? [])).toEqual({ target: 'S-001', from: 'notes/a.md' })
-    expect(navigate).toHaveBeenCalledWith(workspaceUrl('10_Samples/S-001.md'))
+    const api = mockApi({ 'GET /api/notes/resolve': json({ path: '17_Systems/SYS-001.md', ambiguous: false }) })
+    await expect(openNoteByName('SYS-001', 'notes/a.md')).resolves.toEqual({
+      kind: 'note',
+      path: '17_Systems/SYS-001.md',
+    })
+    expect(Object.fromEntries(api.last()?.query ?? [])).toEqual({ target: 'SYS-001', from: 'notes/a.md' })
+    expect(navigate).toHaveBeenCalledWith(workspaceUrl('17_Systems/SYS-001.md'))
   })
 
   it('test_open_note_by_name_canvas_goes_to_lineage', async () => {
@@ -74,13 +77,13 @@ describe('nav', () => {
   })
 
   it('test_open_note_by_name_heading_opens_note_with_heading_state', async () => {
-    const api = mockApi({ 'GET /api/notes/resolve': json({ path: '10_Samples/S-001.md', ambiguous: false }) })
-    await expect(openNoteByName('S-001', 'notes/a.md', 'Result')).resolves.toEqual({
+    const api = mockApi({ 'GET /api/notes/resolve': json({ path: '17_Systems/SYS-001.md', ambiguous: false }) })
+    await expect(openNoteByName('SYS-001', 'notes/a.md', 'Result')).resolves.toEqual({
       kind: 'note',
-      path: '10_Samples/S-001.md',
+      path: '17_Systems/SYS-001.md',
     })
-    expect(Object.fromEntries(api.last()?.query ?? [])).toEqual({ target: 'S-001', from: 'notes/a.md' })
-    expect(navigate).toHaveBeenCalledWith(workspaceUrl('10_Samples/S-001.md'), { state: { heading: 'Result' } })
+    expect(Object.fromEntries(api.last()?.query ?? [])).toEqual({ target: 'SYS-001', from: 'notes/a.md' })
+    expect(navigate).toHaveBeenCalledWith(workspaceUrl('17_Systems/SYS-001.md'), { state: { heading: 'Result' } })
   })
 
   it('test_open_note_by_name_block_reference_opens_note_only', async () => {
@@ -107,7 +110,7 @@ describe('nav', () => {
 
   it('test_open_note_by_name_api_error_reports_code_message', async () => {
     mockApi({ 'GET /api/notes/resolve': envelope(503, 'index_not_ready') })
-    await expect(openNoteByName('S-001')).resolves.toEqual({ kind: 'error', path: null })
+    await expect(openNoteByName('SYS-001')).resolves.toEqual({ kind: 'error', path: null })
     expect(getUi().notices.at(-1)?.text).toBe('The search index is still being built.')
   })
 })

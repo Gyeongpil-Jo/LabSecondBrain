@@ -52,16 +52,10 @@ KILL_SLACK_S: Final = 4.0
 FLOOD_MARKER: Final = "LAST-LINE-OF-THE-FLOOD"
 MODULE: Final = "probe"
 
+SAMPLE_CSV: Final = RAW_ROOT / "apoe-fh" / "practice.csv"
 BUILTIN_CASES: Final = [
-    ("evidence-lab", "measurement", "Raman", "raman/Raman-261007-01.csv", {}),
-    (
-        "device-lineage-eln",
-        "run",
-        "IV-gate",
-        "iv/2026-11-03_R01_G-SQ-001_gate_sweep.csv",
-        {},
-    ),
-    ("computational-sim", "sim_run", "md", "sim/SIM-261102-01.csv", {}),
+    ("computational-sim", "sim_run", "md", "apoe-fh/c36_clust5_4.csv", {}),
+    ("computational-sim", "sim_run", "md", "apoe-fh/ff14sb_clust5_4.csv", {}),
 ]
 
 HEADER: Final = """\
@@ -95,11 +89,11 @@ def _request(
     plugins: Path,
     *,
     module: str = MODULE,
-    data_path: Path = RAW_ROOT / "raman" / "Raman-261007-01.csv",
+    data_path: Path = SAMPLE_CSV,
     params: dict[str, JsonValue] | None = None,
     sha256: str | None = None,
-    note_type: str = "measurement",
-    selector: str = "Raman",
+    note_type: str = "sim_run",
+    selector: str = "md",
     properties: dict[str, JsonValue] | None = None,
 ) -> PluginRequest:
     plugin_file = plugins / f"{module}.py"
@@ -185,14 +179,27 @@ def test_builtin_plugin_on_sample_data_writes_result_and_plot(
     assert _sha256(data_file.read_bytes()) == raw_before
 
 
-def test_trajectory_summary_on_tbg_csv_reports_thermo_outputs_not_computed(
+def _energy_only_csv(tmp_path: Path) -> Path:
+    """The sample run's time and potential-energy columns, no thermo columns."""
+    lines = SAMPLE_CSV.read_text(encoding="utf-8").splitlines()
+    header = lines[0].split(",")
+    keep = [header.index("time"), header.index("potential_kJmol")]
+    path = tmp_path / "energy_only.csv"
+    path.write_text(
+        "".join(",".join(line.split(",")[i] for i in keep) + "\n" for line in lines),
+        encoding="utf-8",
+    )
+    return path
+
+
+def test_trajectory_summary_on_energy_only_csv_reports_thermo_outputs_not_computed(
     tmp_path: Path,
 ) -> None:
     spec = _plugin_spec("computational-sim")
     request = _request(
         PROFILES / "computational-sim" / "plugins",
         module=str(spec["module"]),
-        data_path=RAW_ROOT / "sim" / "SIM-261102-01.csv",
+        data_path=_energy_only_csv(tmp_path),
         params=spec["params"],  # type: ignore[arg-type]
         note_type="sim_run",
         selector="md",

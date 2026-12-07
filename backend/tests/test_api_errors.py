@@ -178,7 +178,7 @@ GUARDRAIL_403_CODES = (
 def _guardrail_error(code: GuardrailCode, details: dict[str, object]) -> Exception:
     return GuardrailViolationError(
         code,
-        path="10_Samples/S-1.md",
+        path="25_Sim_Runs/SIM-261112-03.md",
         op=WriteOp.OVERWRITE,
         origin=WriteOrigin.AGENT,
         origin_detail="worker:analyzer",
@@ -208,7 +208,7 @@ def _build_app() -> FastAPI:
             ApiError(
                 "name_conflict",
                 "A note with this name already exists.",
-                details={"path": "10_Samples/S-1.md"},
+                details={"path": "25_Sim_Runs/SIM-261112-03.md"},
             )
         )
 
@@ -337,7 +337,7 @@ def test_api_error_returns_envelope_with_request_id_header(client: TestClient) -
     assert response.status_code == 409
     error = _assert_envelope(response.json(), "name_conflict")
     assert error["message"] == "A note with this name already exists."
-    assert error["details"] == {"path": "10_Samples/S-1.md"}
+    assert error["details"] == {"path": "25_Sim_Runs/SIM-261112-03.md"}
     assert response.headers["x-request-id"] == error["request_id"]
 
 
@@ -443,7 +443,7 @@ def test_guardrail_error_carries_details_and_guardrail_block(
     assert error["details"] == {
         "pending_id": "ab",
         "guardrail": {
-            "path": "10_Samples/S-1.md",
+            "path": "25_Sim_Runs/SIM-261112-03.md",
             "op": "overwrite",
             "origin": "agent",
             "path_class": "entity_note",
@@ -486,16 +486,16 @@ def test_api_error_from_exception_ignores_plain_exceptions() -> None:
     ("exc", "status", "code", "details"),
     [
         (
-            NoteExistsError("10_Samples/S-1.md"),
+            NoteExistsError("25_Sim_Runs/SIM-261112-03.md"),
             409,
             "note_exists",
-            {"path": "10_Samples/S-1.md"},
+            {"path": "25_Sim_Runs/SIM-261112-03.md"},
         ),
         (
-            NameConflictError("S-1", "10_Samples/S-1.md"),
+            NameConflictError("SIM-261112-03", "25_Sim_Runs/SIM-261112-03.md"),
             409,
             "name_conflict",
-            {"path": "10_Samples/S-1.md"},
+            {"path": "25_Sim_Runs/SIM-261112-03.md"},
         ),
         (
             WriteConflictError("a.md", "e" * 64, "f" * 64, "2026-12-06T10:00:00+09:00"),
@@ -542,7 +542,7 @@ PARSE_DEPTH = 100_000
 ROUTE_DEPTH = sys.getrecursionlimit() - 200
 """Parses, but recursive route code (copying, comparing) runs out of stack."""
 DEEP_BODY_TYPE = "json_too_deep"
-CANVAS = "90_Dashboards/Device lineage.canvas"
+CANVAS = "90_Dashboards/Simulation lineage.canvas"
 
 
 def _nested(depth: int) -> str:

@@ -26,9 +26,7 @@ from backend.tests.test_knowledge_linker import (
     DECK,
     IMPORT_PATH,
     KNOWLEDGE_PATH,
-    MAGIC_SLIDE,
     PPT_WATCHER,
-    RAMAN_SLIDE,
     REVIEW_FOLDER,
     SOURCE,
     SOURCE_SHA_B,
@@ -44,13 +42,18 @@ from backend.tests.test_knowledge_linker import (
 )
 from backend.workers.knowledge_linker import KnowledgeLinker
 
+SECOND_PROJECT: Final = "apoE-FH"
 SECOND_DECK: Final = "zz second"
-SECOND_SOURCE: Final = f"TBG/{SECOND_DECK}.pptx"
+SECOND_SOURCE: Final = f"{SECOND_PROJECT}/{SECOND_DECK}.pptx"
 SECOND_IMPORT: Final = (
-    f"30_Analysis/PPT_Imports/TBG/_Unassigned/{SECOND_DECK}.import.md"
+    f"30_Analysis/PPT_Imports/{SECOND_PROJECT}/_Unassigned/{SECOND_DECK}.import.md"
 )
 SECOND_KNOWLEDGE: Final = f"30_Analysis/PPT_Knowledge/{SECOND_DECK}.knowledge.md"
-LINKED_SLIDE: Final = "Compare our sweep with [[Magic angle|매직각]] estimates."
+TARGET: Final = "RMSD"
+"""A seeded concept note of the sample vault (50_Concepts/RMSD.md)."""
+RMSD_SLIDE: Final = "Backbone RMSD of the FH domain keeps rising until the run ends."
+RG_SLIDE: Final = "Radius of gyration stays flat for both force fields."
+LINKED_SLIDE: Final = "Compare our drift with [[RMSD|골격 RMSD]] estimates."
 
 
 @pytest.fixture
@@ -65,9 +68,12 @@ def writer_of(ctx: AppContext) -> VaultWriter:
 
 def write_second_deck(ctx: AppContext) -> None:
     """A second deck whose knowledge note sorts after the first one."""
-    note = import_note([MAGIC_SLIDE], content_hash="c" * 64, source_sha="3" * 64)
+    note = import_note([RMSD_SLIDE], content_hash="c" * 64, source_sha="3" * 64)
     frontmatter = replace(
-        note.frontmatter, source_path=SECOND_SOURCE, title=SECOND_DECK
+        note.frontmatter,
+        source_path=SECOND_SOURCE,
+        title=SECOND_DECK,
+        project=SECOND_PROJECT,
     )
     note = replace(note, frontmatter=frontmatter, deck_name=SECOND_DECK)
     with writer_of(ctx).batch(WriteOrigin.AGENT, PPT_WATCHER, "import ppt") as batch:
@@ -141,21 +147,17 @@ def test_agent_track_b_with_held_knowledge_note_keeps_hold(
 def test_track_b_agent_run_skips_rolled_back_candidate_and_writes_others(
     app_ctx: AppContext, linker: KnowledgeLinker
 ) -> None:
-    both = answer(
-        (1, MAGIC_SLIDE, "Magic angle", 0.8), (2, RAMAN_SLIDE, "Magic angle", 0.7)
-    )
-    transport = FakeClaudeTransport(
-        [answer((1, MAGIC_SLIDE, "Magic angle", 0.8)), both]
-    )
+    both = answer((1, RMSD_SLIDE, TARGET, 0.8), (2, RG_SLIDE, TARGET, 0.7))
+    transport = FakeClaudeTransport([answer((1, RMSD_SLIDE, TARGET, 0.8)), both])
     enable_claude(app_ctx, transport)
-    write_deck(app_ctx, [MAGIC_SLIDE])
+    write_deck(app_ctx, [RMSD_SLIDE])
     first = linker.run_track_b(SOURCE, origin=WriteOrigin.AGENT)
     [held] = candidate_files(app_ctx)
     writer_of(app_ctx).rollback(first.batch_ids[0])
     assert writer_of(app_ctx).is_held(held)
     write_deck(
         app_ctx,
-        [MAGIC_SLIDE, RAMAN_SLIDE],
+        [RMSD_SLIDE, RG_SLIDE],
         content_hash=CONTENT_B,
         source_sha=SOURCE_SHA_B,
     )
@@ -174,9 +176,9 @@ def test_track_b_agent_run_skips_rolled_back_candidate_and_writes_others(
 def test_track_b_human_run_recreates_rolled_back_candidate_and_releases_hold(
     app_ctx: AppContext, linker: KnowledgeLinker
 ) -> None:
-    reply = answer((1, MAGIC_SLIDE, "Magic angle", 0.8))
+    reply = answer((1, RMSD_SLIDE, TARGET, 0.8))
     enable_claude(app_ctx, FakeClaudeTransport([reply, reply]))
-    write_deck(app_ctx, [MAGIC_SLIDE])
+    write_deck(app_ctx, [RMSD_SLIDE])
     first = linker.run_track_b(SOURCE, origin=WriteOrigin.AGENT)
     [held] = candidate_files(app_ctx)
     writer_of(app_ctx).rollback(first.batch_ids[0])
@@ -192,7 +194,7 @@ def test_unlink_at_rolled_back_candidate_path_creates_it_and_keeps_hold(
     app_ctx: AppContext, linker: KnowledgeLinker
 ) -> None:
     write_deck(app_ctx, [LINKED_SLIDE])
-    record = candidate(1, LINKED_SLIDE, "Magic angle", text=LINKED_SLIDE)
+    record = candidate(1, LINKED_SLIDE, TARGET, text=LINKED_SLIDE)
     path = f"{REVIEW_FOLDER}/{candidate_name(record, deck_name=DECK)}.md"
     writer = writer_of(app_ctx)
     with writer.batch(WriteOrigin.AGENT, TRACK_B_DETAIL, "suggest") as batch:
@@ -202,7 +204,7 @@ def test_unlink_at_rolled_back_candidate_path_creates_it_and_keeps_hold(
     assert candidate_files(app_ctx) == []
 
     created = linker.unlink(
-        IMPORT_PATH, 1, "Magic angle", origin_detail="api:approvals.unlink"
+        IMPORT_PATH, 1, TARGET, origin_detail="api:approvals.unlink"
     )
 
     assert created.path == path

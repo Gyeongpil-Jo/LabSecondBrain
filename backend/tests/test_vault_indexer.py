@@ -17,6 +17,7 @@ import pytest
 
 from backend.core import clock, vault_indexer
 from backend.core.index_schema import VIEW_COLUMNS, VIEW_SCHEMA
+from backend.core.knap_runner import KNAP_BIN, KnapRunner
 from backend.core.profile_loader import ProfileRegistry
 from backend.core.vault_indexer import (
     IndexChange,
@@ -26,7 +27,12 @@ from backend.core.vault_indexer import (
     PropertyRaw,
     QueryTimeoutError,
 )
-from backend.tests.conftest import ApiTestClient, FrozenClock
+from backend.tests.conftest import (
+    BUILTIN_PROFILE_ID,
+    ApiTestClient,
+    FrozenClock,
+    clone_builtin_profile,
+)
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 SAMPLE_VAULT = REPO_ROOT / "sample_vault"
@@ -38,6 +44,21 @@ DEBOUNCE = timedelta(seconds=0.5)
 RECONCILE_INTERVAL = timedelta(seconds=60)
 POLL_WAIT_S = 10.0
 POLL_STEP_S = 0.05
+RUN_PATH = "25_Sim_Runs/SIM-261112-01.md"
+SYSTEM_PATH = "17_Systems/SYS-001.md"
+PROJECT_NAME = "apoE2–FH 복합체 안정성"
+PROJECT_PATH = f"70_Projects/{PROJECT_NAME}.md"
+LINEAGE_CANVAS = "90_Dashboards/Simulation lineage.canvas"
+LITERATURE_TITLE = (
+    "Reduced binding of apoE4 to complement factor H promotes amyloid-beta"
+    " oligomerization and neuroinflammation"
+)
+LITERATURE_AUTHOR_COUNT = 24
+SEED_CANDIDATE_FOLDER = "00_Inbox/PPT_연결검토/LabMeeting-261118"
+SEED_CANDIDATE_NAME = "LabMeeting-261118 s05 Isothermal compressibility d2f19c3e"
+SYS_002_FIRST_BODY_LINK_LINE = 7
+"""Body line (after the frontmatter) of the first ``[[SYS-001]]`` in ``SYS-002.md``."""
+
 
 Row = tuple[object, ...]
 
@@ -54,7 +75,7 @@ def registry(tmp_path_factory: pytest.TempPathFactory) -> ProfileRegistry:
         PROFILES_DIR,
         base / "user",
         base / "state",
-        active_profile="device-lineage-eln",
+        active_profile=BUILTIN_PROFILE_ID,
         knap=None,
     )
 
@@ -191,7 +212,7 @@ def test_build_over_sample_vault_indexes_notes_canvas_and_ready(
     count = view(indexer, "SELECT COUNT(*) FROM notes")[0][0]
     assert count == sample_markdown_count()
     canvases = internal(indexer, "SELECT path FROM idx_files WHERE ext = 'canvas'")
-    assert canvases == [("90_Dashboards/Device lineage.canvas",)]
+    assert canvases == [("90_Dashboards/Simulation lineage.canvas",)]
     assert internal(indexer, "SELECT COUNT(*) FROM idx_files WHERE name LIKE '.%'") == [
         (0,)
     ]
@@ -202,14 +223,20 @@ def test_notes_view_row_has_type_title_folder_and_local_mtime(
 ) -> None:
     rows = view(
         indexer,
-        "SELECT path, name, type, title, mtime FROM notes WHERE name = 'G-JJ-003'",
+        "SELECT path, name, type, title, mtime FROM notes"
+        " WHERE name = 'SIM-261112-01'",
     )
-    assert rows[0][:4] == ("14_Devices/G-JJ-003.md", "G-JJ-003", "device", "G-JJ-003")
+    assert rows[0][:4] == (
+        "25_Sim_Runs/SIM-261112-01.md",
+        "SIM-261112-01",
+        "sim_run",
+        "SIM-261112-01",
+    )
     assert re.fullmatch(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\+09:00", str(rows[0][4]))
-    title = view(indexer, "SELECT title FROM notes WHERE name = '@seo2025moire.import'")
-    assert title == [
-        ("Moiré renormalization of the Raman 2D band near the magic angle",)
-    ]
+    title = view(
+        indexer, "SELECT title FROM notes WHERE name = '@chernyaeva2023apoe.import'"
+    )
+    assert title == [(LITERATURE_TITLE,)]
 
 
 def test_notes_view_note_without_frontmatter_has_null_type(
@@ -255,34 +282,46 @@ def test_frontmatter_title_wins_over_heading(indexer: Indexer, vault: Path) -> N
 
 
 def test_props_view_number_keeps_written_text_and_real_value(indexer: Indexer) -> None:
-    assert prop_rows(indexer, "G-JJ-003", "L") == [("number", "350", 350.0, None)]
+    assert prop_rows(indexer, "SIM-261112-01", "compressibility") == [
+        ("number", "5.904220866523696e-05", 5.904220866523696e-05, None)
+    ]
+    assert prop_rows(indexer, "SYS-001", "n_atoms") == [
+        ("number", "170210", 170210.0, None)
+    ]
 
 
-def test_props_view_bool_is_text_true_and_num_one(indexer: Indexer) -> None:
-    assert prop_rows(indexer, "STK-A", "success") == [("bool", "true", 1.0, None)]
+def test_props_view_bool_is_text_and_num_one_or_zero(
+    indexer: Indexer, vault: Path
+) -> None:
+    assert prop_rows(indexer, SEED_CANDIDATE_NAME, "invalidated") == [
+        ("bool", "false", 0.0, None)
+    ]
+    write(vault, "00_Inbox/flagged.md", "---\nconverged: true\n---\n")
+    indexer.reconcile()
+    assert prop_rows(indexer, "flagged", "converged") == [("bool", "true", 1.0, None)]
 
 
 def test_props_view_date_and_link_store_plain_text(indexer: Indexer) -> None:
-    run = "2026-10-26 R01 G-JJ-003 gate sweep"
-    assert prop_rows(indexer, run, "date") == [("date", "2026-10-26", None, None)]
-    assert prop_rows(indexer, run, "device") == [("link", "G-JJ-003", None, None)]
+    run = "SIM-261112-01"
+    assert prop_rows(indexer, run, "date") == [("date", "2026-11-12", None, None)]
+    assert prop_rows(indexer, run, "input") == [("link", "INP-261110-01", None, None)]
 
 
 def test_props_view_list_items_have_index_from_zero(indexer: Indexer) -> None:
-    assert prop_rows(indexer, "STK-A", "flakes") == [
-        ("link", "hBN-F12", None, 0),
-        ("link", "Gr-F07", None, 1),
+    assert prop_rows(indexer, "SAN-261115-01", "runs") == [
+        ("link", "SIM-261112-01", None, 0),
+        ("link", "SIM-261112-02", None, 1),
     ]
-    authors = prop_rows(indexer, "@seo2025moire.import", "authors")
-    assert [row[0] for row in authors] == ["text", "text", "text"]
-    assert [row[3] for row in authors] == [0, 1, 2]
+    authors = prop_rows(indexer, "@chernyaeva2023apoe.import", "authors")
+    assert [row[0] for row in authors] == ["text"] * LITERATURE_AUTHOR_COUNT
+    assert [row[3] for row in authors] == list(range(LITERATURE_AUTHOR_COUNT))
 
 
 def test_props_view_empty_values_are_null_rows(indexer: Indexer) -> None:
-    assert prop_rows(indexer, "Raman-261007-01", "quality") == [
+    assert prop_rows(indexer, "SIM-261112-02", "quality") == [
         ("enum", None, None, None)
     ]
-    assert prop_rows(indexer, "Raman-261007-01", "peak_position") == [
+    assert prop_rows(indexer, "SIM-261112-02", "obs_mean") == [
         ("number", None, None, None)
     ]
 
@@ -290,12 +329,10 @@ def test_props_view_empty_values_are_null_rows(indexer: Indexer) -> None:
 def test_props_view_empty_list_and_unsupported_have_no_rows(
     indexer: Indexer, vault: Path
 ) -> None:
-    assert prop_rows(indexer, "트위스트 이중층 그래핀", "ideas") == []
-    write(
-        vault, "00_Inbox/nested.md", "---\nsample: [[S-261006-01]]\nm:\n  a: 1\n---\n"
-    )
+    assert prop_rows(indexer, PROJECT_NAME, "ideas") == []
+    write(vault, "00_Inbox/nested.md", "---\nrun: [[SIM-261112-01]]\nm:\n  a: 1\n---\n")
     indexer.reconcile()
-    assert prop_rows(indexer, "nested", "sample") == []
+    assert prop_rows(indexer, "nested", "run") == []
     assert prop_rows(indexer, "nested", "m") == []
     assert link_rows(indexer, "nested") == []
 
@@ -305,30 +342,30 @@ def test_props_view_marker_is_null_but_raw_and_issue_are_kept(
 ) -> None:
     write(
         vault,
-        "14_Devices/G-XX-009.md",
-        '---\ntype: device\nstack: "⟦?⟧"\nL: "⟦?⟧"\nstatus: "dead"\n'
-        'death_cause: "⟦?⟧"\nnotes:\n  - "⟦?⟧"\n---\n',
+        "17_Systems/SYS-009.md",
+        '---\ntype: system\ncodebase: "⟦?⟧"\nn_atoms: "⟦?⟧"\nstatus: "retired"\n'
+        'force_field: "⟦?⟧"\nnotes:\n  - "⟦?⟧"\n---\n',
     )
     indexer.reconcile()
-    assert prop_rows(indexer, "G-XX-009", "L") == [("number", None, None, None)]
-    assert prop_rows(indexer, "G-XX-009", "stack") == [("link", None, None, None)]
-    assert prop_rows(indexer, "G-XX-009", "notes") == [("text", None, None, 0)]
+    assert prop_rows(indexer, "SYS-009", "n_atoms") == [("number", None, None, None)]
+    assert prop_rows(indexer, "SYS-009", "codebase") == [("link", None, None, None)]
+    assert prop_rows(indexer, "SYS-009", "notes") == [("text", None, None, 0)]
     raw = internal(
         indexer,
         "SELECT p.key, p.raw, p.issue FROM idx_props p JOIN idx_files f"
-        " ON f.id = p.file_id WHERE f.name = 'G-XX-009' AND p.key IN"
-        " ('death_cause', 'notes') ORDER BY p.key",
+        " ON f.id = p.file_id WHERE f.name = 'SYS-009' AND p.key IN"
+        " ('force_field', 'notes') ORDER BY p.key",
     )
-    assert raw == [("death_cause", '"⟦?⟧"', "uncertain"), ("notes", "⟦?⟧", "uncertain")]
-    assert link_rows(indexer, "G-XX-009") == []
+    assert raw == [("force_field", '"⟦?⟧"', "uncertain"), ("notes", "⟦?⟧", "uncertain")]
+    assert link_rows(indexer, "SYS-009") == []
 
 
 def test_props_view_type_mismatch_falls_back_to_text(
     indexer: Indexer, vault: Path
 ) -> None:
-    write(vault, "14_Devices/G-XX-010.md", '---\ntype: device\nL: "long"\n---\n')
+    write(vault, "17_Systems/SYS-010.md", '---\ntype: system\nn_atoms: "many"\n---\n')
     indexer.reconcile()
-    assert prop_rows(indexer, "G-XX-010", "L") == [("text", "long", None, None)]
+    assert prop_rows(indexer, "SYS-010", "n_atoms") == [("text", "many", None, None)]
 
 
 def test_props_view_undeclared_keys_use_inferred_types(
@@ -338,7 +375,7 @@ def test_props_view_undeclared_keys_use_inferred_types(
         vault,
         "00_Inbox/free.md",
         "---\ncount: 0.50\ncode: 007\nflag: yes\nwhen: 2026-01-02\n"
-        'ref: "[[G-JJ-003]]"\n---\n',
+        'ref: "[[SYS-001]]"\n---\n',
     )
     indexer.reconcile()
     rows = view(
@@ -350,32 +387,41 @@ def test_props_view_undeclared_keys_use_inferred_types(
         ("code", "text", "007", None),
         ("count", "number", "0.50", 0.5),
         ("flag", "text", "yes", None),
-        ("ref", "link", "G-JJ-003", None),
+        ("ref", "link", "SYS-001", None),
         ("when", "date", "2026-01-02", None),
     ]
 
 
 def test_links_view_property_links_resolve_to_note_ids(indexer: Indexer) -> None:
-    run = "2026-10-26 R01 G-JJ-003 gate sweep"
-    rows = link_rows(indexer, run)
-    assert ("G-JJ-003", note_id(indexer, "G-JJ-003"), "device", "property") in rows
+    rows = link_rows(indexer, "SYS-001")
     assert (
-        "CD-261024-01",
-        note_id(indexer, "CD-261024-01"),
-        "cooldown",
+        "CODE-gromacs",
+        note_id(indexer, "CODE-gromacs"),
+        "codebase",
         "property",
-    ) in (rows)
+    ) in rows
+    assert (
+        "SPR-npt298-v1",
+        note_id(indexer, "SPR-npt298-v1"),
+        "protocol",
+        "property",
+    ) in rows
 
 
 def test_links_view_body_links_have_line_and_no_field(indexer: Indexer) -> None:
     rows = internal(
         indexer,
         "SELECT l.dst_name, l.kind, l.field, l.line FROM idx_links l"
-        " JOIN idx_files f ON f.id = l.src_id WHERE f.name = 'STK-A'"
+        " JOIN idx_files f ON f.id = l.src_id WHERE f.name = 'SYS-002'"
         " AND l.kind = 'body' ORDER BY l.ord",
     )
-    assert rows[0] == ("PRT-stack-v2", "body", None, 5)
-    assert [row[0] for row in rows] == ["PRT-stack-v2", "G-JJ-003", "G-SQ-001"]
+    assert rows[0] == ("SYS-001", "body", None, SYS_002_FIRST_BODY_LINK_LINE)
+    assert [row[0] for row in rows] == [
+        "SYS-001",
+        "SYS-001",
+        "INP-261110-02",
+        "SPR-npt298-v1",
+    ]
 
 
 def test_links_embed_and_code_and_same_note_heading(
@@ -423,40 +469,41 @@ def test_link_to_name_in_two_folders_is_ambiguous_until_path_form(
 def test_link_display_and_heading_are_split_and_aliases_are_not_names(
     indexer: Indexer, vault: Path
 ) -> None:
-    write(vault, "00_Inbox/alias.md", "[[Magic angle#정의|매직각]] [[매직각]]\n")
+    write(vault, "00_Inbox/alias.md", "[[RMSD#정의|회전 반경 아님]] [[회전 반경]]\n")
     indexer.reconcile()
     rows = internal(
         indexer,
         "SELECT l.dst_name, l.subpath, l.display, l.dst_file_id FROM idx_links l"
         " JOIN idx_files f ON f.id = l.src_id WHERE f.name = 'alias' ORDER BY l.ord",
     )
-    magic = note_id(indexer, "Magic angle")
+    rmsd = note_id(indexer, "RMSD")
     assert rows == [
-        ("Magic angle", "정의", "매직각", magic),
-        ("매직각", None, None, None),
+        ("RMSD", "정의", "회전 반경 아님", rmsd),
+        ("회전 반경", None, None, None),
     ]
 
 
 def test_link_resolution_ignores_case_and_normalization(
     indexer: Indexer, vault: Path
 ) -> None:
-    nfd_name = unicodedata.normalize("NFD", "그래핀 노트")
+    nfd_name = unicodedata.normalize("NFD", "복합체 노트")
     write(vault, f"00_Inbox/{nfd_name}.md", "nfd\n")
-    write(vault, "00_Inbox/caser.md", "[[magic ANGLE]] [[그래핀 노트]]\n")
+    write(vault, "00_Inbox/caser.md", "[[radius OF gyration]] [[복합체 노트]]\n")
     indexer.reconcile()
     rows = internal(
         indexer,
         "SELECT l.dst_file_id FROM idx_links l JOIN idx_files f ON f.id = l.src_id"
         " WHERE f.name = 'caser' ORDER BY l.ord",
     )
-    nfc_path = "00_Inbox/그래핀 노트.md"
+    nfc_path = "00_Inbox/복합체 노트.md"
     stored = internal(
         indexer, "SELECT id, path_raw FROM idx_files WHERE path = ?", (nfc_path,)
     )
     assert stored and stored[0][1] == f"00_Inbox/{nfd_name}.md"
-    assert rows == [(note_id(indexer, "Magic angle"),), (stored[0][0],)]
+    assert rows == [(note_id(indexer, "Radius of gyration"),), (stored[0][0],)]
     assert (
-        indexer.resolve_link("[[magic angle|x]]").path == "50_Concepts/Magic angle.md"
+        indexer.resolve_link("[[radius of gyration|x]]").path
+        == "50_Concepts/Radius of gyration.md"
     )
 
 
@@ -481,8 +528,8 @@ def test_link_resolves_when_target_appears_and_breaks_when_removed(
 def test_link_without_note_falls_back_to_other_file_with_that_name(
     indexer: Indexer,
 ) -> None:
-    target = indexer.resolve_link("Device lineage.canvas")
-    assert target.path == "90_Dashboards/Device lineage.canvas"
+    target = indexer.resolve_link("Simulation lineage.canvas")
+    assert target.path == LINEAGE_CANVAS
     assert indexer.resolve_link("Projects/none").path is None
 
 
@@ -505,47 +552,49 @@ def test_unresolved_links_tell_broken_from_ambiguous(
 
 
 def test_search_korean_three_char_term_ranks_and_highlights(indexer: Indexer) -> None:
-    result = indexer.search("이중층")
+    result = indexer.search("복합체")
     paths = [hit.path for hit in result.hits]
-    assert "70_Projects/트위스트 이중층 그래핀.md" in paths
+    assert PROJECT_PATH in paths
     assert result.total == len(paths)
     assert any(HIGHLIGHT_START in hit.snippet for hit in result.hits)
 
 
 def test_search_two_char_korean_term_uses_like(indexer: Indexer) -> None:
-    result = indexer.search("봉지")
+    protocol = "16_Sim_Protocols/SPR-npt298-v1.md"
+    result = indexer.search("열욕")
     paths = {hit.path for hit in result.hits}
-    assert "10_Samples/S-261006-01.md" in paths
-    hit = next(hit for hit in result.hits if hit.path == "10_Samples/S-261006-01.md")
-    assert f"{HIGHLIGHT_START}봉지{HIGHLIGHT_END}" in hit.snippet
+    assert protocol in paths
+    hit = next(hit for hit in result.hits if hit.path == protocol)
+    assert f"{HIGHLIGHT_START}열욕{HIGHLIGHT_END}" in hit.snippet
 
 
 def test_search_mode_all_requires_every_term_and_any_takes_either(
     indexer: Indexer,
 ) -> None:
-    both = {hit.path for hit in indexer.search("hBN 스택").hits}
-    either = {hit.path for hit in indexer.search("hBN 스택", mode="any").hits}
-    only_hbn = {hit.path for hit in indexer.search("hBN").hits}
-    assert both <= only_hbn
-    assert only_hbn <= either
+    both = {hit.path for hit in indexer.search("TIP3P 압축률").hits}
+    either = {hit.path for hit in indexer.search("TIP3P 압축률", mode="any").hits}
+    only_tip3p = {hit.path for hit in indexer.search("TIP3P").hits}
+    assert both
+    assert both <= only_tip3p
+    assert only_tip3p <= either
     assert both < either
 
 
 def test_search_quoted_phrase_is_one_term(indexer: Indexer) -> None:
-    hits = indexer.search('"Raman 2D band"').hits
-    assert "50_Concepts/Raman 2D band.md" in {hit.path for hit in hits}
-    assert indexer.search('"band Raman 2D"').total == 0
+    hits = indexer.search('"Radius of gyration"').hits
+    assert "50_Concepts/Radius of gyration.md" in {hit.path for hit in hits}
+    assert indexer.search('"gyration of Radius"').total == 0
 
 
 def test_search_filters_by_type_folder_and_pages(indexer: Indexer) -> None:
-    hits = indexer.search("Raman", types=["measurement"]).hits
-    assert hits and {hit.type for hit in hits} == {"measurement"}
-    folder = indexer.search("Raman", folder="20_Measurements/Raman")
+    hits = indexer.search("RMSD", types=["sim_run"]).hits
+    assert hits and {hit.type for hit in hits} == {"sim_run"}
+    folder = indexer.search("RMSD", folder="50_Concepts")
     assert folder.hits
-    assert all(hit.path.startswith("20_Measurements/Raman/") for hit in folder.hits)
-    page = indexer.search("Raman", limit=2, offset=1)
+    assert all(hit.path.startswith("50_Concepts/") for hit in folder.hits)
+    page = indexer.search("RMSD", limit=2, offset=1)
     assert len(page.hits) == 2
-    assert page.total == indexer.search("Raman").total
+    assert page.total == indexer.search("RMSD").total
 
 
 def test_search_empty_query_returns_nothing(indexer: Indexer) -> None:
@@ -597,12 +646,12 @@ def test_refresh_same_bytes_with_new_mtime_changes_nothing(
 ) -> None:
     changes: list[IndexChange] = []
     indexer.subscribe(changes.append)
-    path = vault / "14_Devices/G-JJ-003.md"
+    path = vault / RUN_PATH
     bump_mtime(path)
-    indexer.refresh_paths(["14_Devices/G-JJ-003.md"])
+    indexer.refresh_paths([RUN_PATH])
     assert changes == []
     stored = internal(
-        indexer, "SELECT mtime_ns FROM idx_files WHERE name = 'G-JJ-003'"
+        indexer, "SELECT mtime_ns FROM idx_files WHERE name = 'SIM-261112-01'"
     )[0][0]
     assert stored == path.stat().st_mtime_ns
 
@@ -610,18 +659,25 @@ def test_refresh_same_bytes_with_new_mtime_changes_nothing(
 def test_refresh_of_moved_folder_reindexes_its_subtree(
     indexer: Indexer, vault: Path
 ) -> None:
-    (vault / "12_Flakes").rename(vault / "12_Flakes_moved")
-    indexer.refresh_paths(["12_Flakes", "12_Flakes_moved"])
-    assert indexer.find_by_name("Gr-F07") == ["12_Flakes_moved/Gr-F07.md"]
-    flakes = prop_rows(indexer, "STK-A", "flakes")
-    assert [row[1] for row in flakes] == ["hBN-F12", "Gr-F07"]
-    assert link_rows(indexer, "STK-A")[1][1] == note_id(indexer, "Gr-F07")
+    (vault / "18_Sim_Inputs").rename(vault / "18_Sim_Inputs_moved")
+    indexer.refresh_paths(["18_Sim_Inputs", "18_Sim_Inputs_moved"])
+    assert indexer.find_by_name("INP-261110-01") == [
+        "18_Sim_Inputs_moved/INP-261110-01.md"
+    ]
+    inputs = prop_rows(indexer, "SIM-261112-01", "input")
+    assert [row[1] for row in inputs] == ["INP-261110-01"]
+    assert (
+        "INP-261110-01",
+        note_id(indexer, "INP-261110-01"),
+        "input",
+        "property",
+    ) in link_rows(indexer, "SIM-261112-01")
 
 
 def test_remove_path_drops_the_row(indexer: Indexer) -> None:
-    assert indexer.remove_path("50_Concepts/Magic angle.md")
-    assert indexer.find_by_name("Magic angle") == []
-    assert not indexer.remove_path("50_Concepts/Magic angle.md")
+    assert indexer.remove_path("50_Concepts/RMSD.md")
+    assert indexer.find_by_name("RMSD") == []
+    assert not indexer.remove_path("50_Concepts/RMSD.md")
 
 
 def test_apply_own_write_updates_at_once_with_origin(
@@ -672,17 +728,18 @@ def test_excluded_paths_are_not_indexed(indexer: Indexer, vault: Path) -> None:
         "00_Inbox/.hidden.md",
     ]
     for rel in excluded:
-        write(vault, rel, "[[Magic angle]]\n")
+        write(vault, rel, "[[RMSD]]\n")
     (vault / "linked").symlink_to(vault / "50_Concepts", target_is_directory=True)
-    os.symlink(vault / "50_Concepts/Magic angle.md", vault / "00_Inbox/link.md")
-    symlinked = ["linked/Magic angle.md", "00_Inbox/link.md"]
+    os.symlink(vault / "50_Concepts/RMSD.md", vault / "00_Inbox/link.md")
+    symlinked = ["linked/RMSD.md", "00_Inbox/link.md"]
     indexer.reconcile()
     indexer.refresh_paths([*excluded, *symlinked])
     for rel in [*excluded, *symlinked]:
         assert internal(indexer, "SELECT 1 FROM idx_files WHERE path = ?", (rel,)) == []
     assert all(indexer.is_excluded(rel) for rel in excluded)
-    assert not indexer.is_excluded("50_Concepts/Magic angle.md")
-    backlinks = indexer.links_of("50_Concepts/Magic angle.md").backlinks
+    assert not indexer.is_excluded("50_Concepts/RMSD.md")
+    backlinks = indexer.links_of("50_Concepts/RMSD.md").backlinks
+    assert backlinks
     assert all(
         not item.path.startswith(("99_", ".", "00_Inbox/~")) for item in backlinks
     )
@@ -691,10 +748,11 @@ def test_excluded_paths_are_not_indexed(indexer: Indexer, vault: Path) -> None:
 def test_tree_lists_files_and_folders_without_excluded_ones(indexer: Indexer) -> None:
     tree = indexer.tree()
     paths = [item.path for item in tree.items]
-    assert "90_Dashboards/Device lineage.canvas" in paths
+    assert LINEAGE_CANVAS in paths
     assert all(item.ext in ("md", "canvas") for item in tree.items)
     assert "99_Templates" not in tree.folders
-    assert "20_Measurements" in tree.folders and "20_Measurements/Raman" in tree.folders
+    assert "00_Inbox/PPT_연결검토" in tree.folders
+    assert SEED_CANDIDATE_FOLDER in tree.folders
     assert not tree.truncated
     assert indexer.tree(limit=3).truncated
 
@@ -705,44 +763,44 @@ def test_tree_lists_files_and_folders_without_excluded_ones(indexer: Indexer) ->
 def test_suggest_names_prefix_before_substring_and_unique(
     indexer: Indexer, vault: Path
 ) -> None:
-    newest = write(vault, "00_Inbox/Lab raman log.md", "x\n")
+    newest = write(vault, "00_Inbox/Lab sim log.md", "x\n")
     bump_mtime(newest)
     indexer.reconcile()
-    hits = indexer.suggest_names("raman", limit=50)
+    hits = indexer.suggest_names("sim", limit=50)
     names = [hit.name for hit in hits]
-    assert names[-1] == "Lab raman log"
-    assert all(name.lower().startswith("raman") for name in names[:-1])
+    assert names[-1] == "Lab sim log"
+    assert len(names) > 1
+    assert all(name.lower().startswith("sim") for name in names[:-1])
     assert all(hit.ext == "md" for hit in hits)
     write(vault, "A/Same.md", "x\n")
     write(vault, "B/same.md", "y\n")
     indexer.reconcile()
     same = indexer.suggest_names("same")
     assert {hit.unique for hit in same} == {False}
-    files = indexer.suggest_names("device", kind="file")
-    assert [hit.path for hit in files] == ["90_Dashboards/Device lineage.canvas"]
-    typed = indexer.suggest_names("", types=["device"])
-    assert {hit.type for hit in typed} == {"device"}
+    files = indexer.suggest_names("simulation", kind="file")
+    assert [hit.path for hit in files] == [LINEAGE_CANVAS]
+    typed = indexer.suggest_names("", types=["system"])
+    assert {hit.type for hit in typed} == {"system"}
 
 
 def test_links_of_returns_outlinks_and_backlinks(indexer: Indexer) -> None:
-    links = indexer.links_of("14_Devices/G-JJ-003.md")
+    links = indexer.links_of(SYSTEM_PATH)
     out = {(item.name, item.kind, item.field) for item in links.outlinks}
-    assert ("STK-A", "property", "stack") in out
-    stack = next(item for item in links.outlinks if item.name == "STK-A")
-    assert stack.path == "13_Stacks/STK-A.md" and stack.target_type == "stack"
+    assert ("CODE-gromacs", "property", "codebase") in out
+    code = next(item for item in links.outlinks if item.name == "CODE-gromacs")
+    assert code.path == "15_Codebases/CODE-gromacs.md"
+    assert code.target_type == "codebase"
     back = {(item.path, item.kind, item.field) for item in links.backlinks}
-    assert ("22_Runs/2026-10-26 R01 G-JJ-003 gate sweep.md", "property", "device") in (
-        back
-    )
+    assert ("18_Sim_Inputs/INP-261110-01.md", "property", "system") in back
     assert not links.truncated
-    assert indexer.links_of("14_Devices/G-JJ-003.md", limit=1).truncated
+    assert indexer.links_of(SYSTEM_PATH, limit=1).truncated
 
 
 def test_find_by_name_is_case_and_nfc_insensitive(indexer: Indexer) -> None:
-    assert indexer.find_by_name("g-jj-003") == ["14_Devices/G-JJ-003.md"]
-    decomposed = unicodedata.normalize("NFD", "트위스트 이중층 그래핀")
-    assert indexer.find_by_name(decomposed) == ["70_Projects/트위스트 이중층 그래핀.md"]
-    assert indexer.find_by_name("G-JJ-003.md") == ["14_Devices/G-JJ-003.md"]
+    assert indexer.find_by_name("sys-001") == [SYSTEM_PATH]
+    decomposed = unicodedata.normalize("NFD", PROJECT_NAME)
+    assert indexer.find_by_name(decomposed) == [PROJECT_PATH]
+    assert indexer.find_by_name("SYS-001.md") == [SYSTEM_PATH]
 
 
 def test_read_helpers_raise_while_building(
@@ -754,7 +812,7 @@ def test_read_helpers_raise_while_building(
     with pytest.raises(IndexNotReadyError):
         index.find_by_name("x")
     with pytest.raises(IndexNotReadyError):
-        index.search("Raman")
+        index.search("RMSD")
     with pytest.raises(IndexNotReadyError):
         index.run_preset_sql("SELECT 1", {})
     index.build()
@@ -762,30 +820,33 @@ def test_read_helpers_raise_while_building(
     index.close()
 
 
-UNCERTAIN_DEVICE = "14_Devices/G-XX-011.md"
-UNCERTAIN_DEVICE_TEXT = (
-    '---\ntype: device\nL: "⟦?⟧"\nstatus: "dead"\nnotes:\n  - "ok"\n' '  - "⟦?⟧"\n---\n'
+UNCERTAIN_SYSTEM = "17_Systems/SYS-011.md"
+UNCERTAIN_SYSTEM_TEXT = (
+    '---\ntype: system\nn_atoms: "⟦?⟧"\nstatus: "retired"\nnotes:\n  - "ok"\n'
+    '  - "⟦?⟧"\n---\n'
 )
 
 
 def test_raw_properties_returns_raw_text_and_issue_in_file_order(
     indexer: Indexer, vault: Path
 ) -> None:
-    write(vault, UNCERTAIN_DEVICE, UNCERTAIN_DEVICE_TEXT)
+    write(vault, UNCERTAIN_SYSTEM, UNCERTAIN_SYSTEM_TEXT)
     indexer.reconcile()
 
-    rows = indexer.raw_properties(UNCERTAIN_DEVICE)
+    rows = indexer.raw_properties(UNCERTAIN_SYSTEM)
 
     assert [(row.key, row.idx) for row in rows] == [
         ("type", None),
-        ("L", None),
+        ("n_atoms", None),
         ("status", None),
         ("notes", 0),
         ("notes", 1),
     ]
     by_place = {(row.key, row.idx): row for row in rows}
-    assert by_place[("L", None)] == PropertyRaw("L", None, '"⟦?⟧"', "uncertain")
-    assert by_place[("status", None)] == PropertyRaw("status", None, '"dead"', None)
+    assert by_place[("n_atoms", None)] == PropertyRaw(
+        "n_atoms", None, '"⟦?⟧"', "uncertain"
+    )
+    assert by_place[("status", None)] == PropertyRaw("status", None, '"retired"', None)
     assert by_place[("notes", 1)].raw == "⟦?⟧"
     assert by_place[("notes", 1)].issue == "uncertain"
 
@@ -805,17 +866,17 @@ def test_raw_properties_accepts_nfd_path_and_unknown_path_is_empty(
 def test_raw_properties_of_maps_each_indexed_path(
     indexer: Indexer, vault: Path
 ) -> None:
-    write(vault, UNCERTAIN_DEVICE, UNCERTAIN_DEVICE_TEXT)
+    write(vault, UNCERTAIN_SYSTEM, UNCERTAIN_SYSTEM_TEXT)
     write(vault, "00_Inbox/plain.md", "# no frontmatter\n")
     indexer.reconcile()
 
     found = indexer.raw_properties_of(
-        [UNCERTAIN_DEVICE, "00_Inbox/plain.md", "00_Inbox/missing.md"]
+        [UNCERTAIN_SYSTEM, "00_Inbox/plain.md", "00_Inbox/missing.md"]
     )
 
-    assert set(found) == {UNCERTAIN_DEVICE, "00_Inbox/plain.md"}
+    assert set(found) == {UNCERTAIN_SYSTEM, "00_Inbox/plain.md"}
     assert found["00_Inbox/plain.md"] == []
-    assert found[UNCERTAIN_DEVICE] == indexer.raw_properties(UNCERTAIN_DEVICE)
+    assert found[UNCERTAIN_SYSTEM] == indexer.raw_properties(UNCERTAIN_SYSTEM)
 
 
 def test_raw_properties_of_reads_more_paths_than_one_chunk(
@@ -842,9 +903,9 @@ def test_raw_properties_raise_while_building(
     index.open()
     try:
         with pytest.raises(IndexNotReadyError):
-            index.raw_properties(UNCERTAIN_DEVICE)
+            index.raw_properties(UNCERTAIN_SYSTEM)
         with pytest.raises(IndexNotReadyError):
-            index.raw_properties_of([UNCERTAIN_DEVICE])
+            index.raw_properties_of([UNCERTAIN_SYSTEM])
     finally:
         index.close()
 
@@ -883,8 +944,8 @@ def test_preset_connection_allows_views_ctes_and_functions(indexer: Indexer) -> 
     try:
         rows = connection.execute(
             "WITH d AS (SELECT note_id, upper(name) AS n FROM notes"
-            " WHERE type = 'device') SELECT COUNT(*) FROM d"
-            " JOIN props p ON p.note_id = d.note_id AND p.key = 'L'"
+            " WHERE type = 'sim_run') SELECT COUNT(*) FROM d"
+            " JOIN props p ON p.note_id = d.note_id AND p.key = 'rmsd_mean'"
         ).fetchall()
     finally:
         connection.close()
@@ -940,30 +1001,6 @@ def test_run_preset_sql_stops_after_time_limit(
     assert frozen_clock.now - start >= timedelta(seconds=2)
 
 
-def test_builtin_sql_presets_and_audit_checks_run_on_built_index(
-    indexer: Indexer, registry: ProfileRegistry
-) -> None:
-    ran = 0
-    for snapshot in registry.installed():
-        for preset in snapshot.query_presets:
-            if preset.kind != "sql":
-                continue
-            params = {param.name: param.default for param in preset.params or ()}
-            result = indexer.run_preset_sql(preset.spec.sql, params)
-            assert not result.truncated
-            ran += 1
-        for check in snapshot.audit_checks:
-            indexer.run_preset_sql(check.sql, {})
-            ran += 1
-    assert ran >= 5
-    device = registry.get("device-lineage-eln")
-    top = next(p for p in device.query_presets if p.id == "top_icrn_short")
-    params = {param.name: param.default for param in top.params or ()}
-    result = indexer.run_preset_sql(top.spec.sql, params)
-    assert result.columns == ["device", "L_nm", "IcRn_max_uV", "runs"]
-    assert result.rows[0][0] == "G-JJ-003"
-
-
 # --- watching: hints, debounce, periodic reconcile (9.5) ----------------------------
 
 
@@ -989,13 +1026,13 @@ def test_hint_is_processed_only_after_stat_is_stable(
 def test_hint_for_deleted_file_removes_it_after_debounce(
     indexer: Indexer, vault: Path, frozen_clock: FrozenClock
 ) -> None:
-    path = vault / "50_Concepts/Fraunhofer pattern.md"
+    path = vault / "50_Concepts/Radius of gyration.md"
     path.unlink()
     indexer.hint(str(path))
     assert indexer.process_hints() == 0
     frozen_clock.advance(DEBOUNCE)
     assert indexer.process_hints() == 1
-    assert indexer.find_by_name("Fraunhofer pattern") == []
+    assert indexer.find_by_name("Radius of gyration") == []
 
 
 def test_hint_for_excluded_or_outside_path_is_dropped(
@@ -1077,14 +1114,29 @@ def test_poll_mode_watcher_indexes_new_file(
 
 
 def test_profile_change_with_new_fingerprint_rebuilds(
-    indexer: Indexer, registry: ProfileRegistry, monkeypatch: pytest.MonkeyPatch
+    vault: Path, state_dir: Path, tmp_path: Path
 ) -> None:
-    assert not indexer.on_profiles_changed()
-    monkeypatch.setattr(registry, "active_id", lambda: "evidence-lab")
-    assert indexer.on_profiles_changed()
-    assert indexer.status == "ready"
-    meta = dict(internal(indexer, "SELECT key, value FROM idx_meta"))
-    assert meta["profile_fingerprint"] == indexer.profile_fingerprint()
+    (tmp_path / "user").mkdir()
+    (tmp_path / "registry_state").mkdir()
+    own_registry = ProfileRegistry(
+        PROFILES_DIR,
+        tmp_path / "user",
+        tmp_path / "registry_state",
+        active_profile=BUILTIN_PROFILE_ID,
+        knap=KnapRunner([str(KNAP_BIN)]),
+    )
+    index = Indexer(vault, state_dir, own_registry, vault_id=VAULT_ID)
+    index.open()
+    index.build()
+    try:
+        assert not index.on_profiles_changed()
+        own_registry.set_active(clone_builtin_profile(own_registry))
+        assert index.on_profiles_changed()
+        assert index.status == "ready"
+        meta = dict(internal(index, "SELECT key, value FROM idx_meta"))
+        assert meta["profile_fingerprint"] == index.profile_fingerprint()
+    finally:
+        index.close()
 
 
 # --- hostile notes and transient failures (review queries-index) -----------------
@@ -1191,7 +1243,7 @@ def test_build_that_failed_is_retried_at_the_next_reconcile_tick(
         frozen_clock.advance(RECONCILE_INTERVAL)
         index.tick()
         assert index.status == "ready"
-        assert index.find_by_name("G-JJ-003") == ["14_Devices/G-JJ-003.md"]
+        assert index.find_by_name("SIM-261112-01") == [RUN_PATH]
     finally:
         index.close()
 
@@ -1246,7 +1298,7 @@ def test_build_file_removed_between_listing_and_stat_still_ready(
         monkeypatch.undo()
         assert index.status == "ready"
         assert index.find_by_name("Victim") == []
-        assert index.find_by_name("G-JJ-003") == ["14_Devices/G-JJ-003.md"]
+        assert index.find_by_name("SIM-261112-01") == [RUN_PATH]
     finally:
         index.close()
 
@@ -1302,8 +1354,9 @@ def test_run_preset_sql_huge_value_is_bad_preset(indexer: Indexer) -> None:
 
 
 def test_search_control_characters_separate_terms(indexer: Indexer) -> None:
-    plain = indexer.search("hBN 스택")
-    with_nul = indexer.search("hBN\x00스택")
+    plain = indexer.search("TIP3P 압축률")
+    with_nul = indexer.search("TIP3P\x00압축률")
+    assert plain.hits
     assert [hit.path for hit in with_nul.hits] == [hit.path for hit in plain.hits]
     assert indexer.search("abc\x00def\x1f").total == 0
 
@@ -1317,9 +1370,7 @@ def test_search_nul_in_query_returns_200(api_client: ApiTestClient) -> None:
 def test_tree_item_mtime_is_local_time_with_offset(
     indexer: Indexer, vault: Path
 ) -> None:
-    item = next(
-        item for item in indexer.tree().items if item.path == "14_Devices/G-JJ-003.md"
-    )
+    item = next(item for item in indexer.tree().items if item.path == RUN_PATH)
     parsed = datetime.fromisoformat(item.mtime)
     seconds = (vault / item.path).stat().st_mtime_ns // 1_000_000_000
     assert parsed.utcoffset() == timedelta(hours=9)

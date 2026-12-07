@@ -1,6 +1,6 @@
-# sample_raw_data_md 출처와 변환 기록
+# sample_raw_data 출처와 변환 기록
 
-이 폴더는 새 사용자의 기본 샘플(`SEED_SAMPLE_SET=md`)이 가리키는 원자료다. 실제로 공개된
+이 폴더는 앱에 들어 있는 유일한 샘플(기본 `RAW_DATA_PATH`)의 원자료다. 실제로 공개된
 단백질 분자동역학(MD) 데이터를 변환한 것이며, 합성하거나 손으로 고친 값은 없다.
 `apoe-fh/` 의 모든 파일은 `convert_zenodo_7533587.py` 가 만든다.
 
@@ -29,7 +29,7 @@ Changes: the GROMACS energy files (.edr) and protein trajectories (.xtc + .tpr) 
       runs c36_clust5_4 and ff14sb_clust5_4 were converted to CSV (selected columns,
       rounded), backbone RMSD and radius of gyration were derived from the trajectories,
       and frame 0 of c36_clust5_4 was written as a protein-only PDB. The .mdp files are
-      unchanged copies. Converter: sample_raw_data_md/convert_zenodo_7533587.py.
+      unchanged copies. Converter: sample_raw_data/convert_zenodo_7533587.py.
       The original authors do not endorse this sample or its use.
 ```
 
@@ -146,7 +146,7 @@ CRYST1 은 프레임 0 상자, CONECT 레코드는 없다. 원자·잔기 이름
 밖의 폴더에 둔다.
 
 ```bash
-uv run --script sample_raw_data_md/convert_zenodo_7533587.py --downloads /path/outside/repo/md-data
+uv run --script sample_raw_data/convert_zenodo_7533587.py --downloads /path/outside/repo/md-data
 ```
 
 두 번 실행해 모든 파생 파일이 바이트 단위로 같음을 확인했다. 테스트(원본이 있으면 전체 변환을
@@ -154,7 +154,7 @@ uv run --script sample_raw_data_md/convert_zenodo_7533587.py --downloads /path/o
 
 ```bash
 MD_SAMPLE_DOWNLOADS=/path/outside/repo/md-data \
-  uv run --script sample_raw_data_md/test_convert_zenodo_7533587.py
+  uv run --script sample_raw_data/test_convert_zenodo_7533587.py
 ```
 
 도구 버전: Python 3.12.12, MDAnalysis 2.11.0, panedr 0.8.0 (pyedr 0.8.0), numpy 2.5.5,

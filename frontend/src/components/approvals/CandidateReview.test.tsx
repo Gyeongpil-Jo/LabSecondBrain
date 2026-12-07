@@ -24,9 +24,9 @@ function renderReview(detail: CandidateDetail, onDecided = vi.fn()) {
 describe('CandidateReview', () => {
   it('test_approvals_evidence_span_highlight_uses_code_points', async () => {
     // Two characters outside the BMP before the evidence: UTF-16 offsets would start the mark two units early.
-    const slideText = '🧪🔬 Tc rises to 1.7 K. Next line'
-    renderReview(detailFixture({ slide_text: slideText, evidence_span: [3, 21] }))
-    const mark = await screen.findByText('Tc rises to 1.7 K.', { selector: 'mark' })
+    const slideText = '🧪🔬 RMSD rises to 1.4 nm. Next line'
+    renderReview(detailFixture({ slide_text: slideText, evidence_span: [3, 24] }))
+    const mark = await screen.findByText('RMSD rises to 1.4 nm.', { selector: 'mark' })
     expect(mark.tagName).toBe('MARK')
     expect(screen.getByTestId('slide-text')).toHaveTextContent(slideText)
     expect(screen.getByRole('button', { name: 'Approve' })).toBeEnabled()
@@ -35,11 +35,11 @@ describe('CandidateReview', () => {
   it('test_approvals_real_payload_outside_bmp_highlights_evidence_sentence', async () => {
     // Printed by the backend (knowledge_views.py) for an NFD source: slide_text is NFC and the span
     // [13, 24] counts code points. '🙂' and '𝛼' are outside the BMP, so UTF-16 offsets would be 2 off.
-    const slideText = '🙂 그래핀 𝛼 시료에서 평평한 띠가 보인다. 🧪 끝'
+    const slideText = '🙂 단백질 𝛼 영역에서 나선이 조금 풀린다. 🧪 끝'
     renderReview(
-      detailFixture({ slide_text: slideText, evidence_span: [13, 24], evidence_sentence: '평평한 띠가 보인다.' }),
+      detailFixture({ slide_text: slideText, evidence_span: [13, 24], evidence_sentence: '나선이 조금 풀린다.' }),
     )
-    expect(await screen.findByText('평평한 띠가 보인다.', { selector: 'mark' })).toBeInTheDocument()
+    expect(await screen.findByText('나선이 조금 풀린다.', { selector: 'mark' })).toBeInTheDocument()
     expect(screen.getByTestId('slide-text')).toHaveTextContent(slideText)
   })
 
@@ -96,7 +96,7 @@ describe('CandidateReview', () => {
     expect(request?.headers.get('If-Match')).toBe(`"${SHA}"`)
     expect(client.getQueryData<CandidateDetail>(keys.approvalDetail(detail.path))?.decision).toBe('approved')
     expect(client.getQueryData<CandidateDetail>(keys.approvalDetail(detail.path))?.slide_text).toBe(detail.slide_text)
-    expect(getUi().notices.map((notice) => notice.text)).toContain('Approved: @cao2018')
+    expect(getUi().notices.map((notice) => notice.text)).toContain('Approved: @chernyaeva2023apoe')
   })
 
   it('test_approvals_write_conflict_rereads_candidate_without_resending', async () => {

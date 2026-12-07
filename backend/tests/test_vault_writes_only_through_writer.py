@@ -671,14 +671,14 @@ def _run_writer_scenario(stack: WriterStack) -> None:
     writer = stack.writer
     note = "00_Inbox/audit hook.md"
     knowledge = "30_Analysis/PPT_Knowledge/Hook.md"
-    plot = "_attachments/Analysis_Plots/Raman-261006-01.hook.png"
+    plot = "_attachments/Analysis_Plots/SIM-261112-01.hook.png"
     with writer.batch(WriteOrigin.HUMAN_EDIT, "api:notes.create", "create") as batch:
         batch.create(note, '---\ntitle: "hook"\n---\nbody\n')
         batch.write_canvas("90_Dashboards/hook.canvas", '{"nodes": []}')
-    with writer.batch(WriteOrigin.AGENT, "plugin:raman_spectrum", "analyze") as batch:
-        batch.patch_frontmatter(
-            "20_Measurements/Raman/Raman-261006-01.md", {"quality": "check"}
-        )
+    with writer.batch(
+        WriteOrigin.AGENT, "plugin:trajectory_summary", "analyze"
+    ) as batch:
+        batch.patch_frontmatter("25_Sim_Runs/SIM-261112-01.md", {"quality": "check"})
         batch.write_generated(knowledge, "---\ntype: ppt_knowledge\n---\nv1\n")
         batch.write_attachment(plot, b"\x89PNGhook")
         batch_id = batch.id

@@ -1,7 +1,7 @@
 import { EditorView } from '@codemirror/view'
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import type { TreeFile } from '@/api/types'
-import { DEVICE_TEXT, noteDocFixture } from '@/components/editor/fixtures'
+import { SYSTEM_TEXT, noteDocFixture } from '@/components/editor/fixtures'
 import type { MarkdownPreviewProps } from '@/components/markdown/MarkdownPreview'
 import { createTestQueryClient, renderRoutes, seedShell } from '@/components/shell/testing'
 import { Component as Workspace } from '@/pages/Workspace'
@@ -18,7 +18,7 @@ vi.mock('@/components/markdown/MarkdownPreview', () => {
   return { MarkdownPreview: FakePreview, default: FakePreview }
 })
 
-const NOTE = 'Devices/G-JJ-003.md'
+const NOTE = '17_Systems/SYS-002.md'
 const OTHER = 'Readme.md'
 
 function treeFile(path: string): TreeFile {
@@ -41,7 +41,11 @@ function setup(path: string) {
   const client = createTestQueryClient()
   seedShell(client)
   const api = mockApi({
-    'GET /api/notes/tree': json({ folders: ['Devices'], items: [treeFile(NOTE), treeFile(OTHER)], truncated: false }),
+    'GET /api/notes/tree': json({
+      folders: ['17_Systems'],
+      items: [treeFile(NOTE), treeFile(OTHER)],
+      truncated: false,
+    }),
     'GET /api/notes/file': (request) =>
       json(
         request.query.get('path') === OTHER
@@ -58,7 +62,7 @@ function setup(path: string) {
       children: [],
       warnings: [],
     }),
-    'GET /api/profiles/:id': json({ id: 'device-lineage-eln', profile: null }),
+    'GET /api/profiles/:id': json({ id: 'computational-sim', profile: null }),
     'GET /api/search': json({ items: [], total: 0, limit: 50, offset: 0 }),
   })
   const rendered = renderRoutes(
@@ -96,9 +100,9 @@ describe('Workspace', () => {
   })
 
   it('test_workspace_q_param_opens_search_tab', async () => {
-    const { api } = setup('/workspace?q=junction')
-    expect(await screen.findByRole('searchbox', { name: 'Search text' })).toHaveValue('junction')
-    await waitFor(() => expect(api.last('GET /api/search')?.query.get('q')).toBe('junction'))
+    const { api } = setup('/workspace?q=gyration')
+    expect(await screen.findByRole('searchbox', { name: 'Search text' })).toHaveValue('gyration')
+    await waitFor(() => expect(api.last('GET /api/search')?.query.get('q')).toBe('gyration'))
   })
 
   it('test_workspace_link_heading_opens_preview_scrolled_to_heading', async () => {
@@ -126,7 +130,7 @@ describe('Workspace', () => {
   it('test_workspace_dirty_note_asks_before_switching', async () => {
     const { container, router } = setup(`/workspace?path=${encodeURIComponent(NOTE)}`)
     const view = await editorView(container)
-    await waitFor(() => expect(view.state.doc.toString()).toBe(DEVICE_TEXT))
+    await waitFor(() => expect(view.state.doc.toString()).toBe(SYSTEM_TEXT))
     act(() => {
       view.dispatch({ changes: { from: view.state.doc.length, insert: 'draft\n' } })
     })
@@ -134,7 +138,7 @@ describe('Workspace', () => {
     const dialog = await screen.findByRole('dialog', { name: 'Discard unsaved changes?' })
     fireEvent.click(within(dialog).getByRole('button', { name: 'Stay' }))
     expect(router.state.location.search).toBe(`?path=${encodeURIComponent(NOTE)}`)
-    expect(view.state.doc.toString()).toBe(`${DEVICE_TEXT}draft\n`)
+    expect(view.state.doc.toString()).toBe(`${SYSTEM_TEXT}draft\n`)
 
     fireEvent.click(screen.getByRole('button', { name: 'Readme' }))
     fireEvent.click(

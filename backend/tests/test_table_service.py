@@ -1,4 +1,10 @@
-"""TableService: table queries and the cross-query presets (docs 05 3.8, 01 6)."""
+"""TableService: table queries and the cross-query presets (docs 05 3.8, 01 6).
+
+The read-only tests index a copy of ``sample_vault/`` under ``computational-sim``.
+Preset kinds the built-in profile does not declare (``sql``, ``backlinks``, a
+lineage with ``include_types``, a table with ``where``) run as presets defined
+here over the same seed notes.
+"""
 
 from __future__ import annotations
 
@@ -6,6 +12,7 @@ import shutil
 from collections.abc import Iterator
 from datetime import datetime, timedelta
 from pathlib import Path
+from typing import Final
 
 import pytest
 import yaml
@@ -21,6 +28,7 @@ from backend.core.table_service import (
     TableQuery,
     TableService,
     TableSort,
+    preset_info,
 )
 from backend.core.vault_indexer import (
     PRESET_MAX_ROWS,
@@ -28,25 +36,164 @@ from backend.core.vault_indexer import (
     PresetQueryError,
     QueryTimeoutError,
 )
-from backend.tests.conftest import FrozenClock
+from backend.tests.conftest import BUILTIN_PROFILE_ID, FrozenClock
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 SAMPLE_VAULT = REPO_ROOT / "sample_vault"
 PROFILES_DIR = REPO_ROOT / "profiles"
-BUILTIN_PROFILES = ("evidence-lab", "device-lineage-eln", "computational-sim")
+BUILTIN_PROFILES = (BUILTIN_PROFILE_ID,)
 
 # Seed notes for the ``note`` parameters of the built-in presets.
 NOTE_PARAMS: dict[str, dict[str, str]] = {
-    "sample_lineage": {"sample": "S-261006-01"},
-    "concept_backlinks": {"concept": "Raman 2D band"},
-    "flake_usage": {"flake": "hBN-F12"},
-    "term_backlink_runs": {"term": "Fraunhofer pattern"},
     "system_lineage": {"system": "SYS-001"},
 }
 TABLE_RESULT_KINDS = ("table", "sql", "backlinks")
 
-DEVICE_JJ = "14_Devices/G-JJ-003.md"
-DEVICE_SQ = "14_Devices/G-SQ-001.md"
+SYSTEM_1 = "17_Systems/SYS-001.md"
+INPUT_1 = "18_Sim_Inputs/INP-261110-01.md"
+INPUT_2 = "18_Sim_Inputs/INP-261110-02.md"
+RUN_1 = "25_Sim_Runs/SIM-261112-01.md"
+ANALYSIS = "35_Sim_Analysis/SAN-261115-01.md"
+RUN_1_RG_MEAN: Final = 2.7230392642942824
+CONCEPTS_BY_NAME: Final = [
+    "Heat capacity from fluctuations",
+    "Isothermal compressibility",
+    "Radius of gyration",
+    "RMSD",
+]
+
+# Presets of kinds ``computational-sim`` does not declare, over the seed notes.
+RUN_RANK: Final = QueryPreset.model_validate(
+    {
+        "id": "rg_rank",
+        "title": {"ko": "회전 반경 상위 계", "en": "Top systems by radius of gyration"},
+        "kind": "sql",
+        "params": [
+            {
+                "name": "max_rg",
+                "label": {"ko": "최대 회전 반경 (nm)", "en": "Max Rg (nm)"},
+                "type": "number",
+                "default": 5,
+                "required": True,
+            },
+            {
+                "name": "top_n",
+                "label": {"ko": "상위 개수", "en": "Top N"},
+                "type": "integer",
+                "default": 5,
+                "required": True,
+                "min": 1,
+            },
+        ],
+        "spec": {
+            "sql": (
+                "SELECT s.name AS system, MAX(pr.num) AS rg_max_nm, COUNT(*) AS runs"
+                " FROM notes s"
+                " JOIN links li ON li.dst_id = s.note_id AND li.kind = 'property'"
+                " AND li.field = 'system'"
+                " JOIN notes i ON i.note_id = li.src_id AND i.type = 'sim_input'"
+                " JOIN links lr ON lr.dst_id = i.note_id AND lr.kind = 'property'"
+                " AND lr.field = 'input'"
+                " JOIN notes r ON r.note_id = lr.src_id AND r.type = 'sim_run'"
+                " JOIN props pr ON pr.note_id = r.note_id AND pr.key = 'rg_mean'"
+                " AND pr.num IS NOT NULL"
+                " WHERE s.type = 'system' AND pr.num < :max_rg"
+                " GROUP BY s.note_id, s.name ORDER BY rg_max_nm DESC, s.name"
+                " LIMIT :top_n"
+            ),
+            "note_columns": ["system"],
+        },
+        "view": {"type": "table"},
+    }
+)
+FORCE_FIELD_SYSTEMS: Final = QueryPreset.model_validate(
+    {
+        "id": "force_field_systems",
+        "title": "Systems of a force field",
+        "kind": "sql",
+        "params": [
+            {"name": "force_field", "type": "text", "default": "CHARMM36m"},
+        ],
+        "spec": {
+            "sql": (
+                "SELECT s.name FROM notes s JOIN props p ON p.note_id = s.note_id"
+                " AND p.key = 'force_field' AND p.text = :force_field"
+                " WHERE s.type = 'system'"
+            )
+        },
+    }
+)
+RUN_LINEAGE: Final = QueryPreset.model_validate(
+    {
+        "id": "run_lineage",
+        "title": "Run lineage",
+        "kind": "lineage",
+        "params": [
+            {
+                "name": "system",
+                "type": "note",
+                "note_types": ["system"],
+                "required": True,
+            }
+        ],
+        "spec": {
+            "root_param": "system",
+            "direction": "descendants",
+            "include_types": ["system", "sim_input", "sim_run"],
+        },
+    }
+)
+TERM_RUNS: Final = QueryPreset.model_validate(
+    {
+        "id": "term_runs",
+        "title": "Runs linking a term",
+        "kind": "backlinks",
+        "params": [{"name": "term", "type": "note", "required": True}],
+        "spec": {
+            "target_param": "term",
+            "source_types": ["sim_run"],
+            "columns": ["input", "kind", "date"],
+        },
+    }
+)
+PROCESSED_QUALITY: Final = QueryPreset.model_validate(
+    {
+        "id": "processed_quality",
+        "title": "Processed runs by quality",
+        "kind": "table",
+        "spec": {
+            "entity": "sim_run",
+            "where": "status == processed",
+            "group_by": "quality",
+            "aggregates": [{"fn": "count", "as": "runs"}],
+            "sort": [{"by": "runs", "dir": "desc"}],
+        },
+        "view": {"type": "bar", "x": "quality", "y": "runs"},
+    }
+)
+RG_BY_DATA_PATH: Final = QueryPreset.model_validate(
+    {
+        "id": "rg_by_data_path",
+        "title": "Mean radius of gyration by data file",
+        "kind": "table",
+        "spec": {
+            "entity": "sim_run",
+            "group_by": "data_path",
+            "aggregates": [{"fn": "avg", "field": "rg_mean", "as": "rg"}],
+        },
+    }
+)
+INLINE_PRESETS: Final = {
+    preset.id: preset
+    for preset in (
+        RUN_RANK,
+        FORCE_FIELD_SYSTEMS,
+        RUN_LINEAGE,
+        TERM_RUNS,
+        PROCESSED_QUALITY,
+        RG_BY_DATA_PATH,
+    )
+}
 
 
 def _registry(base: Path, active: str) -> ProfileRegistry:
@@ -72,7 +219,7 @@ def seeded_indexer(
     base = tmp_path_factory.mktemp("seeded")
     vault = base / "vault"
     shutil.copytree(SAMPLE_VAULT, vault)
-    index = Indexer(vault, base / "state", registries["device-lineage-eln"])
+    index = Indexer(vault, base / "state", registries[BUILTIN_PROFILE_ID])
     index.open()
     index.build()
     yield index
@@ -86,10 +233,20 @@ def service_for(
 
 
 @pytest.fixture
-def device(
+def sim(
     seeded_indexer: Indexer, registries: dict[str, ProfileRegistry]
 ) -> TableService:
-    return service_for(seeded_indexer, registries["device-lineage-eln"])
+    return service_for(seeded_indexer, registries[BUILTIN_PROFILE_ID])
+
+
+def run_named(
+    service: TableService, preset_id: str, params: dict[str, object]
+) -> dict[str, object]:
+    """A preset defined in this module, else one of the active profile."""
+    preset = INLINE_PRESETS.get(preset_id)
+    if preset is None:
+        return service.run_preset(preset_id, params)  # type: ignore[arg-type]
+    return service.run(preset, params)  # type: ignore[arg-type]
 
 
 def write(vault: Path, rel: str, text: str) -> None:
@@ -119,42 +276,63 @@ def names(result_rows: list[list[object]], column: int = 0) -> list[object]:
 
 
 def test_types_list_every_indexed_type_with_label_and_count(
-    device: TableService,
+    sim: TableService,
 ) -> None:
-    types = {item.type: item for item in device.types()}
-    assert types["device"].count == 2
-    assert types["device"].label == {"ko": "소자", "en": "Device"}
-    assert types["device"].profile_id == "device-lineage-eln"
-    assert types["run"].count == 4
-    assert types["sample"].profile_id == "evidence-lab"
+    types = {item.type: item for item in sim.types()}
+    assert types["sim_run"].count == 2
+    assert types["sim_run"].label == {"ko": "시뮬레이션 런", "en": "Simulation run"}
+    assert types["sim_run"].profile_id == BUILTIN_PROFILE_ID
+    assert types["concept"].count == 4
+    candidate = types["ppt_link_candidate"]
+    assert (candidate.count, candidate.label, candidate.profile_id) == (1, None, None)
 
 
 def test_query_declared_type_lists_declared_columns_first(
-    device: TableService,
+    sim: TableService,
 ) -> None:
-    result = device.query(TableQuery(type="device"))
+    result = sim.query(TableQuery(type="sim_input"))
     keys = [column.key for column in result.columns]
-    assert keys == ["stack", "L", "W", "contact", "status", "death_cause"]
+    assert keys == [
+        "system",
+        "date",
+        "ensemble",
+        "temperature_K",
+        "pressure_bar",
+        "thermostat",
+        "barostat",
+        "timestep_fs",
+        "n_steps",
+        "input_path",
+    ]
     columns = {column.key: column for column in result.columns}
-    assert columns["L"].declared and columns["L"].unit == "nm"
-    assert columns["L"].type == "number"
+    assert columns["temperature_K"].declared
+    assert columns["temperature_K"].unit == "K"
+    assert columns["temperature_K"].type == "number"
     assert result.total == 2 and not result.truncated
-    jj = next(row for row in result.rows if row.path == DEVICE_JJ)
-    assert jj.values["L"] == 350
-    assert jj.values["stack"] == "[[STK-A]]"
-    assert jj.type == "device"
+    first = next(row for row in result.rows if row.path == INPUT_1)
+    assert first.values["temperature_K"] == 298
+    assert first.values["system"] == "[[SYS-001]]"
+    assert first.type == "sim_input"
 
 
-def test_query_link_list_values_keep_brackets_in_order(device: TableService) -> None:
-    result = device.query(TableQuery(type="stack", columns=("flakes", "success")))
-    row = next(row for row in result.rows if row.name == "STK-A")
-    assert row.values == {"flakes": ["[[hBN-F12]]", "[[Gr-F07]]"], "success": True}
+def test_query_link_list_values_keep_brackets_in_order(sim: TableService) -> None:
+    result = sim.query(TableQuery(type="project", columns=("key_concepts", "status")))
+    [row] = result.rows
+    assert row.values == {
+        "key_concepts": [
+            "[[RMSD]]",
+            "[[Radius of gyration]]",
+            "[[Heat capacity from fluctuations]]",
+            "[[Isothermal compressibility]]",
+        ],
+        "status": "active",
+    }
 
 
 def test_query_without_type_lists_all_notes_without_columns(
-    device: TableService,
+    sim: TableService,
 ) -> None:
-    result = device.query(TableQuery(type=None))
+    result = sim.query(TableQuery(type=None))
     assert result.columns == ()
     assert result.total == len(list(SAMPLE_VAULT.rglob("*.md")))
     assert all(row.values == {} for row in result.rows)
@@ -163,116 +341,137 @@ def test_query_without_type_lists_all_notes_without_columns(
 @pytest.mark.parametrize(
     ("table_filter", "expected"),
     [
-        (TableFilter("status", "eq", "dead"), {"G-JJ-003"}),
-        (TableFilter("status", "ne", "dead"), {"G-SQ-001"}),
-        (TableFilter("L", "lt", 500), {"G-JJ-003"}),
-        (TableFilter("L", "le", 350), {"G-JJ-003"}),
-        (TableFilter("L", "gt", 350), {"G-SQ-001"}),
-        (TableFilter("L", "ge", 350), {"G-JJ-003", "G-SQ-001"}),
-        (TableFilter("contact", "contains", "Ti/Au"), {"G-JJ-003", "G-SQ-001"}),
-        (TableFilter("stack", "eq", "STK-A"), {"G-JJ-003", "G-SQ-001"}),
-        (TableFilter("death_cause", "exists", True), {"G-JJ-003"}),
-        (TableFilter("death_cause", "exists", False), {"G-SQ-001"}),
-        (TableFilter("name", "eq", "G-SQ-001"), {"G-SQ-001"}),
+        (TableFilter("status", "eq", "processed"), {"SIM-261112-01"}),
+        (TableFilter("status", "ne", "processed"), {"SIM-261112-02"}),
+        (TableFilter("rg_mean", "lt", 3), {"SIM-261112-01"}),
+        (TableFilter("rg_mean", "le", RUN_1_RG_MEAN), {"SIM-261112-01"}),
+        (TableFilter("rg_mean", "gt", 3), set()),
+        (TableFilter("date", "ge", "2026-11-12"), {"SIM-261112-01", "SIM-261112-02"}),
+        (
+            TableFilter("observable", "contains", "kJmol"),
+            {"SIM-261112-01", "SIM-261112-02"},
+        ),
+        (TableFilter("input", "eq", "INP-261110-02"), {"SIM-261112-02"}),
+        (TableFilter("quality", "exists", True), {"SIM-261112-01"}),
+        (TableFilter("quality", "exists", False), {"SIM-261112-02"}),
+        (TableFilter("name", "eq", "SIM-261112-02"), {"SIM-261112-02"}),
     ],
 )
 def test_query_each_filter_operator(
-    device: TableService, table_filter: TableFilter, expected: set[str]
+    sim: TableService, table_filter: TableFilter, expected: set[str]
 ) -> None:
-    result = device.query(TableQuery(type="device", filters=(table_filter,)))
+    result = sim.query(TableQuery(type="sim_run", filters=(table_filter,)))
     assert {row.name for row in result.rows} == expected
 
 
-def test_query_filters_combine_with_and(device: TableService) -> None:
+def test_query_filters_combine_with_and(sim: TableService) -> None:
     filters = (
-        TableFilter("kind", "eq", "IV-gate"),
-        TableFilter("date", "ge", "2026-11-01"),
+        TableFilter("ensemble", "eq", "NPT"),
+        TableFilter("system", "eq", "SYS-002"),
     )
-    result = device.query(TableQuery(type="run", filters=filters))
-    assert [row.name for row in result.rows] == ["2026-11-03 R01 G-SQ-001 gate sweep"]
+    result = sim.query(TableQuery(type="sim_input", filters=filters))
+    assert [row.name for row in result.rows] == ["INP-261110-02"]
 
 
-def test_query_date_and_list_contains(device: TableService) -> None:
-    result = device.query(
+def test_query_date_and_list_contains(sim: TableService) -> None:
+    result = sim.query(
         TableQuery(
-            type="cooldown", filters=(TableFilter("devices", "contains", "G-JJ-003"),)
+            type="sim_analysis",
+            filters=(
+                TableFilter("runs", "contains", "SIM-261112-02"),
+                TableFilter("date", "ge", "2026-11-15"),
+            ),
         )
     )
-    assert [row.name for row in result.rows] == ["CD-261024-01"]
+    assert [row.name for row in result.rows] == ["SAN-261115-01"]
 
 
 @pytest.mark.parametrize(
     "table_filter",
     [
-        TableFilter("contact", "lt", "x"),  # ordering on text
-        TableFilter("L", "eq", "short"),  # not a number
-        TableFilter("L", "contains", 3),  # contains on a number
-        TableFilter("status", "exists", "yes"),  # exists takes a boolean
-        TableFilter("status", "eq", ""),  # empty value: use exists
-        TableFilter("status", "eq", ["dead"]),  # not a scalar
+        TableFilter("thermostat", "lt", "x"),  # ordering on text
+        TableFilter("temperature_K", "eq", "warm"),  # not a number
+        TableFilter("temperature_K", "contains", 3),  # contains on a number
+        TableFilter("ensemble", "exists", "yes"),  # exists takes a boolean
+        TableFilter("ensemble", "eq", ""),  # empty value: use exists
+        TableFilter("ensemble", "eq", ["NPT"]),  # not a scalar
     ],
 )
 def test_query_operator_misfitting_the_type_raises_param_invalid(
-    device: TableService, table_filter: TableFilter
+    sim: TableService, table_filter: TableFilter
 ) -> None:
     with pytest.raises(ParamInvalidError) as caught:
-        device.query(TableQuery(type="device", filters=(table_filter,)))
+        sim.query(TableQuery(type="sim_input", filters=(table_filter,)))
     assert caught.value.code == "param_invalid"
     assert caught.value.details is not None
     assert caught.value.details["field"] == table_filter.field
 
 
 def test_query_huge_integer_filter_value_is_param_invalid(
-    device: TableService,
+    sim: TableService,
 ) -> None:
-    table_filter = TableFilter("L", "lt", 10**400)
+    table_filter = TableFilter("temperature_K", "lt", 10**400)
     with pytest.raises(ParamInvalidError) as caught:
-        device.query(TableQuery(type="device", filters=(table_filter,)))
-    assert caught.value.details == {"field": "L"}
+        sim.query(TableQuery(type="sim_input", filters=(table_filter,)))
+    assert caught.value.details == {"field": "temperature_K"}
 
 
-def test_query_unknown_field_is_empty_everywhere(device: TableService) -> None:
-    absent = device.query(
-        TableQuery(type="device", filters=(TableFilter("nope", "exists", False),))
+def test_query_unknown_field_is_empty_everywhere(sim: TableService) -> None:
+    absent = sim.query(
+        TableQuery(type="sim_input", filters=(TableFilter("nope", "exists", False),))
     )
-    present = device.query(
-        TableQuery(type="device", filters=(TableFilter("nope", "eq", "x"),))
+    present = sim.query(
+        TableQuery(type="sim_input", filters=(TableFilter("nope", "eq", "x"),))
     )
     assert absent.total == 2 and present.total == 0
 
 
-def test_query_sort_and_paging(device: TableService) -> None:
-    query = TableQuery(type="run", sort=(TableSort("date", "desc"), TableSort("name")))
-    result = device.query(query)
-    assert [row.values["date"] for row in result.rows] == [
-        "2026-11-03",
-        "2026-10-28",
-        "2026-10-26",
-        "2026-10-26",
+def test_query_sort_and_paging(sim: TableService) -> None:
+    query = TableQuery(
+        type=None,
+        columns=("date",),
+        sort=(TableSort("date", "desc"), TableSort("name")),
+    )
+    result = sim.query(query)
+    assert [(row.name, row.values["date"]) for row in result.rows[:5]] == [
+        ("SAN-261115-01", "2026-11-15"),
+        ("SIM-261112-01", "2026-11-12"),
+        ("SIM-261112-02", "2026-11-12"),
+        ("INP-261110-01", "2026-11-10"),
+        ("INP-261110-02", "2026-11-10"),
     ]
-    page = device.query(
-        TableQuery(type="run", sort=(TableSort("name"),), limit=2, offset=1)
+    page = sim.query(
+        TableQuery(type="concept", sort=(TableSort("name"),), limit=2, offset=1)
     )
     assert page.total == 4 and page.truncated
-    assert [row.name for row in page.rows] == [
-        "2026-10-26 R02 G-JJ-003 Fraunhofer",
-        "2026-10-28 R01 G-SQ-001 Shapiro",
-    ]
-    last = device.query(TableQuery(type="run", limit=2, offset=2))
+    every = sim.query(TableQuery(type="concept", sort=(TableSort("name"),)))
+    assert [row.name for row in page.rows] == [row.name for row in every.rows][1:3]
+    assert [row.name for row in every.rows] == CONCEPTS_BY_NAME
+    last = sim.query(TableQuery(type="concept", limit=2, offset=2))
     assert not last.truncated
 
 
 # --- blank and uncertain values -------------------------------------------------
 
-BLANK_DEVICES = {
-    "14_Devices/G-BL-001.md": '---\ntype: device\nL: ""\nstatus: "bonded"\n---\n',
-    "14_Devices/G-BL-002.md": '---\ntype: device\nL: "⟦?⟧"\nstatus: "⟦?⟧"\n---\n',
-    "14_Devices/G-BL-003.md": "---\ntype: device\nstatus:\n---\n",
-    "14_Devices/G-BL-004.md": (
-        '---\ntype: device\nL: ""\nnotes:\n  - "checked"\n  - "⟦?⟧"\n  - ""\n---\n'
+BLANK_INPUTS = {
+    "18_Sim_Inputs/INP-261111-01.md": (
+        '---\ntype: sim_input\ntemperature_K: ""\nensemble: "NVT"\n---\n'
+    ),
+    "18_Sim_Inputs/INP-261111-02.md": (
+        '---\ntype: sim_input\ntemperature_K: "⟦?⟧"\nensemble: "⟦?⟧"\n---\n'
+    ),
+    "18_Sim_Inputs/INP-261111-03.md": "---\ntype: sim_input\nensemble:\n---\n",
+    "18_Sim_Inputs/INP-261111-04.md": (
+        '---\ntype: sim_input\ntemperature_K: ""\n'
+        'notes:\n  - "checked"\n  - "⟦?⟧"\n  - ""\n---\n'
     ),
 }
-BLANKS = {"G-BL-001", "G-BL-002", "G-BL-003", "G-BL-004"}
+BLANKS = {"INP-261111-01", "INP-261111-02", "INP-261111-03", "INP-261111-04"}
+WARM_INPUT = (
+    "18_Sim_Inputs/INP-261111-05.md",
+    '---\ntype: sim_input\ntemperature_K: 310\nensemble: "NPT"\n---\n',
+)
+"""One more filled value, so the sort direction shows among the filled values."""
 
 
 @pytest.fixture
@@ -280,9 +479,9 @@ def blank_service(
     vault_dir: Path, state_dir: Path, registries: dict[str, ProfileRegistry]
 ) -> Iterator[TableService]:
     shutil.copytree(SAMPLE_VAULT, vault_dir, dirs_exist_ok=True)
-    for rel, text in BLANK_DEVICES.items():
+    for rel, text in [*BLANK_INPUTS.items(), WARM_INPUT]:
         write(vault_dir, rel, text)
-    registry = registries["device-lineage-eln"]
+    registry = registries[BUILTIN_PROFILE_ID]
     index = Indexer(vault_dir, state_dir, registry)
     index.open()
     index.build()
@@ -293,28 +492,28 @@ def blank_service(
 @pytest.mark.parametrize(
     ("table_filter", "blank_included"),
     [
-        (TableFilter("L", "eq", 350), False),
-        (TableFilter("L", "ne", 350), True),
-        (TableFilter("L", "lt", 10_000), False),
-        (TableFilter("L", "ge", 0), False),
-        (TableFilter("L", "exists", False), True),
-        (TableFilter("L", "exists", True), False),
-        (TableFilter("status", "ne", "dead"), True),
-        (TableFilter("status", "eq", "bonded"), False),
+        (TableFilter("temperature_K", "eq", 298), False),
+        (TableFilter("temperature_K", "ne", 298), True),
+        (TableFilter("temperature_K", "lt", 10_000), False),
+        (TableFilter("temperature_K", "ge", 0), False),
+        (TableFilter("temperature_K", "exists", False), True),
+        (TableFilter("temperature_K", "exists", True), False),
+        (TableFilter("ensemble", "ne", "NPT"), True),
+        (TableFilter("ensemble", "eq", "NVT"), False),
     ],
 )
 def test_query_blank_and_uncertain_values_are_empty_for_every_operator(
     blank_service: TableService, table_filter: TableFilter, blank_included: bool
 ) -> None:
-    result = blank_service.query(TableQuery(type="device", filters=(table_filter,)))
+    result = blank_service.query(TableQuery(type="sim_input", filters=(table_filter,)))
     found = {row.name for row in result.rows}
-    if table_filter.field == "status" and table_filter.op == "eq":
-        assert found == {"G-BL-001"}
+    if table_filter.field == "ensemble" and table_filter.op == "eq":
+        assert found == {"INP-261111-01"}
         return
     if blank_included:
-        assert {"G-BL-002", "G-BL-003"} <= found
+        assert {"INP-261111-02", "INP-261111-03"} <= found
     else:
-        assert not found & {"G-BL-002", "G-BL-003"}
+        assert not found & {"INP-261111-02", "INP-261111-03"}
 
 
 def test_query_blank_and_uncertain_values_sort_last_both_directions(
@@ -322,31 +521,32 @@ def test_query_blank_and_uncertain_values_sort_last_both_directions(
 ) -> None:
     for direction in ("asc", "desc"):
         result = blank_service.query(
-            TableQuery(type="device", sort=(TableSort("L", direction),))
+            TableQuery(type="sim_input", sort=(TableSort("temperature_K", direction),))
         )
         order = [row.name for row in result.rows]
         assert set(order[-len(BLANKS) :]) == BLANKS
-        assert order[:2] == (
-            ["G-JJ-003", "G-SQ-001"] if direction == "asc" else ["G-SQ-001", "G-JJ-003"]
-        )
+        filled = [row.values["temperature_K"] for row in result.rows[:3]]
+        assert filled == ([298, 298, 310] if direction == "asc" else [310, 298, 298])
 
 
 def test_query_uncertain_value_shows_uncertain_marker(
     blank_service: TableService,
 ) -> None:
-    result = blank_service.query(TableQuery(type="device", columns=("L", "status")))
+    result = blank_service.query(
+        TableQuery(type="sim_input", columns=("temperature_K", "ensemble"))
+    )
     rows = {row.name: row.values for row in result.rows}
-    assert rows["G-BL-002"] == {"L": UNCERTAIN, "status": UNCERTAIN}
-    assert rows["G-BL-001"] == {"L": None, "status": "bonded"}
-    assert rows["G-BL-003"] == {"L": None, "status": None}
+    assert rows["INP-261111-02"] == {"temperature_K": UNCERTAIN, "ensemble": UNCERTAIN}
+    assert rows["INP-261111-01"] == {"temperature_K": None, "ensemble": "NVT"}
+    assert rows["INP-261111-03"] == {"temperature_K": None, "ensemble": None}
 
 
 def test_query_uncertain_list_item_shows_marker_at_its_position(
     blank_service: TableService,
 ) -> None:
-    result = blank_service.query(TableQuery(type="device", columns=("notes",)))
+    result = blank_service.query(TableQuery(type="sim_input", columns=("notes",)))
     rows = {row.name: row.values for row in result.rows}
-    assert rows["G-BL-004"] == {"notes": ["checked", UNCERTAIN, None]}
+    assert rows["INP-261111-04"] == {"notes": ["checked", UNCERTAIN, None]}
 
 
 def test_query_uncertain_marker_still_filters_as_empty(
@@ -354,13 +554,13 @@ def test_query_uncertain_marker_still_filters_as_empty(
 ) -> None:
     result = blank_service.query(
         TableQuery(
-            type="device",
-            columns=("L",),
-            filters=(TableFilter("L", "exists", False),),
+            type="sim_input",
+            columns=("temperature_K",),
+            filters=(TableFilter("temperature_K", "exists", False),),
         )
     )
     rows = {row.name: row.values for row in result.rows}
-    assert rows["G-BL-002"] == {"L": UNCERTAIN}
+    assert rows["INP-261111-02"] == {"temperature_K": UNCERTAIN}
 
 
 def test_query_uncertain_marker_sorts_last_both_directions(
@@ -368,22 +568,26 @@ def test_query_uncertain_marker_sorts_last_both_directions(
 ) -> None:
     for direction in ("asc", "desc"):
         result = blank_service.query(
-            TableQuery(type="device", columns=("L",), sort=(TableSort("L", direction),))
+            TableQuery(
+                type="sim_input",
+                columns=("temperature_K",),
+                sort=(TableSort("temperature_K", direction),),
+            )
         )
-        values = [row.values["L"] for row in result.rows]
-        assert values[:2] in ([350, 600], [600, 350])
-        assert UNCERTAIN in values[2:]
+        values = [row.values["temperature_K"] for row in result.rows]
+        assert sorted(values[:3]) == [298, 298, 310]
+        assert UNCERTAIN in values[3:]
 
 
 def test_sql_preset_keeps_uncertain_value_null(blank_service: TableService) -> None:
     result = blank_service.run(
         sql_preset(
             "SELECT n.name, p.text FROM notes n JOIN props p ON p.note_id = n.note_id"
-            " WHERE n.name = 'G-BL-002' AND p.key = 'L'"
+            " WHERE n.name = 'INP-261111-02' AND p.key = 'temperature_K'"
         ),
         {},
     )
-    assert result["rows"] == [["G-BL-002", None]]
+    assert result["rows"] == [["INP-261111-02", None]]
 
 
 # --- presets: the built-in profiles ---------------------------------------------
@@ -403,7 +607,7 @@ BUILTIN_PRESETS = _builtin_cases()
 
 
 def test_builtin_profiles_declare_presets() -> None:
-    assert len(BUILTIN_PRESETS) == 16
+    assert len(BUILTIN_PRESETS) == 4
 
 
 @pytest.mark.parametrize(("profile_id", "preset_id"), BUILTIN_PRESETS)
@@ -433,124 +637,133 @@ def test_every_builtin_preset_runs_and_returns_preset_result_shape(
                 assert cell is None or set(cell) == {"name", "path"}
 
 
-def test_top_icrn_short_ranks_g_jj_003_first(device: TableService) -> None:
-    result = device.run_preset("top_icrn_short", {})
-    assert [c["key"] for c in result["columns"]] == [
-        "device",
-        "L_nm",
-        "IcRn_max_uV",
-        "runs",
-    ]
+def test_sql_preset_ranks_system_of_processed_run_first(sim: TableService) -> None:
+    result = sim.run(RUN_RANK, {})
+    assert [c["key"] for c in result["columns"]] == ["system", "rg_max_nm", "runs"]
     first = result["rows"][0]
-    assert first[0] == {"name": "G-JJ-003", "path": DEVICE_JJ}
-    assert first[1] == 350
-    assert first[2] == pytest.approx(144.7793152051884)
+    assert first[0] == {"name": "SYS-001", "path": SYSTEM_1}
+    assert first[1] == pytest.approx(RUN_1_RG_MEAN)
+    assert first[2] == 1
     assert result["columns"][0]["note"] is True
     assert result["view"] == {"type": "table"}
 
 
-def test_flake_usage_lineage_preset_returns_seed_notes(device: TableService) -> None:
-    result = device.run_preset("flake_usage", {"flake": "hBN-F12"})
-    assert result["root"] == "12_Flakes/hBN-F12.md"
+def test_system_lineage_preset_returns_seed_notes(sim: TableService) -> None:
+    result = sim.run_preset("system_lineage", {"system": "SYS-001"})
+    assert result["root"] == SYSTEM_1
     assert {node["path"] for node in result["graph"]["nodes"]} == {
-        "12_Flakes/hBN-F12.md",
-        "13_Stacks/STK-A.md",
-        DEVICE_JJ,
-        DEVICE_SQ,
+        SYSTEM_1,
+        INPUT_1,
+        RUN_1,
+        ANALYSIS,
     }
 
 
-def test_fraunhofer_backlinks_preset_returns_seed_run(device: TableService) -> None:
-    result = device.run_preset("term_backlink_runs", {"term": "Fraunhofer pattern"})
+def test_lineage_preset_include_types_leaves_other_types_out(sim: TableService) -> None:
+    result = sim.run(RUN_LINEAGE, {"system": "SYS-001"})
+    assert {node["path"] for node in result["graph"]["nodes"]} == {
+        SYSTEM_1,
+        INPUT_1,
+        RUN_1,
+    }
+
+
+def test_backlinks_preset_returns_seed_run_linking_term(sim: TableService) -> None:
+    result = sim.run(TERM_RUNS, {"term": "RMSD"})
     assert [c["key"] for c in result["columns"]] == [
         "note",
         "type",
         "link",
-        "device",
+        "input",
         "kind",
         "date",
     ]
     assert result["rows"] == [
         [
-            {
-                "name": "2026-10-26 R02 G-JJ-003 Fraunhofer",
-                "path": "22_Runs/2026-10-26 R02 G-JJ-003 Fraunhofer.md",
-            },
-            "run",
+            {"name": "SIM-261112-01", "path": RUN_1},
+            "sim_run",
             "body",
-            "[[G-JJ-003]]",
-            "Fraunhofer",
-            "2026-10-26",
+            "[[INP-261110-01]]",
+            "md",
+            "2026-11-12",
         ]
     ]
     assert result["view"] is None
 
 
-def test_note_param_accepts_a_vault_path(device: TableService) -> None:
-    result = device.run_preset("flake_usage", {"flake": "12_Flakes/hBN-F12.md"})
-    assert result["root"] == "12_Flakes/hBN-F12.md"
+def test_note_param_accepts_a_vault_path(sim: TableService) -> None:
+    result = sim.run_preset("system_lineage", {"system": SYSTEM_1})
+    assert result["root"] == SYSTEM_1
 
 
-def test_death_causes_groups_dead_devices_for_bar_view(device: TableService) -> None:
-    result = device.run_preset("death_causes", {})
-    assert result["view"] == {"type": "bar", "x": "death_cause", "y": "devices"}
-    assert result["rows"] == [["와이어 재본딩 중 정전기 방전으로 게이트 누설", 1]]
+def test_table_preset_where_and_count_group_for_bar_view(sim: TableService) -> None:
+    result = sim.run(PROCESSED_QUALITY, {})
+    assert result["view"] == {"type": "bar", "x": "quality", "y": "runs"}
+    assert result["rows"] == [["ok", 1]]
     assert result["columns"][1] == {
-        "key": "devices",
-        "label": "devices",
+        "key": "runs",
+        "label": "runs",
         "type": "number",
         "note": False,
     }
 
 
-def test_yield_presets_count_stacks(device: TableService) -> None:
-    thickness = device.run_preset("yield_by_hbn_thickness", {})
-    assert thickness["rows"] == [[15, 1, 1, 100.0], [25, 1, 0, 0.0]]
-    protocol = device.run_preset("yield_by_protocol", {})
-    assert protocol["rows"][0][0] == {
-        "name": "PRT-stack-v2",
-        "path": "11_Protocols/PRT-stack-v2.md",
-    }
-    assert protocol["rows"][0][3:] == [2, 1, 50.0]
-
-
 def test_table_preset_columns_render_names_and_links_as_note_cells(
-    seeded_indexer: Indexer, registries: dict[str, ProfileRegistry]
+    sim: TableService,
 ) -> None:
-    service = service_for(seeded_indexer, registries["evidence-lab"])
-    result = service.run_preset("pending_analysis", {})
+    result = sim.run_preset("pending_runs", {})
     keys = [column["key"] for column in result["columns"]]
-    assert keys == ["name", "technique", "sample", "date", "raw_path"]
+    assert keys == ["name", "kind", "input", "date", "data_path"]
     notes = {c["key"]: c["note"] for c in result["columns"]}
-    assert notes["name"] and notes["sample"] and not notes["technique"]
-    dates = [row[3] for row in result["rows"]]
-    assert dates == sorted(dates, reverse=True)
-    sample = result["rows"][0][2]
-    assert sample["path"] is not None and sample["path"].startswith("10_Samples/")
+    assert notes["name"] and notes["input"] and not notes["kind"]
+    assert names(result["rows"]) == ["SIM-261112-02"]
+    run_input = result["rows"][0][2]
+    assert run_input == {"name": "INP-261110-02", "path": INPUT_2}
 
 
-def test_group_by_avg_aggregate(
-    seeded_indexer: Indexer, registries: dict[str, ProfileRegistry]
-) -> None:
-    service = service_for(seeded_indexer, registries["computational-sim"])
-    result = service.run_preset("walltime_by_host", {})
-    assert result["rows"] == [["cluster-a", 3.2], ["cluster-b", 2.7]]
+def test_group_by_avg_aggregate(sim: TableService) -> None:
+    result = sim.run(RG_BY_DATA_PATH, {})
+    assert result["rows"] == [
+        ["apoe-fh/c36_clust5_4.csv", pytest.approx(RUN_1_RG_MEAN)],
+        ["apoe-fh/ff14sb_clust5_4.csv", None],
+    ]
 
 
 # --- presets: parameters --------------------------------------------------------
 
 
-def test_presets_list_has_preset_info_shape(device: TableService) -> None:
-    listing = device.presets()
-    assert listing["profile_id"] == "device-lineage-eln"
+def test_presets_list_has_preset_info_shape(sim: TableService) -> None:
+    listing = sim.presets()
+    assert listing["profile_id"] == BUILTIN_PROFILE_ID
     items = {item["id"]: item for item in listing["items"]}
-    top = items["top_icrn_short"]
-    assert top["kind"] == "sql"
-    assert top["title"] == {
-        "ko": "짧은 소자의 IcRn 상위",
-        "en": "Top IcRn of short devices",
+    lineage = items["system_lineage"]
+    assert lineage["kind"] == "lineage"
+    assert lineage["title"] == {"ko": "계 계보", "en": "System lineage"}
+    assert lineage["params"] == [
+        {
+            "name": "system",
+            "label": {"ko": "계", "en": "System"},
+            "type": "note",
+            "default": None,
+            "required": True,
+            "values": None,
+            "note_types": ["system"],
+            "min": None,
+            "max": None,
+        }
+    ]
+    assert lineage["view"] is None
+    assert items["quality_overview"]["description"] is None
+
+
+def test_preset_info_lists_integer_param_with_min_and_default() -> None:
+    info = preset_info(RUN_RANK)
+    assert info["kind"] == "sql"
+    assert info["title"] == {
+        "ko": "회전 반경 상위 계",
+        "en": "Top systems by radius of gyration",
     }
-    assert top["params"][1] == {
+    assert info["params"][1] == {  # type: ignore[index]
         "name": "top_n",
         "label": {"ko": "상위 개수", "en": "Top N"},
         "type": "integer",
@@ -561,68 +774,67 @@ def test_presets_list_has_preset_info_shape(device: TableService) -> None:
         "min": 1,
         "max": None,
     }
-    assert items["flake_usage"]["view"] is None
-    assert items["death_causes"]["description"] is None
 
 
 @pytest.mark.parametrize(
     ("preset_id", "params", "param"),
     [
-        ("top_icrn_short", {"top_n": 0}, "top_n"),  # below min
-        ("top_icrn_short", {"top_n": 2.5}, "top_n"),  # not an integer
-        ("top_icrn_short", {"max_L": "big"}, "max_L"),  # not a number
-        ("top_icrn_short", {"other": 1}, "other"),  # not declared
-        ("flake_usage", {}, "flake"),  # required, no default
-        ("flake_usage", {"flake": "no-such-note"}, "flake"),  # unresolved
-        ("flake_usage", {"flake": "G-JJ-003"}, "flake"),  # wrong note type
-        ("yield_by_hbn_thickness", {"material": 5}, "material"),  # not text
+        ("rg_rank", {"top_n": 0}, "top_n"),  # below min
+        ("rg_rank", {"top_n": 2.5}, "top_n"),  # not an integer
+        ("rg_rank", {"max_rg": "big"}, "max_rg"),  # not a number
+        ("rg_rank", {"other": 1}, "other"),  # not declared
+        ("system_lineage", {}, "system"),  # required, no default
+        ("system_lineage", {"system": "no-such-note"}, "system"),  # unresolved
+        ("system_lineage", {"system": "SIM-261112-01"}, "system"),  # wrong note type
+        ("force_field_systems", {"force_field": 5}, "force_field"),  # not text
     ],
 )
 def test_bad_parameter_raises_param_invalid_naming_it(
-    device: TableService, preset_id: str, params: dict[str, object], param: str
+    sim: TableService, preset_id: str, params: dict[str, object], param: str
 ) -> None:
     with pytest.raises(ParamInvalidError) as caught:
-        device.run_preset(preset_id, params)
+        run_named(sim, preset_id, params)
     assert caught.value.details == {"param": param}
 
 
 @pytest.mark.parametrize(
     ("params", "param"),
     [
-        ({"max_L": 10**400}, "max_L"),  # no float holds it
-        ({"max_L": -(10**5000)}, "max_L"),  # past Python's int-to-text limit
+        ({"max_rg": 10**400}, "max_rg"),  # no float holds it
+        ({"max_rg": -(10**5000)}, "max_rg"),  # past Python's int-to-text limit
         ({"top_n": 2**63}, "top_n"),  # past SQLite's 64-bit integers
     ],
     ids=["e400", "e5000", "int64"],
 )
 def test_run_preset_huge_integer_param_is_param_invalid(
-    device: TableService, params: dict[str, object], param: str
+    sim: TableService, params: dict[str, object], param: str
 ) -> None:
     with pytest.raises(ParamInvalidError) as caught:
-        device.run_preset("top_icrn_short", params)
+        sim.run(RUN_RANK, params)  # type: ignore[arg-type]
     assert caught.value.details == {"param": param}
 
 
 def test_run_preset_large_integer_number_param_is_bound_as_float(
-    device: TableService,
+    sim: TableService,
 ) -> None:
-    huge = device.run_preset("top_icrn_short", {"max_L": 10**30})
-    large = device.run_preset("top_icrn_short", {"max_L": 1e30})
+    huge = sim.run(RUN_RANK, {"max_rg": 10**30})
+    large = sim.run(RUN_RANK, {"max_rg": 1e30})
     assert huge["rows"] == large["rows"]
-    assert [row[0]["name"] for row in huge["rows"]] == ["G-JJ-003"]
+    assert [row[0]["name"] for row in huge["rows"]] == ["SYS-001"]
 
 
-def test_unknown_preset_raises_preset_not_found(device: TableService) -> None:
+def test_unknown_preset_raises_preset_not_found(sim: TableService) -> None:
     with pytest.raises(PresetNotFoundError) as caught:
-        device.run_preset("nope", {})
+        sim.run_preset("nope", {})
     assert caught.value.code == "preset_not_found"
 
 
-def test_sql_parameters_are_bound_never_interpolated(device: TableService) -> None:
-    hostile = "hBN' OR '1'='1"
-    result = device.run_preset("yield_by_hbn_thickness", {"material": hostile})
+def test_sql_parameters_are_bound_never_interpolated(sim: TableService) -> None:
+    hostile = "CHARMM36m' OR '1'='1"
+    assert sim.run(FORCE_FIELD_SYSTEMS, {})["rows"] == [["SYS-001"]]
+    result = sim.run(FORCE_FIELD_SYSTEMS, {"force_field": hostile})
     assert result["rows"] == []
-    echoed = device.run(
+    echoed = sim.run(
         sql_preset(
             "SELECT :material AS material",
             params=[{"name": "material", "type": "text"}],
@@ -632,13 +844,13 @@ def test_sql_parameters_are_bound_never_interpolated(device: TableService) -> No
     assert echoed["rows"] == [[hostile + " -- :other"]]
 
 
-def test_note_parameter_binds_note_id(device: TableService) -> None:
+def test_note_parameter_binds_note_id(sim: TableService) -> None:
     preset = sql_preset(
-        "SELECT name FROM notes WHERE note_id = :device",
-        params=[{"name": "device", "type": "note", "note_types": ["device"]}],
+        "SELECT name FROM notes WHERE note_id = :system",
+        params=[{"name": "system", "type": "note", "note_types": ["system"]}],
     )
-    result = device.run(preset, {"device": "G-SQ-001"})
-    assert result["rows"] == [["G-SQ-001"]]
+    result = sim.run(preset, {"system": "SYS-002"})
+    assert result["rows"] == [["SYS-002"]]
 
 
 # --- presets: the SQL guarantees ------------------------------------------------
@@ -657,15 +869,15 @@ def test_note_parameter_binds_note_id(device: TableService) -> None:
     ],
 )
 def test_sql_preset_cannot_write_or_read_outside_the_views(
-    device: TableService, seeded_indexer: Indexer, sql: str
+    sim: TableService, seeded_indexer: Indexer, sql: str
 ) -> None:
     with pytest.raises(PresetQueryError):
-        device.run(sql_preset(sql), {})
-    assert device.query(TableQuery(type="device")).total == 2
+        sim.run(sql_preset(sql), {})
+    assert sim.query(TableQuery(type="sim_run")).total == 2
 
 
-def test_sql_preset_stops_at_row_limit(device: TableService) -> None:
-    result = device.run(
+def test_sql_preset_stops_at_row_limit(sim: TableService) -> None:
+    result = sim.run(
         sql_preset(
             "WITH RECURSIVE r(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM r"
             " WHERE n < 6000) SELECT n FROM r"
@@ -680,7 +892,7 @@ def test_sql_preset_stops_at_row_limit(device: TableService) -> None:
 
 
 def test_sql_preset_stops_at_time_limit(
-    device: TableService, frozen_clock: FrozenClock
+    sim: TableService, frozen_clock: FrozenClock
 ) -> None:
     start = frozen_clock.now
 
@@ -691,7 +903,7 @@ def test_sql_preset_stops_at_time_limit(
     clock.set_clock(ticking)
     try:
         with pytest.raises(QueryTimeoutError):
-            device.run(
+            sim.run(
                 sql_preset(
                     "WITH RECURSIVE r(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM r)"
                     " SELECT COUNT(*) FROM r"

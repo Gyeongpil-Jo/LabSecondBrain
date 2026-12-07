@@ -2,7 +2,7 @@ import { EditorView } from '@codemirror/view'
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { keys } from '@/api/keys'
 import type { NoteDoc } from '@/api/types'
-import { DEVICE_TEXT, SHA_A, SHA_B, SHA_C, noteDocFixture, saveResultFixture } from '@/components/editor/fixtures'
+import { SYSTEM_TEXT, SHA_A, SHA_B, SHA_C, noteDocFixture, saveResultFixture } from '@/components/editor/fixtures'
 import { initialEditorMode, MarkdownEditor, modeShowingPreview } from '@/components/editor/MarkdownEditor'
 import { createTestQueryClient, renderWithProviders, seedShell } from '@/components/shell/testing'
 import { envelope, json, mockApi, type Routes } from '@/test/api'
@@ -12,7 +12,7 @@ vi.mock('@/components/markdown/MarkdownPreview', () => ({
   default: ({ source }: { source: string }) => <div data-testid="preview">{source}</div>,
 }))
 
-const PATH = 'Devices/G-JJ-003.md'
+const PATH = '17_Systems/SYS-002.md'
 
 /** `details` of PUT /api/notes/file's 409 write_conflict (05 1.3). */
 function conflictDetails(text: string) {
@@ -31,7 +31,7 @@ async function setup(routes: Routes = {}, doc: NoteDoc = noteDocFixture()) {
   const api = mockApi({
     'GET /api/notes/file': json(doc),
     'GET /api/notes/links': json({ outlinks: [], backlinks: [], truncated: false }),
-    'GET /api/profiles/:id': json({ id: 'device-lineage-eln', profile: null }),
+    'GET /api/profiles/:id': json({ id: 'computational-sim', profile: null }),
     ...routes,
   })
   const rendered = renderWithProviders(<MarkdownEditor path={PATH} />, { client, path: `/workspace?path=${PATH}` })
@@ -67,12 +67,12 @@ describe('MarkdownEditor', () => {
     const invalidate = vi.spyOn(client, 'invalidateQueries')
     type(view, 'one\n')
     // The note is read again after the save (properties); the server then has the saved version.
-    api.set({ 'GET /api/notes/file': json(noteDocFixture({ sha256: SHA_B, text: `${DEVICE_TEXT}one\n` })) })
+    api.set({ 'GET /api/notes/file': json(noteDocFixture({ sha256: SHA_B, text: `${SYSTEM_TEXT}one\n` })) })
     fireEvent.click(saveButton())
     expect(await screen.findByText('Saved')).toBeInTheDocument()
     const first = api.calls('PUT /api/notes/file')[0]
     expect(first?.headers.get('If-Match')).toBe(`"${SHA_A}"`)
-    expect(first?.body).toEqual({ text: `${DEVICE_TEXT}one\n` })
+    expect(first?.body).toEqual({ text: `${SYSTEM_TEXT}one\n` })
     expect(invalidate).toHaveBeenCalledWith({ queryKey: keys.links(PATH) })
 
     api.set({ 'PUT /api/notes/file': json(saveResultFixture({ sha256: SHA_C })) })
@@ -90,7 +90,7 @@ describe('MarkdownEditor', () => {
           expected_sha256: SHA_A,
           actual_sha256: SHA_B,
           actual_mtime: null,
-          current: { sha256: SHA_B, text: `${DEVICE_TEXT}disk line\n` },
+          current: { sha256: SHA_B, text: `${SYSTEM_TEXT}disk line\n` },
         },
       }),
     })
@@ -122,7 +122,7 @@ describe('MarkdownEditor', () => {
     await waitFor(() => expect(api.calls('PUT /api/notes/file')).toHaveLength(2))
     const resent = api.calls('PUT /api/notes/file')[1]
     expect(resent?.headers.get('If-Match')).toBe(`"${SHA_B}"`)
-    expect(resent?.body).toEqual({ text: `${DEVICE_TEXT}mine\n` })
+    expect(resent?.body).toEqual({ text: `${SYSTEM_TEXT}mine\n` })
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
   })
 
@@ -136,7 +136,7 @@ describe('MarkdownEditor', () => {
     fireEvent.click(saveButton())
     let dialog = await screen.findByRole('dialog', { name: 'The file changed on disk' })
     fireEvent.click(within(dialog).getByRole('button', { name: 'Merge by hand' }))
-    expect(view.state.doc.toString()).toBe(`${DEVICE_TEXT}mine\n`)
+    expect(view.state.doc.toString()).toBe(`${SYSTEM_TEXT}mine\n`)
     const beside = await screen.findByRole('complementary', { name: 'Comparison' })
     expect(beside).toHaveTextContent('disk text')
 
@@ -161,16 +161,16 @@ describe('MarkdownEditor', () => {
     const dialog = await screen.findByRole('dialog', { name: 'The file no longer exists' })
     fireEvent.click(within(dialog).getByRole('button', { name: 'Create it again at this path' }))
     await waitFor(() => expect(api.calls('POST /api/notes')).toHaveLength(1))
-    expect(api.last('POST /api/notes')?.body).toEqual({ path: PATH, text: `${DEVICE_TEXT}x\n` })
+    expect(api.last('POST /api/notes')?.body).toEqual({ path: PATH, text: `${SYSTEM_TEXT}x\n` })
   })
 
   it('test_external_change_reloads_clean_buffer_and_keeps_dirty_buffer', async () => {
     const { client, view } = await setup()
     // Clean buffer: the refetched note replaces the text.
     act(() => {
-      client.setQueryData(keys.noteFile(PATH), noteDocFixture({ sha256: SHA_B, text: `${DEVICE_TEXT}from disk\n` }))
+      client.setQueryData(keys.noteFile(PATH), noteDocFixture({ sha256: SHA_B, text: `${SYSTEM_TEXT}from disk\n` }))
     })
-    await waitFor(() => expect(view.state.doc.toString()).toBe(`${DEVICE_TEXT}from disk\n`))
+    await waitFor(() => expect(view.state.doc.toString()).toBe(`${SYSTEM_TEXT}from disk\n`))
     expect(screen.queryByText('The file changed on disk. Your unsaved text is kept.')).toBeNull()
 
     // Dirty buffer: the text stays and the banner offers the diff.
@@ -179,7 +179,7 @@ describe('MarkdownEditor', () => {
       client.setQueryData(keys.noteFile(PATH), noteDocFixture({ sha256: SHA_C, text: 'other disk text\n' }))
     })
     expect(await screen.findByText('The file changed on disk. Your unsaved text is kept.')).toBeInTheDocument()
-    expect(view.state.doc.toString()).toBe(`${DEVICE_TEXT}from disk\nmine\n`)
+    expect(view.state.doc.toString()).toBe(`${SYSTEM_TEXT}from disk\nmine\n`)
     fireEvent.click(screen.getByRole('button', { name: 'Show differences' }))
     const dialog = await screen.findByRole('dialog', { name: 'Changes on disk' })
     expect(within(dialog).getByText('other disk text')).toBeInTheDocument()
@@ -193,7 +193,7 @@ describe('MarkdownEditor', () => {
       await client.invalidateQueries({ queryKey: keys.noteFile(PATH) })
     })
     expect(await screen.findByText('The file was deleted or moved on disk. Your text is kept.')).toBeInTheDocument()
-    expect(view.state.doc.toString()).toBe(`${DEVICE_TEXT}mine\n`)
+    expect(view.state.doc.toString()).toBe(`${SYSTEM_TEXT}mine\n`)
   })
 
   it('test_properties_readonly_while_text_buffer_dirty', async () => {

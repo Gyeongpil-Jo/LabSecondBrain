@@ -29,8 +29,6 @@ from backend.tests.test_knowledge_linker import (
     CONTENT_B,
     IMPORT_PATH,
     KNOWLEDGE_PATH,
-    MAGIC_SLIDE,
-    RAMAN_SLIDE,
     SOURCE,
     SOURCE_SHA_B,
     add_candidate,
@@ -91,7 +89,14 @@ DETAIL_KEYS: Final = CANDIDATE_KEYS | {
     "target_excerpt",
     "target_sha256",
 }
-MAGIC_CONCEPT: Final = "50_Concepts/Magic angle.md"
+KAPPA_TITLE: Final = "Isothermal compressibility"
+KAPPA_CONCEPT: Final = f"50_Concepts/{KAPPA_TITLE}.md"
+KAPPA_SLIDE: Final = (
+    "Isothermal compressibility of the solvated complex exceeds that of real water."
+)
+RG_TITLE: Final = "Radius of gyration"
+RG_SLIDE: Final = "Radius of gyration shrinks slowly in both force-field runs."
+LINKED_SLIDE: Final = f"Compare with [[{KAPPA_TITLE}]] results."
 
 
 # --- fixtures and helpers -----------------------------------------------------------
@@ -155,14 +160,12 @@ def test_list_defaults_to_pending_and_counts_invalidated_apart(
     client: ApiTestClient,
 ) -> None:
     ctx = ctx_of(client)
-    write_deck(ctx, [MAGIC_SLIDE, RAMAN_SLIDE])
-    pending = add_candidate(
-        ctx, candidate(2, RAMAN_SLIDE, "Raman 2D band", text=RAMAN_SLIDE)
-    )
-    stale = add_candidate(ctx, candidate(1, MAGIC_SLIDE, "Magic angle", text="old"))
+    write_deck(ctx, [KAPPA_SLIDE, RG_SLIDE])
+    pending = add_candidate(ctx, candidate(2, RG_SLIDE, RG_TITLE, text=RG_SLIDE))
+    stale = add_candidate(ctx, candidate(1, KAPPA_SLIDE, KAPPA_TITLE, text="old"))
     approved = add_candidate(
         ctx,
-        candidate(1, "twisted bilayer graphene", "Raman 2D band"),
+        candidate(1, "solvated complex", RG_TITLE, text=KAPPA_SLIDE),
         decision="approved",
     )
     sync_all(client)
@@ -194,15 +197,15 @@ def test_list_filters_by_q_and_method_and_sorts_by_confidence(
     client: ApiTestClient,
 ) -> None:
     ctx = ctx_of(client)
-    write_deck(ctx, [MAGIC_SLIDE, RAMAN_SLIDE])
-    low = add_candidate(
-        ctx, candidate(2, RAMAN_SLIDE, "Raman 2D band", text=RAMAN_SLIDE)
-    )
-    high_record = candidate(1, MAGIC_SLIDE, "Magic angle")
+    write_deck(ctx, [KAPPA_SLIDE, RG_SLIDE])
+    low = add_candidate(ctx, candidate(2, RG_SLIDE, RG_TITLE, text=RG_SLIDE))
+    high_record = candidate(1, KAPPA_SLIDE, KAPPA_TITLE, text=KAPPA_SLIDE)
     high = add_candidate(ctx, dataclasses.replace(high_record, confidence=0.95))
 
     ordered = client.get(LIST, params=OWN_DECK).json()["items"]
-    found = client.get(LIST, params={**OWN_DECK, "q": "magic ANGLE"}).json()["items"]
+    found = client.get(
+        LIST, params={**OWN_DECK, "q": "isothermal COMPRESSIBILITY"}
+    ).json()["items"]
     none = client.get(LIST, params={**OWN_DECK, "link_method": "explicit_link"}).json()[
         "items"
     ]
@@ -213,9 +216,9 @@ def test_list_filters_by_q_and_method_and_sorts_by_confidence(
     assert none == []
     assert other_deck["total"] == 0
     assert ordered[0]["target"] == {
-        "name": "Magic angle",
-        "path": MAGIC_CONCEPT,
-        "title": "Magic angle",
+        "name": KAPPA_TITLE,
+        "path": KAPPA_CONCEPT,
+        "title": KAPPA_TITLE,
         "type": "concept",
     }
     assert ordered[0]["import_path"] == IMPORT_PATH
@@ -235,10 +238,10 @@ def test_detail_returns_nfc_slide_text_and_code_point_span(
     client: ApiTestClient,
 ) -> None:
     ctx = ctx_of(client)
-    slide = unicodedata.normalize("NFD", "🙂 그래핀 시료에서 평평한 띠가 보인다.")
+    slide = unicodedata.normalize("NFD", "🙂 복합체 상자의 압축률이 실험값보다 크다.")
     write_deck(ctx, [slide])
-    evidence = "평평한 띠가 보인다."
-    path = add_candidate(ctx, candidate(1, evidence, "Magic angle", text=slide))
+    evidence = "압축률이 실험값보다 크다."
+    path = add_candidate(ctx, candidate(1, evidence, KAPPA_TITLE, text=slide))
 
     response = client.get(DETAIL, params={"path": path})
 
@@ -249,15 +252,15 @@ def test_detail_returns_nfc_slide_text_and_code_point_span(
     assert detail["slide_text"] == text
     start = text.index(evidence)
     assert detail["evidence_span"] == [start, start + len(evidence)]
-    concept_body = parse_note(disk(ctx, MAGIC_CONCEPT)).body
+    concept_body = parse_note(disk(ctx, KAPPA_CONCEPT)).body
     assert detail["target_excerpt"] == concept_body[:1200]
-    assert detail["target_sha256"] == sha_of(ctx, MAGIC_CONCEPT)
+    assert detail["target_sha256"] == sha_of(ctx, KAPPA_CONCEPT)
 
 
 def test_detail_of_note_that_is_not_a_candidate_returns_422(
     client: ApiTestClient,
 ) -> None:
-    response = client.get(DETAIL, params={"path": MAGIC_CONCEPT})
+    response = client.get(DETAIL, params={"path": KAPPA_CONCEPT})
 
     assert response.status_code == 422
     assert code(response) == "validation_error"
@@ -270,10 +273,10 @@ def test_decide_approve_reject_approve_regenerates_knowledge_note(
     client: ApiTestClient,
 ) -> None:
     ctx = ctx_of(client)
-    write_deck(ctx, [MAGIC_SLIDE])
-    path = add_candidate(ctx, candidate(1, MAGIC_SLIDE, "Magic angle"))
+    write_deck(ctx, [KAPPA_SLIDE])
+    path = add_candidate(ctx, candidate(1, KAPPA_SLIDE, KAPPA_TITLE, text=KAPPA_SLIDE))
     name = path.rsplit("/", 1)[-1].removesuffix(".md")
-    linked = [(1, "Magic angle", "llm_inferred", name, False)]
+    linked = [(1, KAPPA_TITLE, "llm_inferred", name, False)]
 
     approved = decide(client, path, "approved")
     assert approved.status_code == 200
@@ -294,8 +297,8 @@ def test_decide_approve_reject_approve_regenerates_knowledge_note(
 
 def test_decide_patches_only_the_decision_line(client: ApiTestClient) -> None:
     ctx = ctx_of(client)
-    write_deck(ctx, [MAGIC_SLIDE])
-    path = add_candidate(ctx, candidate(1, MAGIC_SLIDE, "Magic angle"))
+    write_deck(ctx, [KAPPA_SLIDE])
+    path = add_candidate(ctx, candidate(1, KAPPA_SLIDE, KAPPA_TITLE, text=KAPPA_SLIDE))
     before = disk(ctx, path).splitlines()
 
     response = decide(client, path, "rejected")
@@ -310,8 +313,8 @@ def test_decide_patches_only_the_decision_line(client: ApiTestClient) -> None:
 
 def test_decide_without_if_match_returns_428(client: ApiTestClient) -> None:
     ctx = ctx_of(client)
-    write_deck(ctx, [MAGIC_SLIDE])
-    path = add_candidate(ctx, candidate(1, MAGIC_SLIDE, "Magic angle"))
+    write_deck(ctx, [KAPPA_SLIDE])
+    path = add_candidate(ctx, candidate(1, KAPPA_SLIDE, KAPPA_TITLE, text=KAPPA_SLIDE))
 
     response = client.post(DECIDE, json={"path": path, "decision": "approved"})
 
@@ -322,8 +325,8 @@ def test_decide_with_stale_if_match_returns_409_write_conflict(
     client: ApiTestClient,
 ) -> None:
     ctx = ctx_of(client)
-    write_deck(ctx, [MAGIC_SLIDE])
-    path = add_candidate(ctx, candidate(1, MAGIC_SLIDE, "Magic angle"))
+    write_deck(ctx, [KAPPA_SLIDE])
+    path = add_candidate(ctx, candidate(1, KAPPA_SLIDE, KAPPA_TITLE, text=KAPPA_SLIDE))
 
     response = client.post(
         DECIDE, json={"path": path, "decision": "approved"}, headers=etag(STALE_SHA)
@@ -338,8 +341,8 @@ def test_decide_approve_without_evidence_returns_409_but_reject_is_accepted(
     client: ApiTestClient,
 ) -> None:
     ctx = ctx_of(client)
-    write_deck(ctx, [MAGIC_SLIDE])
-    path = add_candidate(ctx, candidate(1, MAGIC_SLIDE, "Magic angle"))
+    write_deck(ctx, [KAPPA_SLIDE])
+    path = add_candidate(ctx, candidate(1, KAPPA_SLIDE, KAPPA_TITLE, text=KAPPA_SLIDE))
     write_deck(
         ctx,
         ["Entirely new words for this slide."],
@@ -363,16 +366,14 @@ def test_reimport_changing_slide_invalidates_its_pending_candidates(
     client: ApiTestClient,
 ) -> None:
     ctx = ctx_of(client)
-    write_deck(ctx, [MAGIC_SLIDE, RAMAN_SLIDE])
-    first = add_candidate(ctx, candidate(1, MAGIC_SLIDE, "Magic angle"))
-    second = add_candidate(
-        ctx, candidate(2, RAMAN_SLIDE, "Raman 2D band", text=RAMAN_SLIDE)
-    )
+    write_deck(ctx, [KAPPA_SLIDE, RG_SLIDE])
+    first = add_candidate(ctx, candidate(1, KAPPA_SLIDE, KAPPA_TITLE, text=KAPPA_SLIDE))
+    second = add_candidate(ctx, candidate(2, RG_SLIDE, RG_TITLE, text=RG_SLIDE))
     sync_all(client)
 
     write_deck(
         ctx,
-        ["A new first slide.", RAMAN_SLIDE],
+        ["A new first slide.", RG_SLIDE],
         content_hash=CONTENT_B,
         source_sha=SOURCE_SHA_B,
     )
@@ -390,7 +391,7 @@ def test_reimport_changing_slide_invalidates_its_pending_candidates(
 def test_suggest_without_claude_returns_409_and_queues_nothing(
     client: ApiTestClient,
 ) -> None:
-    write_deck(ctx_of(client), [MAGIC_SLIDE])
+    write_deck(ctx_of(client), [KAPPA_SLIDE])
 
     response = client.post(SUGGEST, json={"source_path": SOURCE})
 
@@ -411,7 +412,7 @@ def test_suggest_without_supervisor_returns_503_workers_unavailable(
     app = create_app(app_settings, service_installers=[knowledge_linker.install])
     with open_api_client(app) as api:
         assert api.ctx.wait_index_ready(INDEX_READY_TIMEOUT_S)
-        write_deck(api.ctx, [MAGIC_SLIDE])
+        write_deck(api.ctx, [KAPPA_SLIDE])
         enable_claude(api.ctx, FakeClaudeTransport([]))
 
         response = api.post(SUGGEST, json={"source_path": SOURCE})
@@ -424,9 +425,9 @@ def test_suggest_queues_track_b_that_writes_pending_candidate(
     client: ApiTestClient,
 ) -> None:
     ctx = ctx_of(client)
-    write_deck(ctx, [MAGIC_SLIDE])
+    write_deck(ctx, [KAPPA_SLIDE])
     enable_claude(
-        ctx, FakeClaudeTransport([answer((1, MAGIC_SLIDE, "Magic angle", 0.8))])
+        ctx, FakeClaudeTransport([answer((1, KAPPA_SLIDE, KAPPA_TITLE, 0.8))])
     )
 
     response = client.post(SUGGEST, json={"source_path": SOURCE})
@@ -449,10 +450,10 @@ def test_unlink_writes_rejected_candidate_and_sync_drops_link(
     client: ApiTestClient,
 ) -> None:
     ctx = ctx_of(client)
-    write_deck(ctx, ["Compare with [[Magic angle]] results."])
+    write_deck(ctx, [LINKED_SLIDE])
     sync_all(client)
     assert len(entries(ctx)) == 1
-    body = {"import_path": IMPORT_PATH, "slide_number": 1, "target_note": MAGIC_CONCEPT}
+    body = {"import_path": IMPORT_PATH, "slide_number": 1, "target_note": KAPPA_CONCEPT}
 
     response = client.post(UNLINK, json=body)
 
@@ -474,14 +475,14 @@ def test_unlink_writes_rejected_candidate_and_sync_drops_link(
     reapproved = decide(client, created["path"], "approved")
     finish(client, reapproved.json()["sync"])
     name = created["path"].rsplit("/", 1)[-1].removesuffix(".md")
-    assert entries(ctx) == [(1, "Magic angle", "explicit_link", name, False)]
+    assert entries(ctx) == [(1, KAPPA_TITLE, "explicit_link", name, False)]
 
 
 def test_unlink_of_unknown_deck_returns_404(client: ApiTestClient) -> None:
     body = {
         "import_path": "30_Analysis/PPT_Imports/none.import.md",
         "slide_number": 1,
-        "target_note": "Magic angle",
+        "target_note": KAPPA_TITLE,
     }
 
     response = client.post(UNLINK, json=body)
@@ -494,10 +495,10 @@ def test_unlink_when_candidate_name_exists_returns_409_note_exists(
     client: ApiTestClient,
 ) -> None:
     ctx = ctx_of(client)
-    slide = "Compare with [[Magic angle]] results."
+    slide = LINKED_SLIDE
     write_deck(ctx, [slide])
-    existing = add_candidate(ctx, candidate(1, slide, "Magic angle", text=slide))
-    body = {"import_path": IMPORT_PATH, "slide_number": 1, "target_note": "Magic angle"}
+    existing = add_candidate(ctx, candidate(1, slide, KAPPA_TITLE, text=slide))
+    body = {"import_path": IMPORT_PATH, "slide_number": 1, "target_note": KAPPA_TITLE}
 
     response = client.post(UNLINK, json=body)
 
@@ -508,11 +509,10 @@ def test_unlink_when_candidate_name_exists_returns_409_note_exists(
 
 # --- worker-level errors never answer 500 -------------------------------------------
 
-LINKED_SLIDE: Final = "Compare with [[Magic angle]] results."
 UNLINK_BODY: Final = {
     "import_path": IMPORT_PATH,
     "slide_number": 1,
-    "target_note": "Magic angle",
+    "target_note": KAPPA_TITLE,
 }
 REVIEW_ROLE: Final = "ppt_review"
 
@@ -560,7 +560,7 @@ def test_unlink_without_review_folder_role_returns_422_param_invalid(
         (RoleFolderMissingError(REVIEW_ROLE), 422, "param_invalid"),
         (JobFailedError("index_not_ready", "not ready"), 503, "index_not_ready"),
         (DeckNotFoundError(IMPORT_PATH), 404, "deck_not_found"),
-        (AutoLinkNotFoundError(1, "Magic angle"), 409, "auto_link_not_found"),
+        (AutoLinkNotFoundError(1, KAPPA_TITLE), 409, "auto_link_not_found"),
     ],
 )
 def test_unlink_linker_job_failure_returns_its_envelope(
@@ -610,8 +610,8 @@ def test_detail_and_decide_of_unreadable_candidate_return_422(
     client: ApiTestClient, unreadable: list[Path]
 ) -> None:
     ctx = ctx_of(client)
-    write_deck(ctx, [MAGIC_SLIDE])
-    path = add_candidate(ctx, candidate(1, MAGIC_SLIDE, "Magic angle"))
+    write_deck(ctx, [KAPPA_SLIDE])
+    path = add_candidate(ctx, candidate(1, KAPPA_SLIDE, KAPPA_TITLE, text=KAPPA_SLIDE))
     sha = sha_of(ctx, path)
     make_unreadable(ctx, path, unreadable)
 
@@ -628,11 +628,11 @@ def test_list_with_unreadable_candidate_leaves_it_out(
     client: ApiTestClient, unreadable: list[Path]
 ) -> None:
     ctx = ctx_of(client)
-    write_deck(ctx, [MAGIC_SLIDE, RAMAN_SLIDE])
-    kept = add_candidate(
-        ctx, candidate(2, RAMAN_SLIDE, "Raman 2D band", text=RAMAN_SLIDE)
+    write_deck(ctx, [KAPPA_SLIDE, RG_SLIDE])
+    kept = add_candidate(ctx, candidate(2, RG_SLIDE, RG_TITLE, text=RG_SLIDE))
+    hidden = add_candidate(
+        ctx, candidate(1, KAPPA_SLIDE, KAPPA_TITLE, text=KAPPA_SLIDE)
     )
-    hidden = add_candidate(ctx, candidate(1, MAGIC_SLIDE, "Magic angle"))
     make_unreadable(ctx, hidden, unreadable)
 
     response = client.get(LIST, params=OWN_DECK)
@@ -645,9 +645,9 @@ def test_detail_of_unreadable_target_note_returns_200_without_excerpt(
     client: ApiTestClient, unreadable: list[Path]
 ) -> None:
     ctx = ctx_of(client)
-    write_deck(ctx, [MAGIC_SLIDE])
-    path = add_candidate(ctx, candidate(1, MAGIC_SLIDE, "Magic angle"))
-    make_unreadable(ctx, MAGIC_CONCEPT, unreadable)
+    write_deck(ctx, [KAPPA_SLIDE])
+    path = add_candidate(ctx, candidate(1, KAPPA_SLIDE, KAPPA_TITLE, text=KAPPA_SLIDE))
+    make_unreadable(ctx, KAPPA_CONCEPT, unreadable)
 
     response = client.get(DETAIL, params={"path": path})
 
@@ -657,8 +657,8 @@ def test_detail_of_unreadable_target_note_returns_200_without_excerpt(
 
 def test_detail_of_folder_returns_400_path_is_directory(client: ApiTestClient) -> None:
     ctx = ctx_of(client)
-    write_deck(ctx, [MAGIC_SLIDE])
-    path = add_candidate(ctx, candidate(1, MAGIC_SLIDE, "Magic angle"))
+    write_deck(ctx, [KAPPA_SLIDE])
+    path = add_candidate(ctx, candidate(1, KAPPA_SLIDE, KAPPA_TITLE, text=KAPPA_SLIDE))
     folder = path.rsplit("/", 1)[0]
 
     response = client.get(DETAIL, params={"path": folder})

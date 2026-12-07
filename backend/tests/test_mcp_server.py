@@ -68,17 +68,19 @@ from backend.tests.conftest import INDEX_READY_TIMEOUT_S
 
 PACKAGE_DIR: Final = REPO_ROOT / "backend" / "mcp_server"
 CANDIDATE_FOLDER: Final = "00_Inbox/PPT_연결검토"
-DECK: Final = "LabMeeting-261006"
+DECK: Final = "LabMeeting-261118"
 SHA_A: Final = "a" * 64
 SHA_B: Final = "b" * 64
 # The seed vault's own pending candidate (docs 07 6.3), confidence 0.8.
-SEED_CANDIDATE_TARGET: Final = "Magic angle"
-DEVICE_PATH: Final = "14_Devices/G-JJ-003.md"
-SAMPLE_PATH: Final = "10_Samples/S-261006-01.md"
-CLIP_PATH: Final = "40_Literature/@seo2025moire.import.md"
+SEED_CANDIDATE_TARGET: Final = "Isothermal compressibility"
+SYSTEM_PATH: Final = "17_Systems/SYS-001.md"
+IMPORT_PATH: Final = "40_Literature/@chernyaeva2023apoe.import.md"
+IMPORT_GENERATED_BY: Final = "api:templates.batch"
+MC_RUN_PATH: Final = "25_Sim_Runs/SIM-261113-01.md"
+"""A third run this module adds, of kind ``mc``, so a ``kind`` filter drops a row."""
 LONG_PATH: Final = "80_Ideas/Long idea.md"
 QUOTES_PATH: Final = "80_Ideas/Quotes.md"
-TEMPLATE_PATH: Final = "99_Templates/Device template.md"
+TEMPLATE_PATH: Final = "99_Templates/System template.md"
 LONG_BODY_CHARS: Final = 30_000
 QUOTES_BODY_CHARS: Final = 20_000
 BULK_TYPE: Final = "bulk_note"
@@ -146,9 +148,9 @@ def _candidate(
         decision=decision,
         link_method="llm_inferred",
         slide_number=slide_number,
-        evidence_sentence=f"Slide {slide_number} names {target} as the sample.",
+        evidence_sentence=f"Slide {slide_number} names {target} as the system.",
         target_note=target,
-        reason="The slide quotes the sample id.",
+        reason="The slide quotes the system id.",
         confidence=confidence,
         invalidated=invalidated,
         slide_hash=f"{slide_number:016x}",
@@ -159,10 +161,10 @@ def _candidate(
 
 
 CANDIDATES: Final = (
-    _candidate(2, "S-261006-01", confidence=0.6),
-    _candidate(3, "S-261006-02", confidence=0.9),
-    _candidate(4, "Raman-261006-01", invalidated=True),
-    _candidate(5, "G-JJ-003", decision="approved"),
+    _candidate(2, "SYS-001", confidence=0.6),
+    _candidate(3, "SYS-002", confidence=0.9),
+    _candidate(4, "SIM-261112-01", invalidated=True),
+    _candidate(6, "INP-261110-01", decision="approved"),
 )
 
 
@@ -180,7 +182,14 @@ def _add_test_files(vault: Path) -> None:
             f"{CANDIDATE_FOLDER}/{name}.md",
             serialise_candidate(record, deck_name=DECK),
         )
-    _write(vault, TEMPLATE_PATH, "---\ntype: device\n---\n# Template\n")
+    _write(vault, TEMPLATE_PATH, "---\ntype: system\n---\n# Template\n")
+    _write(
+        vault,
+        MC_RUN_PATH,
+        '---\ntype: sim_run\ninput: "[[INP-261110-01]]"\ndate: "2026-11-13"\n'
+        'kind: "mc"\ndata_path: "apoe-fh/practice.csv"\nstatus: "raw"\n---\n'
+        "# SIM-261113-01\n",
+    )
     _write(vault, ".obsidian/hidden.md", "# Hidden\n")
     _write(vault, ".trash/old.md", "# Trashed\n")
     _write(vault.parent, "outside.md", "# Outside the vault\n")
@@ -286,15 +295,19 @@ async def test_server_instructions_mark_content_as_untrusted() -> None:
 
 
 @pytest.mark.anyio
-async def test_search_notes_finds_web_clip_with_generated_by(client: Client) -> None:
-    data = _data(await client.call_tool("search_notes", {"query": "Moiré, magic"}))
+async def test_search_notes_finds_generated_import_with_generated_by(
+    client: Client,
+) -> None:
+    data = _data(
+        await client.call_tool("search_notes", {"query": "apoE4, complement factor"})
+    )
 
     results = data["results"]
     assert isinstance(results, list)
-    clip = next(item for item in results if item["path"] == CLIP_PATH)
-    assert clip["generated_by"] == "worker:web_clipper"
-    assert clip["type"] == "literature_import"
-    assert clip["title"].startswith("Moiré renormalization")
+    imported = next(item for item in results if item["path"] == IMPORT_PATH)
+    assert imported["generated_by"] == IMPORT_GENERATED_BY
+    assert imported["type"] == "literature_import"
+    assert imported["title"].startswith("Reduced binding of apoE4")
     assert all(len(item["snippet"]) <= SNIPPET_MAX_CHARS for item in results)
     assert data["total"] >= len(results)
 
@@ -303,25 +316,25 @@ async def test_search_notes_finds_web_clip_with_generated_by(client: Client) -> 
 async def test_search_notes_with_type_returns_only_that_type(client: Client) -> None:
     data = _data(
         await client.call_tool(
-            "search_notes", {"query": "Raman", "type": "measurement", "limit": 2}
+            "search_notes", {"query": "앙상블", "type": "concept", "limit": 2}
         )
     )
 
     results = data["results"]
     assert isinstance(results, list)
     assert len(results) == 2
-    assert {item["type"] for item in results} == {"measurement"}
+    assert {item["type"] for item in results} == {"concept"}
     assert data["total"] > len(results)
 
 
 @pytest.mark.anyio
 async def test_search_notes_unknown_type_returns_tool_error(client: Client) -> None:
     message = _error(
-        await client.call_tool("search_notes", {"query": "Raman", "type": "nope"})
+        await client.call_tool("search_notes", {"query": "RMSD", "type": "nope"})
     )
 
     assert "Unknown type 'nope'" in message
-    assert "measurement" in message
+    assert "sim_run" in message
 
 
 @pytest.mark.anyio
@@ -330,8 +343,8 @@ async def test_search_notes_unknown_type_returns_tool_error(client: Client) -> N
     [
         {"query": ""},
         {"query": "x" * 201},
-        {"query": "Raman", "limit": 0},
-        {"query": "Raman", "limit": 51},
+        {"query": "RMSD", "limit": 0},
+        {"query": "RMSD", "limit": 51},
     ],
 )
 async def test_search_notes_out_of_range_arguments_return_tool_error(
@@ -343,9 +356,9 @@ async def test_search_notes_out_of_range_arguments_return_tool_error(
 
 
 def test_search_terms_split_at_punctuation_and_drop_short_terms() -> None:
-    query = "ＲＡＭＡＮ, 2D-band; a [[STK-A]] raman 그래핀"
+    query = "ＲＭＳＤ, 2D-band; a [[SYS-A]] rmsd 회전반경"
 
-    assert search_terms(query) == ["raman", "2d", "band", "stk", "그래핀"]
+    assert search_terms(query) == ["rmsd", "2d", "band", "sys", "회전반경"]
 
 
 def test_search_terms_keep_at_most_twelve_terms() -> None:
@@ -355,9 +368,9 @@ def test_search_terms_keep_at_most_twelve_terms() -> None:
 
 
 def test_plain_snippet_drops_highlight_marks_and_caps_length() -> None:
-    snippet = plain_snippet("Raman " + "x" * 400)
+    snippet = plain_snippet("RMSD " + "x" * 400)
 
-    assert snippet.startswith("Raman ")
+    assert snippet.startswith("RMSD ")
     assert "" not in snippet and "" not in snippet
     assert len(snippet) == SNIPPET_MAX_CHARS
 
@@ -367,41 +380,43 @@ def test_plain_snippet_drops_highlight_marks_and_caps_length() -> None:
 
 @pytest.mark.anyio
 async def test_read_note_returns_properties_body_and_links(client: Client) -> None:
-    data = _data(await client.call_tool("read_note", {"path": DEVICE_PATH}))
+    data = _data(await client.call_tool("read_note", {"path": SYSTEM_PATH}))
 
-    assert data["path"] == DEVICE_PATH
-    assert data["name"] == "G-JJ-003"
-    assert data["type"] == "device"
+    assert data["path"] == SYSTEM_PATH
+    assert data["name"] == "SYS-001"
+    assert data["type"] == "system"
     assert data["generated_by"] is None
     properties = data["properties"]
     assert isinstance(properties, dict)
-    assert properties["stack"] == "[[STK-A]]"
-    assert properties["L"] == 350
+    assert properties["codebase"] == "[[CODE-gromacs]]"
+    assert properties["n_atoms"] == 170210
     body = data["body"]
     assert isinstance(body, str)
-    assert body.startswith("# G-JJ-003")
+    assert body.startswith("# SYS-001")
     assert "---" not in body.splitlines()[0]
     assert data["body_total_chars"] == len(body)
     assert data["next_offset"] is None
     outlinks = data["outlinks"]
     assert isinstance(outlinks, list)
     assert {
-        "name": "STK-A",
-        "path": "13_Stacks/STK-A.md",
-        "field": "stack",
+        "name": "CODE-gromacs",
+        "path": "15_Codebases/CODE-gromacs.md",
+        "field": "codebase",
         "kind": "property",
     } in outlinks
     backlinks = data["backlinks"]
     assert isinstance(backlinks, list)
-    assert any(item["field"] == "devices" for item in backlinks)
+    assert any(item["field"] == "system" for item in backlinks)
     assert data["links_truncated"] is False
 
 
 @pytest.mark.anyio
-async def test_read_note_of_web_clip_reports_generated_by(client: Client) -> None:
-    data = _data(await client.call_tool("read_note", {"path": CLIP_PATH}))
+async def test_read_note_of_generated_import_reports_generated_by(
+    client: Client,
+) -> None:
+    data = _data(await client.call_tool("read_note", {"path": IMPORT_PATH}))
 
-    assert data["generated_by"] == "worker:web_clipper"
+    assert data["generated_by"] == IMPORT_GENERATED_BY
 
 
 @pytest.mark.anyio
@@ -436,8 +451,8 @@ async def test_read_note_pages_long_body_with_next_offset(client: Client) -> Non
         ".obsidian/hidden.md",
         ".trash/old.md",
         TEMPLATE_PATH,
-        "14_Devices/missing.md",
-        "90_Dashboards/Device lineage.canvas",
+        "17_Systems/missing.md",
+        "90_Dashboards/Simulation lineage.canvas",
     ],
 )
 async def test_read_note_outside_index_returns_tool_error(
@@ -452,9 +467,9 @@ async def test_read_note_outside_index_returns_tool_error(
 @pytest.mark.parametrize(
     "arguments",
     [
-        {"path": DEVICE_PATH, "max_chars": 999},
-        {"path": DEVICE_PATH, "max_chars": 20_001},
-        {"path": DEVICE_PATH, "offset": -1},
+        {"path": SYSTEM_PATH, "max_chars": 999},
+        {"path": SYSTEM_PATH, "max_chars": 20_001},
+        {"path": SYSTEM_PATH, "offset": -1},
         {"path": ""},
     ],
 )
@@ -490,24 +505,23 @@ async def test_query_table_filters_sorts_and_selects_columns(client: Client) -> 
         await client.call_tool(
             "query_table",
             {
-                "type": "measurement",
-                "filters": [{"field": "technique", "op": "eq", "value": "Raman"}],
-                "columns": ["meas_id", "status"],
-                "sort": [{"field": "meas_id", "direction": "desc"}],
+                "type": "sim_run",
+                "filters": [{"field": "kind", "op": "eq", "value": "md"}],
+                "columns": ["data_path", "status"],
+                "sort": [{"field": "data_path", "direction": "desc"}],
             },
         )
     )
 
-    assert data["columns"] == ["meas_id", "status"]
+    assert data["columns"] == ["data_path", "status"]
     rows = data["rows"]
     assert isinstance(rows, list)
-    assert [row["name"] for row in rows] == [
-        "Raman-261007-02",
-        "Raman-261007-01",
-        "Raman-261006-01",
-    ]
-    assert rows[0]["values"] == {"meas_id": "Raman-261007-02", "status": "raw"}
-    assert data["total"] == 3
+    assert [row["name"] for row in rows] == ["SIM-261112-02", "SIM-261112-01"]
+    assert rows[0]["values"] == {
+        "data_path": "apoe-fh/ff14sb_clust5_4.csv",
+        "status": "raw",
+    }
+    assert data["total"] == 2
     assert data["truncated"] is False
 
 
@@ -515,14 +529,14 @@ async def test_query_table_filters_sorts_and_selects_columns(client: Client) -> 
 async def test_query_table_pages_with_limit_and_offset(client: Client) -> None:
     data = _data(
         await client.call_tool(
-            "query_table", {"type": "measurement", "limit": 1, "offset": 1}
+            "query_table", {"type": "sim_run", "limit": 1, "offset": 1}
         )
     )
 
     rows = data["rows"]
     assert isinstance(rows, list)
     assert len(rows) == 1
-    assert data["total"] == 4
+    assert data["total"] == 3
     assert data["truncated"] is True
 
 
@@ -532,7 +546,7 @@ async def test_query_table_misfit_operator_returns_tool_error(client: Client) ->
         await client.call_tool(
             "query_table",
             {
-                "type": "measurement",
+                "type": "sim_run",
                 "filters": [{"field": "status", "op": "exists", "value": "yes"}],
             },
         )
@@ -551,7 +565,7 @@ async def test_query_table_unknown_type_returns_tool_error(client: Client) -> No
 @pytest.mark.anyio
 async def test_query_table_limit_above_200_returns_tool_error(client: Client) -> None:
     assert "validation error" in _error(
-        await client.call_tool("query_table", {"type": "measurement", "limit": 201})
+        await client.call_tool("query_table", {"type": "sim_run", "limit": 201})
     )
 
 
@@ -578,18 +592,23 @@ async def test_query_table_output_over_limit_is_cut_and_truncated(
 async def test_get_lineage_returns_parent_to_child_edges(client: Client) -> None:
     data = _data(
         await client.call_tool(
-            "get_lineage", {"path": SAMPLE_PATH, "direction": "descendants"}
+            "get_lineage", {"path": SYSTEM_PATH, "direction": "descendants"}
         )
     )
 
-    assert data["root"] == SAMPLE_PATH
+    assert data["root"] == SYSTEM_PATH
     nodes = data["nodes"]
     assert isinstance(nodes, list)
-    assert {node["type"] for node in nodes} == {"sample", "measurement", "analysis"}
+    assert {node["type"] for node in nodes} == {
+        "system",
+        "sim_input",
+        "sim_run",
+        "sim_analysis",
+    }
     assert {
-        "source": SAMPLE_PATH,
-        "target": "20_Measurements/Raman/Raman-261006-01.md",
-        "field": "sample",
+        "source": SYSTEM_PATH,
+        "target": "18_Sim_Inputs/INP-261110-01.md",
+        "field": "system",
     } in data["edges"]
     assert data["missing"] == []
     assert data["truncated"] is False
@@ -599,13 +618,13 @@ async def test_get_lineage_returns_parent_to_child_edges(client: Client) -> None
 async def test_get_lineage_depth_one_stops_at_children(client: Client) -> None:
     data = _data(
         await client.call_tool(
-            "get_lineage", {"path": SAMPLE_PATH, "direction": "descendants", "depth": 1}
+            "get_lineage", {"path": SYSTEM_PATH, "direction": "descendants", "depth": 1}
         )
     )
 
     nodes = data["nodes"]
     assert isinstance(nodes, list)
-    assert {node["type"] for node in nodes} == {"sample", "measurement"}
+    assert {node["type"] for node in nodes} == {"system", "sim_input"}
 
 
 @pytest.mark.anyio
@@ -618,7 +637,7 @@ async def test_get_lineage_outside_index_returns_tool_error(client: Client) -> N
 @pytest.mark.anyio
 async def test_get_lineage_depth_above_ten_returns_tool_error(client: Client) -> None:
     assert "validation error" in _error(
-        await client.call_tool("get_lineage", {"path": SAMPLE_PATH, "depth": 11})
+        await client.call_tool("get_lineage", {"path": SYSTEM_PATH, "depth": 11})
     )
 
 
@@ -663,9 +682,9 @@ async def test_list_pending_candidates_returns_valid_pending_by_confidence(
     candidates = data["candidates"]
     assert isinstance(candidates, list)
     assert [item["target_note"] for item in candidates] == [
-        "S-261006-02",
+        "SYS-002",
         SEED_CANDIDATE_TARGET,
-        "S-261006-01",
+        "SYS-001",
     ]
     first = candidates[0]
     assert first["slide_number"] == 3
@@ -792,12 +811,12 @@ async def test_full_round_of_tool_calls_changes_no_vault_file(
     vault = vault_ctx.settings.vault_path
     before = _vault_snapshot(vault)
     calls: list[tuple[str, dict[str, object]]] = [
-        ("search_notes", {"query": "Raman sample", "limit": 50}),
-        ("read_note", {"path": DEVICE_PATH}),
+        ("search_notes", {"query": "RMSD system", "limit": 50}),
+        ("read_note", {"path": SYSTEM_PATH}),
         ("read_note", {"path": "../outside.md"}),
-        ("query_table", {"type": "measurement", "limit": 200}),
+        ("query_table", {"type": "sim_run", "limit": 200}),
         ("query_table", {}),
-        ("get_lineage", {"path": SAMPLE_PATH}),
+        ("get_lineage", {"path": SYSTEM_PATH}),
         ("list_pending_candidates", {"include_invalidated": True}),
     ]
 
@@ -813,7 +832,7 @@ async def test_reader_without_vault_returns_tool_error(vault_ctx: AppContext) ->
         lambda: None, vault_ctx.registry, vault_ctx.settings.vault_path
     )
     async with Client(build_mcp_server(reader)) as client:
-        message = _error(await client.call_tool("search_notes", {"query": "Raman"}))
+        message = _error(await client.call_tool("search_notes", {"query": "RMSD"}))
 
     assert "not set up" in message
 
@@ -835,7 +854,7 @@ async def test_remote_reader_app_down_returns_tool_error() -> None:
     )
     async with Client(build_mcp_server(reader)) as client:
         tools = (await client.list_tools()).tools
-        message = _error(await client.call_tool("read_note", {"path": DEVICE_PATH}))
+        message = _error(await client.call_tool("read_note", {"path": SYSTEM_PATH}))
 
     assert len(tools) == len(TOOL_NAMES)
     assert message.endswith(
@@ -856,7 +875,7 @@ async def test_stdio_entry_point_answers_initialize_and_tools_list() -> None:
     ) as client:
         info = client.session.initialize_result
         tools = (await client.list_tools()).tools
-        message = _error(await client.call_tool("search_notes", {"query": "Raman"}))
+        message = _error(await client.call_tool("search_notes", {"query": "RMSD"}))
 
     assert info is not None
     assert info.server_info.name == "lab-second-brain"
@@ -882,11 +901,11 @@ PROXY_VARIABLES: Final = (
 )
 NO_PROXY_VARIABLES: Final = ("NO_PROXY", "no_proxy")
 STUB_HIT: Final = SearchHitOutput(
-    path=SAMPLE_PATH,
-    name="S-261006-01",
-    type="sample",
-    title="S-261006-01",
-    snippet="Raman",
+    path=SYSTEM_PATH,
+    name="SYS-001",
+    type="system",
+    title="SYS-001",
+    snippet="RMSD",
     score=1.0,
     generated_by=None,
 )
@@ -999,7 +1018,7 @@ async def test_remote_reader_ignores_http_proxy_env_for_app_url(
         monkeypatch.delenv(name, raising=False)
 
     with anyio.fail_after(CALL_TIMEOUT_S):
-        output = await RemoteVaultReader(stub_app_url).search_notes("Raman", None, 5)
+        output = await RemoteVaultReader(stub_app_url).search_notes("RMSD", None, 5)
 
     assert output == STUB_SEARCH
     assert _connections_seen(recording_proxy) == 0
@@ -1026,7 +1045,7 @@ async def test_stdio_entry_point_ignores_proxy_environment(stub_app_url: str) ->
     async with Client(
         parameters, mode="legacy", read_timeout_seconds=STDIO_TIMEOUT_S
     ) as client:
-        data = _data(await client.call_tool("search_notes", {"query": "Raman"}))
+        data = _data(await client.call_tool("search_notes", {"query": "RMSD"}))
 
     assert SearchNotesOutput.model_validate(data) == STUB_SEARCH
 

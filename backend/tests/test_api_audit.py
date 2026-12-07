@@ -10,6 +10,8 @@ from backend.core import notifications
 from backend.main import create_app
 from backend.settings import Settings
 from backend.tests.conftest import (
+    BUILTIN_PROFILE_ID,
+    CLONE_PROFILE_ID,
     INDEX_READY_TIMEOUT_S,
     ApiTestClient,
     open_api_client,
@@ -20,6 +22,8 @@ from backend.workers.supervisor import SUPERVISOR
 TODAY: Final = "2026-10-06"
 REPORT_PATH: Final = f"90_Dashboards/Weekly_Audit_{TODAY}.md"
 JOB_WAIT_S: Final = 30.0
+SEED_RAW_RUNS: Final = 1
+"""Seeded runs still waiting for analysis: SIM-261112-02 (no analyzer installed)."""
 SUMMARY_KEYS: Final = {
     "pending_analysis",
     "quality_check",
@@ -52,7 +56,7 @@ def test_summary_returns_eight_counts_and_writes_nothing(
     assert response.status_code == 200
     body = response.json()
     assert set(body) == SUMMARY_KEYS
-    assert body["pending_analysis"] == 2
+    assert body["pending_analysis"] == SEED_RAW_RUNS
     assert body["orphans"] == 0
     assert not (api_client.ctx.settings.vault_path / REPORT_PATH).exists()
 
@@ -114,9 +118,9 @@ def test_reports_lists_audit_notes_latest_first_with_limit(
     api_client: ApiTestClient,
 ) -> None:
     ctx = api_client.ctx
-    put_report(ctx, "2026-09-22", "evidence-lab")
-    newest = put_report(ctx, "2026-10-06", "device-lineage-eln")
-    put_report(ctx, "2026-09-29", "evidence-lab")
+    put_report(ctx, "2026-09-22", BUILTIN_PROFILE_ID)
+    newest = put_report(ctx, "2026-10-06", CLONE_PROFILE_ID)
+    put_report(ctx, "2026-09-29", BUILTIN_PROFILE_ID)
     response = api_client.get("/api/audit/reports", params={"limit": 2})
     assert response.status_code == 200
     items = response.json()["items"]
@@ -125,7 +129,7 @@ def test_reports_lists_audit_notes_latest_first_with_limit(
     assert set(first) == {"path", "name", "date", "profile", "mtime", "sha256"}
     assert first["path"] == newest
     assert first["name"] == "Weekly_Audit_2026-10-06"
-    assert first["profile"] == "device-lineage-eln"
+    assert first["profile"] == CLONE_PROFILE_ID
     data = (ctx.settings.vault_path / newest).read_bytes()
     assert first["sha256"] == hashlib.sha256(data).hexdigest()
     assert isinstance(first["mtime"], str)
@@ -134,7 +138,7 @@ def test_reports_lists_audit_notes_latest_first_with_limit(
 def test_reports_default_lists_every_report_up_to_twenty(
     api_client: ApiTestClient,
 ) -> None:
-    put_report(api_client.ctx, "2026-09-29", "evidence-lab")
+    put_report(api_client.ctx, "2026-09-29", BUILTIN_PROFILE_ID)
     response = api_client.get("/api/audit/reports")
     assert [item["date"] for item in response.json()["items"]] == ["2026-09-29"]
 

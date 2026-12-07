@@ -1,16 +1,18 @@
-"""The sample data contract (docs 07 6.3, D-27, D-08, D-13, D-16).
+"""The sample data contract (docs 07 6.3, D-33, D-27, D-08, D-13, D-16).
 
-``sample_vault/`` is the seed copied into an empty vault on first start,
-``sample_raw_data/`` is the default raw root and ``sample_ppt_watch/`` the default
-PPT watch folder. The counts here are the contract; the end-to-end scenarios of
-07 6.1 rely on them.
+``sample_vault/`` is the seed copied into an empty vault on first start
+(``computational-sim``), ``sample_raw_data/`` the default raw root and
+``sample_ppt_watch/`` the default PPT watch folder. The data is the protein MD
+sample (apoE2–FH, Zenodo 7533587, CC BY 4.0). Besides the shape of the notes, the
+checks pin that the processed run holds the plugin's real output, the generated
+notes are what the app's own code writes, and the author's numbers in the
+analysis note come from the CSVs. The end-to-end scenarios of 07 6.1 rely on it.
 """
 
 from __future__ import annotations
 
+import csv
 import datetime as dt
-import importlib.util
-import json
 import math
 import re
 import unicodedata
@@ -21,109 +23,113 @@ from functools import cache
 from pathlib import Path
 from typing import Any, Final
 
-import jsonschema
+import numpy as np
 import pytest
 import yaml
 from pptx import Presentation
 from pptx.enum.shapes import MSO_SHAPE_TYPE
 from pptx.slide import Slide
 
+from backend.app_context import AppContext, build_context
+from backend.core.jsoncanvas import find_violations, loads_canvas
 from backend.core.note_file import body_sha256
-from backend.plugin_api import AnalysisContext, BaseAnalysisPlugin
-from sample_ppt_watch.make_sample_deck import (
-    seed_candidate_path,
-    seed_candidate_record,
-    seed_candidate_text,
+from backend.settings import build_settings
+from backend.tests.conftest import (
+    BUILTIN_PROFILE_ID,
+    INDEX_READY_TIMEOUT_S,
+    app_environ,
 )
+from backend.workers.vault_auditor import AuditSummary, VaultAuditor
+from sample_ppt_watch import make_sample_deck as deck
+from sample_ppt_watch import make_seed_notes as seed
 
 REPO_ROOT: Final = Path(__file__).resolve().parents[2]
 SAMPLE_VAULT: Final = REPO_ROOT / "sample_vault"
 SAMPLE_RAW: Final = REPO_ROOT / "sample_raw_data"
-SAMPLE_PPT_WATCH: Final = REPO_ROOT / "sample_ppt_watch"
-SAMPLE_DECK: Final = SAMPLE_PPT_WATCH / "TBG" / "LabMeeting-261006.pptx"
-PROFILES_DIR: Final = REPO_ROOT / "profiles"
-CANVAS_SCHEMA: Final = (
-    REPO_ROOT / "backend" / "core" / "schemas" / "jsoncanvas-1.0.schema.json"
-)
+SAMPLE_DECK: Final = deck.DECK_PATH
+PROFILE_ID: Final = BUILTIN_PROFILE_ID
 
-BUILTIN_IDS: Final = ("evidence-lab", "device-lineage-eln", "computational-sim")
-
-# Role folders shared by the three built-ins (01 2.2).
+TEMPLATES_FOLDER: Final = "99_Templates"
 PPT_REVIEW_FOLDER: Final = "00_Inbox/PPT_연결검토"
 PPT_IMPORTS_FOLDER: Final = "30_Analysis/PPT_Imports"
 PPT_KNOWLEDGE_FOLDER: Final = "30_Analysis/PPT_Knowledge"
 DASHBOARDS_FOLDER: Final = "90_Dashboards"
-TEMPLATES_FOLDER: Final = "99_Templates"
 PLACEHOLDER_FILE: Final = ".gitkeep"
-
-# Note types made by the core workers (01 2.3, 03).
+NOTE_SUFFIX: Final = ".md"
 CANDIDATE_TYPE: Final = "ppt_link_candidate"
 WORKER_OUTPUT_TYPES: Final = frozenset({"ppt_import", "ppt_knowledge", "weekly_audit"})
-WEEKLY_AUDIT_PREFIX: Final = "Weekly_Audit_"
+UNCERTAIN_MARK: Final = "⟦?⟧"
+REMOVED_SAMPLE_WORDS: Final = ("graphene", "raman", "twisted bilayer", "그래핀", "라만")
+"""Words of the graphene sample that the app no longer ships (D-33)."""
 
-# 07 6.3: note counts per type.
-EXPECTED_COUNTS: Final[Mapping[str, Mapping[str, int]]] = {
-    "common": {"project": 1, "literature_import": 2, "literature": 1, "concept": 3},
-    "evidence-lab": {"sample": 2, "measurement": 4, "analysis": 1, "instrument": 1},
-    "device-lineage-eln": {
-        "protocol": 1,
-        "flake": 3,
-        "stack": 2,
-        "device": 2,
-        "cooldown": 2,
-        "run": 4,
-    },
-    "computational-sim": {
-        "codebase": 1,
-        "sim_protocol": 1,
-        "system": 1,
-        "sim_input": 1,
-        "sim_run": 2,
-        "sim_analysis": 1,
-    },
+# 07 6.3: note counts per type of the sample.
+EXPECTED_COUNTS: Final[Mapping[str, int]] = {
+    "codebase": 1,
+    "sim_protocol": 1,
+    "system": 2,
+    "sim_input": 2,
+    "sim_run": 2,
+    "sim_analysis": 1,
+    "project": 1,
+    "literature_import": 1,
+    "literature": 1,
+    "concept": 4,
+    CANDIDATE_TYPE: 1,
 }
-EXPECTED_TECHNIQUES: Final = {"Raman": 3, "PL": 1}
-RAW_STATUS_TECHNIQUE: Final = "Raman"
-RAW_STATUS_MEASUREMENTS: Final = 2
-RAW_STATUS_RUN_KIND: Final = "IV-gate"
-MIN_RAW_RUN_DEVICE_L_NM: Final = 500.0
-SIM_RUN_KIND: Final = "md"
-DEAD_DEVICE_STATUS: Final = "dead"
-# 07 6.3: raw-status notes per raw-root folder (their CSVs are plugin inputs).
-RAW_STATUS_FOLDERS: Final = {"raman": 2, "iv": 1, "sim": 1}
-PRACTICE_CSV: Final = "raman/practice.csv"
-# The tbg LAMMPS CSVs have no NPT columns, so trajectory_summary leaves its
-# thermodynamic and structural outputs empty for them (03 3.4).
-OUTPUTS_WITHOUT_COLUMNS: Final[Mapping[str, frozenset[str]]] = {
-    "computational-sim": frozenset(
-        {
-            "temperature_mean",
-            "pressure_mean",
-            "density_mean",
-            "energy_drift",
-            "rmsd_mean",
-            "rg_mean",
-            "heat_capacity",
-            "compressibility",
-        }
-    )
+EXPECTED_NAMES: Final = frozenset(
+    {
+        "CODE-gromacs",
+        "SPR-npt298-v1",
+        "SYS-001",
+        "SYS-002",
+        "INP-261110-01",
+        "INP-261110-02",
+        "SIM-261112-01",
+        "SIM-261112-02",
+        "SAN-261115-01",
+        "apoE2–FH 복합체 안정성",
+        "@chernyaeva2023apoe.import",
+        "@chernyaeva2023apoe",
+        "RMSD",
+        "Radius of gyration",
+        "Heat capacity from fluctuations",
+        "Isothermal compressibility",
+    }
+)
+PROCESSED_RUN: Final = "SIM-261112-01"
+RAW_RUN: Final = "SIM-261112-02"
+RUN_OBSERVABLE: Final = "potential_kJmol"
+RUN_KIND: Final = "md"
+RUN_CSVS: Final[Mapping[str, str]] = {
+    PROCESSED_RUN: "apoe-fh/c36_clust5_4.csv",
+    RAW_RUN: "apoe-fh/ff14sb_clust5_4.csv",
 }
-# 07 6.3: the device that heads top_icrn_short (L < max_L, IcRn filled).
-TOP_ICRN_SHORT_DEVICE: Final = "G-JJ-003"
-TOP_ICRN_MAX_L_NM: Final = 500.0
-
+PRACTICE_CSV: Final = "apoe-fh/practice.csv"
+RUN_CSV_ROWS: Final = 2501
+N_ATOMS: Final = 170210
+PUBLISHED_STEPS: Final = 125_000_000  # 250 ns at 2 fs
+SYSTEM_FORCE_FIELDS: Final = {"SYS-001": "CHARMM36m", "SYS-002": "Amber ff14SB"}
+SYSTEM_WITH_STRUCTURE: Final = "SYS-001"
+ANALYSIS_NOTE: Final = "SAN-261115-01"
+QUARTERS: Final = 4
+QUARTER_DECIMALS: Final = 2
+QUARTER_ROWS: Final[Mapping[str, str]] = {
+    "FH RMSD(apoE2 맞춤) 네 구간 평균 (nm)": "rmsd_fh_fit_apoe_nm",
+    "회전 반경 네 구간 평균 (nm)": "rg_nm",
+}
 HUB_MERMAID_BLOCKS: Final = 1
 HUB_MIN_RESOLVED_LINKS: Final = 3
 DECK_SLIDES: Final = 6
 DECK_HIDDEN_SLIDES: Final = 1
-DECK_TARGET_ENTITY_TYPE: Final = "sample"
-MIN_QUOTED_TITLE_CHARS: Final = 20
-SEED_CANDIDATE_SLIDE: Final = 5
+DECK_TARGET_ENTITY_TYPE: Final = "system"
 SEED_CANDIDATE_REASON_PREFIX: Final = "샘플 데이터"
-UNCERTAIN_MARK: Final = "⟦?⟧"
+LITERATURE_IMPORT_ORIGIN: Final = "api:templates.batch"
+LICENSE_MARKERS: Final = ("CC BY 4.0", "10.5281/zenodo.7533587", "가공본")
+TABLE_ROW: Final = re.compile(r"^\|(.+)\|\s*$")
+NUMBER: Final = re.compile(r"-?\d+(?:\.\d+)?")
 
 FENCE_LINE: Final = "---"
-BOM: Final = "﻿"
+BOM: Final = "\ufeff"
 CODE_FENCE: Final = re.compile(r"^(```+|~~~+)")
 MERMAID_FENCE: Final = re.compile(r"^(```+|~~~+)\s*mermaid\s*$")
 INLINE_CODE: Final = re.compile(r"(`+)(?:(?!\1).)+?\1")
@@ -133,7 +139,7 @@ INLINE_MATH: Final = re.compile(r"(?<![\$\\])\$[^\s$][^$\n]*?\$(?!\$)")
 HANGUL: Final = re.compile(r"[가-힣]")
 
 
-# --- seed notes -----------------------------------------------------------------------
+# --- note parsing ---------------------------------------------------------------------
 
 
 @dataclass(frozen=True)
@@ -177,46 +183,8 @@ def parse_properties(frontmatter_text: str | None) -> tuple[dict[str, Any], str 
     return data, None
 
 
-def vault_rel(path: Path) -> str:
-    return path.relative_to(SAMPLE_VAULT).as_posix()
-
-
-def is_hidden(path: Path) -> bool:
-    return any(part.startswith(".") for part in path.relative_to(SAMPLE_VAULT).parts)
-
-
-def vault_files() -> list[Path]:
-    return sorted(
-        p for p in SAMPLE_VAULT.rglob("*") if p.is_file() and not is_hidden(p)
-    )
-
-
-@cache
-def seed_notes() -> tuple[SeedNote, ...]:
-    """Every Markdown note of the seed outside the templates folder (D-12)."""
-    notes: list[SeedNote] = []
-    for path in vault_files():
-        rel = vault_rel(path)
-        if path.suffix != ".md" or rel.startswith(f"{TEMPLATES_FOLDER}/"):
-            continue
-        frontmatter_text, body = split_frontmatter(path.read_text(encoding="utf-8"))
-        properties, error = parse_properties(frontmatter_text)
-        notes.append(
-            SeedNote(rel, path.stem, frontmatter_text, body, properties, error)
-        )
-    return tuple(notes)
-
-
-def notes_of_type(note_type: str) -> list[SeedNote]:
-    return [note for note in seed_notes() if note.note_type == note_type]
-
-
 def name_key(name: str) -> str:
     return unicodedata.normalize("NFC", name).casefold()
-
-
-def notes_by_name() -> dict[str, SeedNote]:
-    return {name_key(note.name): note for note in seed_notes()}
 
 
 def is_empty(value: object) -> bool:
@@ -224,99 +192,9 @@ def is_empty(value: object) -> bool:
     return value is None or value in ("", [], UNCERTAIN_MARK)
 
 
-def link_target(value: object) -> str | None:
-    """The note name inside a ``"[[name]]"`` property value."""
-    if not isinstance(value, str):
-        return None
-    match = WIKILINK.fullmatch(value.strip())
-    return clean_link_target(match.group(1)) if match else None
-
-
 def clean_link_target(raw: str) -> str:
     """Drop ``|alias``, ``#heading`` and ``^block`` like Obsidian (01 4)."""
     return re.split(r"[|#^]", raw, maxsplit=1)[0].strip()
-
-
-# --- profiles -------------------------------------------------------------------------
-
-
-@cache
-def load_profile(profile_id: str) -> dict[str, Any]:
-    path = PROFILES_DIR / profile_id / "profile.yaml"
-    data = yaml.safe_load(path.read_text(encoding="utf-8"))
-    assert isinstance(data, dict), profile_id
-    return data
-
-
-def entity_owner() -> dict[str, tuple[str, dict[str, Any]]]:
-    """Entity type -> (first declaring built-in, definition) in the 01 1.2 order."""
-    owners: dict[str, tuple[str, dict[str, Any]]] = {}
-    for profile_id in BUILTIN_IDS:
-        for entity_type, entity in load_profile(profile_id)["entities"].items():
-            owners.setdefault(entity_type, (profile_id, entity))
-    return owners
-
-
-def path_fields(note_type: str | None) -> list[str]:
-    owner = entity_owner().get(note_type or "")
-    if owner is None:
-        return []
-    return [f["key"] for f in owner[1].get("fields", []) if f.get("type") == "path"]
-
-
-def ppt_target_types() -> set[str]:
-    return {
-        str(target["entity"])
-        for profile_id in BUILTIN_IDS
-        for target in load_profile(profile_id).get("ppt_target_entities") or []
-    }
-
-
-@dataclass(frozen=True)
-class PendingAnalysis:
-    profile_id: str
-    note: SeedNote
-    selector: str
-    data_path: str
-
-
-def pending_analyses() -> list[PendingAnalysis]:
-    """Notes whose analysis state is the pending value, per built-in (01 2.5)."""
-    pending: list[PendingAnalysis] = []
-    for profile_id in BUILTIN_IDS:
-        analysis = load_profile(profile_id).get("analysis")
-        if not analysis:
-            continue
-        for note in notes_of_type(analysis["entity"]):
-            if (
-                note.properties.get(analysis["state_field"])
-                != analysis["pending_value"]
-            ):
-                continue
-            selector = str(note.properties.get(analysis["selector_field"]))
-            data_path = str(note.properties.get(analysis["data_path_field"]) or "")
-            pending.append(PendingAnalysis(profile_id, note, selector, data_path))
-    return pending
-
-
-def plugin_for(profile_id: str, selector: str) -> dict[str, Any]:
-    plugins = load_profile(profile_id).get("analysis_plugins") or []
-    matching = [p for p in plugins if selector in (p.get("when") or [])]
-    assert len(matching) == 1, f"{profile_id}: no single plugin for {selector!r}"
-    return matching[0]
-
-
-def load_plugin(profile_id: str, module: str) -> BaseAnalysisPlugin:
-    path = PROFILES_DIR / profile_id / "plugins" / f"{module}.py"
-    module_name = f"sample_data_plugin_{profile_id.replace('-', '_')}_{module}"
-    spec = importlib.util.spec_from_file_location(module_name, path)
-    assert spec is not None and spec.loader is not None, path
-    loaded = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(loaded)
-    return loaded.Plugin()
-
-
-# --- Markdown helpers -----------------------------------------------------------------
 
 
 def strip_code(body: str) -> str:
@@ -351,22 +229,6 @@ def property_link_targets(properties: Mapping[str, Any]) -> list[str]:
             for m in WIKILINK.findall(item)
         )
     return targets
-
-
-@cache
-def resolvable_keys() -> frozenset[str]:
-    """Names a wikilink may use: note basenames, file names and vault paths."""
-    keys: set[str] = set()
-    for path in vault_files():
-        rel = vault_rel(path)
-        keys.update({rel, path.name})
-        if path.suffix == ".md":
-            keys.update({rel.removesuffix(".md"), path.stem})
-    return frozenset(name_key(key) for key in keys)
-
-
-def resolves(target: str) -> bool:
-    return name_key(target) in resolvable_keys()
 
 
 def flat_value_problem(key: str, value: object) -> str | None:
@@ -409,7 +271,7 @@ def mentions_name(text: str, name: str) -> bool:
     return False
 
 
-# --- deck helpers ---------------------------------------------------------------------
+# --- deck parsing ---------------------------------------------------------------------
 
 
 def shape_texts(shapes: Iterable[Any]) -> Iterator[str]:
@@ -436,20 +298,125 @@ def is_hidden_slide(slide: Slide) -> bool:
     return slide._element.get("show") == "0"
 
 
+# --- seed notes -----------------------------------------------------------------------
+
+
+def _vault_rel(path: Path, root: Path = SAMPLE_VAULT) -> str:
+    return path.relative_to(root).as_posix()
+
+
+def _vault_files(root: Path = SAMPLE_VAULT) -> list[Path]:
+    return sorted(
+        path
+        for path in root.rglob("*")
+        if path.is_file()
+        and not any(part.startswith(".") for part in path.relative_to(root).parts)
+        and "__pycache__" not in path.parts
+    )
+
+
+@cache
+def seed_notes(root: Path = SAMPLE_VAULT) -> tuple[SeedNote, ...]:
+    """Every Markdown note of a seed folder outside the templates folder."""
+    notes: list[SeedNote] = []
+    for path in _vault_files(root):
+        rel = _vault_rel(path, root)
+        if path.suffix != NOTE_SUFFIX or rel.startswith(f"{TEMPLATES_FOLDER}/"):
+            continue
+        frontmatter_text, body = split_frontmatter(path.read_text(encoding="utf-8"))
+        properties, error = parse_properties(frontmatter_text)
+        notes.append(
+            SeedNote(rel, path.stem, frontmatter_text, body, properties, error)
+        )
+    return tuple(notes)
+
+
+def notes_of_type(note_type: str) -> list[SeedNote]:
+    return [note for note in seed_notes() if note.note_type == note_type]
+
+
+def note_named(name: str) -> SeedNote:
+    [note] = [note for note in seed_notes() if note.name == name]
+    return note
+
+
+@cache
+def resolvable_keys() -> frozenset[str]:
+    keys: set[str] = set()
+    for path in _vault_files():
+        rel = _vault_rel(path)
+        keys.update({rel, path.name})
+        if path.suffix == NOTE_SUFFIX:
+            keys.update({rel.removesuffix(NOTE_SUFFIX), path.stem})
+    return frozenset(name_key(key) for key in keys)
+
+
+def resolves(target: str) -> bool:
+    return name_key(target) in resolvable_keys()
+
+
+def path_fields(note_type: str | None) -> list[str]:
+    entity = seed.load_profile().entities.get(note_type or "")
+    if entity is None:
+        return []
+    return [field.key for field in entity.fields if field.type == "path"]
+
+
 @cache
 def deck_slide_texts() -> tuple[str, ...]:
     return tuple(slide_text(slide) for slide in Presentation(str(SAMPLE_DECK)).slides)
 
 
+def csv_column(rel: str, column: str) -> np.ndarray:
+    with (SAMPLE_RAW / rel).open(encoding="utf-8", newline="") as handle:
+        return np.array([float(row[column]) for row in csv.DictReader(handle)])
+
+
+def table_cells(body: str, label: str) -> list[str]:
+    """The cells after the first one of the Markdown table row labelled ``label``."""
+    for line in body.splitlines():
+        match = TABLE_ROW.match(line)
+        if match is None:
+            continue
+        cells = [cell.strip() for cell in match.group(1).split("|")]
+        if cells[0] == label:
+            return cells[1:]
+    raise AssertionError(f"no table row {label!r}")
+
+
+@pytest.fixture
+def seeded_ctx(tmp_path: Path) -> Iterator[AppContext]:
+    """An app context over an empty vault seeded from ``sample_vault/``."""
+    folders = [tmp_path / name for name in ("vault", "state", "user_profiles")]
+    for folder in folders:
+        folder.mkdir()
+    ctx = build_context(build_settings(app_environ(*folders)))
+    try:
+        ctx.start_index()
+        assert ctx.wait_index_ready(INDEX_READY_TIMEOUT_S)
+        yield ctx
+    finally:
+        ctx.close()
+
+
 # --- vault shape ----------------------------------------------------------------------
 
 
-def test_sample_vault_contains_no_git_repository() -> None:
-    git_entries = [p for p in SAMPLE_VAULT.rglob(".git") if p.name == ".git"]
-    assert git_entries == []
+def test_seed_contains_no_git_repository() -> None:
+    assert [p for p in SAMPLE_VAULT.rglob(".git") if p.name == ".git"] == []
 
 
-def test_seed_note_frontmatter_is_flat_yaml() -> None:
+def test_seed_note_counts_match_contract() -> None:
+    counts = Counter(note.note_type for note in seed_notes())
+    assert dict(counts) == dict(EXPECTED_COUNTS)
+
+
+def test_seed_note_names_match_contract() -> None:
+    names = {note.name for note in seed_notes() if note.note_type != CANDIDATE_TYPE}
+    assert names == EXPECTED_NAMES
+
+
+def test_seed_frontmatter_is_flat_quoted_yaml() -> None:
     problems: list[str] = []
     for note in seed_notes():
         if note.yaml_error is not None:
@@ -460,62 +427,46 @@ def test_seed_note_frontmatter_is_flat_yaml() -> None:
             for key, value in note.properties.items()
             if (problem := flat_value_problem(str(key), value)) is not None
         )
+        assert note.frontmatter_text is not None
+        problems.extend(
+            f"{note.rel}: unquoted {line.strip()}"
+            for line in unquoted_wikilink_lines(note.frontmatter_text)
+        )
+        problems.extend(
+            f"{note.rel}: date {k}" for k in date_valued_keys(note.properties)
+        )
     assert problems == []
 
 
-def test_seed_note_frontmatter_quotes_every_wikilink() -> None:
-    problems = [
-        f"{note.rel}: {line.strip()}"
-        for note in seed_notes()
-        if note.frontmatter_text is not None
-        for line in unquoted_wikilink_lines(note.frontmatter_text)
-    ]
+def test_seed_notes_sit_in_their_entity_folders() -> None:
+    profile = seed.load_profile()
+    problems: list[str] = []
+    for note in seed_notes():
+        entity = profile.entities.get(note.note_type or "")
+        if entity is None:
+            continue
+        folder = entity.folder
+        for role, path in profile.folders.items():
+            folder = folder.replace(f"{{{role}}}", path)
+        if not note.rel.startswith(f"{folder}/"):
+            problems.append(f"{note.rel}: not in {folder}")
+        if entity.id_pattern and not re.fullmatch(entity.id_pattern, note.name):
+            problems.append(f"{note.rel}: name does not match {entity.id_pattern}")
     assert problems == []
-
-
-def test_seed_note_dates_are_quoted_strings() -> None:
-    problems = [
-        f"{note.rel}: {key}"
-        for note in seed_notes()
-        for key in date_valued_keys(note.properties)
-    ]
-    assert problems == []
-
-
-def test_seed_note_types_are_declared_by_builtin_profiles() -> None:
-    allowed = set(entity_owner()) | {CANDIDATE_TYPE}
-    unknown = sorted(
-        f"{note.rel}: {note.note_type!r}"
-        for note in seed_notes()
-        if note.note_type not in allowed
-    )
-    assert unknown == []
-
-
-@pytest.mark.parametrize("group", list(EXPECTED_COUNTS))
-def test_seed_note_counts_match_contract(group: str) -> None:
-    expected = EXPECTED_COUNTS[group]
-    counts = Counter(note.note_type for note in seed_notes())
-    assert {t: counts.get(t, 0) for t in expected} == dict(expected)
 
 
 def test_seed_has_no_worker_outputs() -> None:
-    worker_notes = sorted(
-        note.rel for note in seed_notes() if note.note_type in WORKER_OUTPUT_TYPES
-    )
-    assert worker_notes == []
+    assert [n.rel for n in seed_notes() if n.note_type in WORKER_OUTPUT_TYPES] == []
     for folder in (PPT_IMPORTS_FOLDER, PPT_KNOWLEDGE_FOLDER):
-        contents = sorted(
-            vault_rel(p)
+        contents = [
+            _vault_rel(p)
             for p in (SAMPLE_VAULT / folder).rglob("*")
             if p.is_file() and p.name != PLACEHOLDER_FILE
-        )
+        ]
         assert contents == [], folder
-    audits = sorted((SAMPLE_VAULT / DASHBOARDS_FOLDER).glob(f"{WEEKLY_AUDIT_PREFIX}*"))
-    assert audits == []
 
 
-def test_every_seed_wikilink_resolves_to_an_existing_note() -> None:
+def test_seed_every_wikilink_resolves() -> None:
     unresolved = sorted(
         f"{note.rel}: [[{target}]]"
         for note in seed_notes()
@@ -528,109 +479,118 @@ def test_every_seed_wikilink_resolves_to_an_existing_note() -> None:
     assert unresolved == []
 
 
-# --- common entities ------------------------------------------------------------------
+def test_seed_and_deck_mention_no_word_of_the_removed_graphene_sample() -> None:
+    texts = {
+        **{note.rel: f"{note.frontmatter_text}\n{note.body}" for note in seed_notes()},
+        SAMPLE_DECK.name: "\n".join(deck_slide_texts()),
+    }
+    leaks = sorted(
+        f"{rel}: {word}"
+        for rel, text in texts.items()
+        for word in REMOVED_SAMPLE_WORDS
+        if word in text.casefold()
+    )
+    assert leaks == []
 
 
-def test_project_hub_has_one_mermaid_block_a_formula_and_resolvable_links() -> None:
-    hubs = notes_of_type("project")
-    assert len(hubs) == 1
-    body = hubs[0].body
-    mermaid_blocks = [line for line in body.splitlines() if MERMAID_FENCE.match(line)]
-    assert len(mermaid_blocks) == HUB_MERMAID_BLOCKS
-    prose = strip_code(body)
-    assert DISPLAY_MATH.search(prose) or INLINE_MATH.search(prose), "no formula"
-    resolved = {name_key(t) for t in body_link_targets(body) if t and resolves(t)}
-    assert len(resolved) >= HUB_MIN_RESOLVED_LINKS
+def test_seed_audit_in_the_app_finds_only_the_designed_items(
+    seeded_ctx: AppContext,
+) -> None:
+    """The app's own checks (01 chapter 5, 03 6.2) on the seeded vault."""
+    report = VaultAuditor(seeded_ctx).report()
+
+    assert report.profile == PROFILE_ID
+    assert report.summary == AuditSummary(pending_analysis=1, pending_candidates=1)
 
 
-# --- evidence-lab ---------------------------------------------------------------------
+# --- computational-sim notes ----------------------------------------------------------
 
 
-def test_evidence_lab_measurements_match_techniques_and_raw_status() -> None:
-    measurements = notes_of_type("measurement")
-    techniques = Counter(note.properties.get("technique") for note in measurements)
-    assert dict(techniques) == EXPECTED_TECHNIQUES
-    raw = [note for note in measurements if note.properties.get("status") == "raw"]
-    assert len(raw) == RAW_STATUS_MEASUREMENTS
-    assert {note.properties.get("technique") for note in raw} == {RAW_STATUS_TECHNIQUE}
+def test_systems_record_the_published_composition() -> None:
+    for name, force_field in SYSTEM_FORCE_FIELDS.items():
+        props = note_named(name).properties
+        assert props["force_field"] == force_field
+        assert props["n_atoms"] == N_ATOMS
+        assert props["water_model"] == "TIP3P"
+        assert props["status"] == "in_use"
+    structure = note_named(SYSTEM_WITH_STRUCTURE).properties["structure_path"]
+    assert structure.endswith(".pdb")
+    others = [n for n in SYSTEM_FORCE_FIELDS if n != SYSTEM_WITH_STRUCTURE]
+    assert all(is_empty(note_named(n).properties["structure_path"]) for n in others)
 
 
-# --- device-lineage-eln ---------------------------------------------------------------
+def test_inputs_count_the_published_steps() -> None:
+    for note in notes_of_type("sim_input"):
+        props = note.properties
+        assert props["n_steps"] == PUBLISHED_STEPS
+        assert (props["ensemble"], props["temperature_K"]) == ("NPT", 298)
+        assert (props["pressure_bar"], props["timestep_fs"]) == (1, 2)
 
 
-def device_l_nm(device_name: str | None) -> float | None:
-    device = notes_by_name().get(name_key(device_name or ""))
-    if device is None or device.note_type != "device":
-        return None
-    value = device.properties.get("L")
-    return float(value) if isinstance(value, int | float) else None
+def test_runs_are_md_with_only_the_ff14sb_run_raw() -> None:
+    runs = {note.name: note.properties for note in notes_of_type("sim_run")}
+    assert {props["kind"] for props in runs.values()} == {RUN_KIND}
+    assert {props["observable"] for props in runs.values()} == {RUN_OBSERVABLE}
+    assert {name: props["data_path"] for name, props in runs.items()} == RUN_CSVS
+    assert [n for n, props in runs.items() if props["status"] == "raw"] == [RAW_RUN]
+    assert runs[PROCESSED_RUN]["status"] == "processed"
+    assert runs[PROCESSED_RUN]["quality"] == "ok"
 
 
-def test_device_lineage_has_one_dead_device_with_a_death_cause() -> None:
-    devices = notes_of_type("device")
-    dead = [d for d in devices if d.properties.get("status") == DEAD_DEVICE_STATUS]
-    assert len(dead) == 1
-    assert not is_empty(dead[0].properties.get("death_cause"))
+def test_processed_run_holds_a_fresh_plugin_run(tmp_path: Path) -> None:
+    path = SAMPLE_VAULT / seed.PROCESSED_RUN_REL
+    text = path.read_text(encoding="utf-8")
+
+    assert seed.processed_run_text(text, PROCESSED_RUN, tmp_path) == text
+    _, plugin = seed.analysis_of(seed.load_profile())
+    props = note_named(PROCESSED_RUN).properties
+    assert all(
+        isinstance(props[key], float) and math.isfinite(props[key])
+        for key in plugin.output_fields
+    )
 
 
-def test_device_lineage_only_raw_run_is_iv_gate_on_a_long_device() -> None:
-    raw_runs = [r for r in notes_of_type("run") if r.properties.get("status") == "raw"]
-    assert len(raw_runs) == 1
-    run = raw_runs[0]
-    assert run.properties.get("kind") == RAW_STATUS_RUN_KIND
-    length = device_l_nm(link_target(run.properties.get("device")))
-    assert length is not None and length >= MIN_RAW_RUN_DEVICE_L_NM
+def test_raw_run_analyses_to_quality_ok_with_every_output(tmp_path: Path) -> None:
+    note = note_named(RAW_RUN)
+    _, plugin = seed.analysis_of(seed.load_profile())
+
+    result = seed.run_plugin(
+        plugin,
+        note_name=note.name,
+        properties=dict(note.properties),
+        data_path=SAMPLE_RAW / RUN_CSVS[RAW_RUN],
+        output_dir=tmp_path,
+    )
+
+    assert result.quality == "ok", result.quality_reasons
+    assert set(plugin.output_fields) <= set(result.fields)
+    assert all(math.isfinite(result.fields[key]) for key in plugin.output_fields)
 
 
-def top_icrn_short_ranking(max_l_nm: float) -> list[tuple[float, str]]:
-    """Python reading of preset 1 of 01 9.4: best IcRn per short device."""
-    best: dict[str, float] = {}
-    for run in notes_of_type("run"):
-        device_name = link_target(run.properties.get("device"))
-        icrn = run.properties.get("IcRn")
-        length = device_l_nm(device_name)
-        if device_name is None or length is None or length >= max_l_nm:
-            continue
-        if isinstance(icrn, bool) or not isinstance(icrn, int | float):
-            continue
-        best[device_name] = max(best.get(device_name, -math.inf), float(icrn))
-    return sorted((-icrn, name) for name, icrn in best.items())
+def test_analysis_quarter_means_come_from_the_csvs() -> None:
+    body = note_named(ANALYSIS_NOTE).body
+    for label, column in QUARTER_ROWS.items():
+        cells = table_cells(body, label)
+        for cell, run in zip(cells, (PROCESSED_RUN, RAW_RUN), strict=True):
+            values = csv_column(RUN_CSVS[run], column)
+            expected = [
+                round(float(np.mean(part)), QUARTER_DECIMALS)
+                for part in np.array_split(values, QUARTERS)
+            ]
+            written = [float(number) for number in NUMBER.findall(cell)]
+            assert written == expected, (label, run)
 
 
-def test_top_icrn_short_first_row_is_the_named_device() -> None:
-    ranking = top_icrn_short_ranking(TOP_ICRN_MAX_L_NM)
-    assert ranking, "no short device has a run with IcRn"
-    assert ranking[0][1] == TOP_ICRN_SHORT_DEVICE
+# --- raw data -------------------------------------------------------------------------
 
 
-def test_lineage_canvas_validates_against_schema_and_file_nodes_exist() -> None:
-    canvases = sorted((SAMPLE_VAULT / DASHBOARDS_FOLDER).glob("*.canvas"))
-    assert len(canvases) == 1
-    canvas = json.loads(canvases[0].read_text(encoding="utf-8"))
-    schema = json.loads(CANVAS_SCHEMA.read_text(encoding="utf-8"))
-    jsonschema.Draft202012Validator(schema).validate(canvas)
-    file_nodes = [n for n in canvas.get("nodes", []) if n.get("type") == "file"]
-    assert file_nodes, "the lineage canvas has no note nodes"
-    missing = [
-        n["file"] for n in file_nodes if not (SAMPLE_VAULT / n["file"]).is_file()
-    ]
-    assert missing == []
+def test_source_record_and_run_csvs_exist() -> None:
+    assert (SAMPLE_RAW / "SOURCE.md").is_file()
+    for rel in RUN_CSVS.values():
+        assert csv_column(rel, "time").size == RUN_CSV_ROWS
 
 
-# --- computational-sim ----------------------------------------------------------------
-
-
-def test_computational_sim_runs_are_md_with_one_raw() -> None:
-    runs = notes_of_type("sim_run")
-    assert {run.properties.get("kind") for run in runs} == {SIM_RUN_KIND}
-    raw = [run for run in runs if run.properties.get("status") == "raw"]
-    assert len(raw) == 1
-
-
-# --- sample_raw_data ------------------------------------------------------------------
-
-
-def test_every_filled_raw_path_exists_under_sample_raw_data() -> None:
+def test_every_filled_path_field_exists_under_raw_root() -> None:
     problems: list[str] = []
     for note in seed_notes():
         for key in path_fields(note.note_type):
@@ -641,125 +601,174 @@ def test_every_filled_raw_path_exists_under_sample_raw_data() -> None:
                 problems.append(f"{note.rel}: {key} is not relative: {value!r}")
             elif "\\" in value or ".." in value.split("/"):
                 problems.append(f"{note.rel}: {key} is not a clean path: {value!r}")
-            elif not (SAMPLE_RAW / value).exists():
+            elif not (SAMPLE_RAW / value).is_file():
                 problems.append(f"{note.rel}: {key} {value!r} does not exist")
     assert problems == []
 
 
-def test_raw_status_notes_point_to_the_contract_folders() -> None:
-    pending = pending_analyses()
-    folders = Counter(item.data_path.split("/", 1)[0] for item in pending)
-    assert dict(folders) == RAW_STATUS_FOLDERS
-
-
-def test_raw_status_csvs_analyse_to_quality_ok(tmp_path: Path) -> None:
-    pending = pending_analyses()
-    assert pending
-    for index, item in enumerate(pending):
-        plugin_spec = plugin_for(item.profile_id, item.selector)
-        plugin = load_plugin(item.profile_id, plugin_spec["module"])
-        output_dir = tmp_path / str(index)
-        output_dir.mkdir()
-        result = plugin.run(
-            AnalysisContext(
-                note_name=item.note.name,
-                note_type=str(item.note.note_type),
-                selector=item.selector,
-                data_path=SAMPLE_RAW / item.data_path,
-                properties=dict(item.note.properties),
-                params=plugin_spec.get("params") or {},
-                output_dir=output_dir,
-            )
-        )
-        assert result.quality == "ok", (item.note.rel, result.quality_reasons)
-        absent = OUTPUTS_WITHOUT_COLUMNS.get(item.profile_id, frozenset())
-        assert absent.isdisjoint(result.fields), item.note.rel
-        for field_key in plugin_spec["output_fields"]:
-            if field_key in absent:
-                continue
-            value = result.fields.get(field_key)
-            assert value is not None and math.isfinite(value), (
-                item.note.rel,
-                field_key,
-            )
-
-
 def test_practice_csv_exists_and_no_note_points_to_it() -> None:
     assert (SAMPLE_RAW / PRACTICE_CSV).is_file()
-    pointing = sorted(
+    pointing = [
         note.rel
         for note in seed_notes()
         for key in path_fields(note.note_type)
         if note.properties.get(key) == PRACTICE_CSV
-    )
+    ]
     assert pointing == []
+
+
+# --- common entities ------------------------------------------------------------------
+
+
+def test_project_hub_has_one_mermaid_block_a_formula_and_resolvable_links() -> None:
+    [hub] = notes_of_type("project")
+    mermaid = [line for line in hub.body.splitlines() if MERMAID_FENCE.match(line)]
+    assert len(mermaid) == HUB_MERMAID_BLOCKS
+    prose = strip_code(hub.body)
+    assert DISPLAY_MATH.search(prose) or INLINE_MATH.search(prose)
+    resolved = {name_key(t) for t in body_link_targets(hub.body) if resolves(t)}
+    assert len(resolved) >= HUB_MIN_RESOLVED_LINKS
+    for key in ("key_literature", "key_measurements", "key_analyses", "key_concepts"):
+        assert hub.properties[key], key
+
+
+def test_literature_import_is_what_the_bibtex_import_writes(
+    tmp_path: Path,
+) -> None:
+    path = SAMPLE_VAULT / seed.LITERATURE_IMPORT_REL
+
+    assert seed.literature_import_text(tmp_path) == path.read_text(encoding="utf-8")
+
+
+def test_literature_import_carries_unedited_import_stamps() -> None:
+    [note] = notes_of_type("literature_import")
+    assert note.properties["title"] == deck.LITERATURE_TITLE
+    assert note.properties["generated_by"] == LITERATURE_IMPORT_ORIGIN
+    assert note.properties["body_sha256"] == body_sha256(note.body)
+
+
+def test_literature_note_names_source_and_license() -> None:
+    [note] = notes_of_type("literature")
+    assert all(marker in note.body for marker in LICENSE_MARKERS)
+
+
+def test_concepts_define_their_quantity_with_a_formula() -> None:
+    for note in notes_of_type("concept"):
+        assert DISPLAY_MATH.search(strip_code(note.body)), note.rel
+
+
+def test_lineage_canvas_is_the_app_export(tmp_path: Path) -> None:
+    path = SAMPLE_VAULT / seed.LINEAGE_CANVAS_REL
+    data = path.read_bytes()
+
+    assert seed.lineage_canvas_text(tmp_path).encode("utf-8") == data
+    document = loads_canvas(data)
+    assert find_violations(document) == []
+    files = [node["file"] for node in document["nodes"] if node["type"] == "file"]
+    assert len(files) == sum(EXPECTED_COUNTS[t] for t in seed.LINEAGE_TYPES)
+    assert all((SAMPLE_VAULT / file).is_file() for file in files)
 
 
 # --- sample deck ----------------------------------------------------------------------
 
 
-def test_sample_deck_has_six_slides_with_one_hidden() -> None:
+def test_deck_has_six_slides_with_the_third_hidden() -> None:
     slides = list(Presentation(str(SAMPLE_DECK)).slides)
     assert len(slides) == DECK_SLIDES
-    assert sum(is_hidden_slide(slide) for slide in slides) == DECK_HIDDEN_SLIDES
+    hidden = [n for n, s in enumerate(slides, start=1) if is_hidden_slide(s)]
+    assert hidden == [deck.HIDDEN_SLIDE_NUMBER]
+    assert len(hidden) == DECK_HIDDEN_SLIDES
 
 
-def test_sample_deck_mentions_exactly_one_entity_id_which_is_a_sample() -> None:
+def test_deck_mentions_exactly_one_entity_id_which_is_a_system() -> None:
     text = "\n".join((SAMPLE_DECK.stem, *deck_slide_texts()))
-    target_types = ppt_target_types()
+    targets = {t.entity for t in seed.load_profile().ppt_target_entities}
     mentioned = sorted(
         (note.name, note.note_type)
         for note in seed_notes()
-        if note.note_type in target_types and mentions_name(text, note.name)
+        if note.note_type in targets and mentions_name(text, note.name)
     )
-    assert len(mentioned) == 1, mentioned
-    assert mentioned[0][1] == DECK_TARGET_ENTITY_TYPE
+    assert mentioned == [(deck.SYSTEM_ID, DECK_TARGET_ENTITY_TYPE)]
 
 
-def test_sample_deck_links_a_concept_and_quotes_a_literature_title() -> None:
+def test_deck_slides_have_their_roles() -> None:
     texts = deck_slide_texts()
-    concept_links = {f"[[{note.name}]]" for note in notes_of_type("concept")}
-    assert any(link in text for text in texts for link in concept_links)
-    titles = [
-        str(note.properties.get("title"))
-        for note in notes_of_type("literature_import")
-        if len(str(note.properties.get("title") or "")) >= MIN_QUOTED_TITLE_CHARS
-    ]
-    assert any(title in text for text in texts for title in titles)
+    assert deck.CONCEPT_WIKILINK in texts[deck.OVERVIEW_SLIDE_NUMBER - 1]
+    [literature_import] = notes_of_type("literature_import")
+    title = str(literature_import.properties["title"])
+    assert title in texts[deck.LITERATURE_SLIDE_NUMBER - 1]
+    korean = Presentation(str(SAMPLE_DECK)).slides[deck.KOREAN_SLIDE_NUMBER - 1]
+    assert HANGUL.search(korean.notes_slide.notes_text_frame.text)
+    assert HANGUL.search(texts[deck.KOREAN_SLIDE_NUMBER - 1])
+    assert deck.SEED_EVIDENCE_SENTENCE in texts[deck.SEED_SLIDE_NUMBER - 1]
+    unrelated = texts[deck.UNRELATED_SLIDE_NUMBER - 1]
+    assert "[[" not in unrelated
+    assert not any(mentions_name(unrelated, note.name) for note in seed_notes())
 
 
-def test_sample_deck_has_a_slide_with_korean_text() -> None:
-    assert any(HANGUL.search(text) for text in deck_slide_texts())
+# --- seed candidate -------------------------------------------------------------------
 
 
-def test_seed_candidate_links_fifth_slide_to_a_concept() -> None:
-    candidates = notes_of_type(CANDIDATE_TYPE)
-    assert len(candidates) == 1
-    candidate = candidates[0]
+def test_seed_candidate_links_fifth_slide_to_the_compressibility_concept() -> None:
+    [candidate] = notes_of_type(CANDIDATE_TYPE)
     assert candidate.rel.startswith(f"{PPT_REVIEW_FOLDER}/")
     props = candidate.properties
-    assert props.get("decision") == "pending"
-    assert props.get("link_method") == "llm_inferred"
-    assert props.get("invalidated") is False
-    assert str(props.get("reason", "")).startswith(SEED_CANDIDATE_REASON_PREFIX)
-    assert props.get("slide_number") == SEED_CANDIDATE_SLIDE
-    target = notes_by_name().get(name_key(str(props.get("target_note"))))
-    assert target is not None and target.note_type == "concept"
-    evidence = str(props.get("evidence_sentence") or "")
-    assert evidence and evidence in deck_slide_texts()[SEED_CANDIDATE_SLIDE - 1]
+    assert props["decision"] == "pending"
+    assert props["link_method"] == "llm_inferred"
+    assert props["invalidated"] is False
+    assert str(props["reason"]).startswith(SEED_CANDIDATE_REASON_PREFIX)
+    assert props["slide_number"] == deck.SEED_SLIDE_NUMBER
+    assert props["target_note"] == deck.SEED_TARGET_NOTE
+    assert note_named(deck.SEED_TARGET_NOTE).note_type == "concept"
+    assert props["source_path"] == deck.DECK_SOURCE_PATH
 
 
 def test_seed_candidate_file_is_derived_from_the_committed_deck() -> None:
-    """07 6.3: the committed deck is the reference for every candidate hash."""
-    record = seed_candidate_record(SAMPLE_DECK)
-    path = seed_candidate_path(record, SAMPLE_VAULT)
+    record = deck.seed_candidate_record(SAMPLE_DECK)
+    path = deck.seed_candidate_path(record, SAMPLE_VAULT)
 
-    assert [note.rel for note in notes_of_type(CANDIDATE_TYPE)] == [vault_rel(path)]
-    assert path.read_bytes() == seed_candidate_text(record).encode("utf-8")
+    assert [n.rel for n in notes_of_type(CANDIDATE_TYPE)] == [_vault_rel(path)]
+    assert path.read_bytes() == deck.seed_candidate_text(record).encode("utf-8")
 
 
 def test_seed_candidate_carries_unedited_track_b_stamps() -> None:
-    candidate = notes_of_type(CANDIDATE_TYPE)[0]
-    props = candidate.properties
-    assert props.get("generated_by") == "llm:track_b"
-    assert props.get("body_sha256") == body_sha256(candidate.body)
+    [candidate] = notes_of_type(CANDIDATE_TYPE)
+    assert candidate.properties["generated_by"] == "llm:track_b"
+    assert candidate.properties["body_sha256"] == body_sha256(candidate.body)
+
+
+def test_deck_builder_builds_six_slides_with_fixed_properties() -> None:
+    prs = deck.build_deck()
+    assert len(prs.slides) == DECK_SLIDES
+    assert prs.core_properties.created == deck.DECK_TIMESTAMP
+    assert prs.core_properties.title == deck.DECK_TITLE
+
+
+def test_sample_deck_name_is_the_deck_stem() -> None:
+    assert deck.sample_deck_name() == SAMPLE_DECK.stem
+
+
+def test_write_deck_and_candidate_write_into_given_paths(tmp_path: Path) -> None:
+    written = deck.write_deck(tmp_path / "deck.pptx")
+    candidate = deck.write_seed_candidate(written, tmp_path / "vault")
+
+    assert len(Presentation(str(written)).slides) == DECK_SLIDES
+    assert candidate.is_relative_to(tmp_path / "vault" / PPT_REVIEW_FOLDER)
+    assert candidate.read_text(encoding="utf-8").startswith("---\n")
+
+
+def test_seed_write_text_creates_parent_folders(tmp_path: Path) -> None:
+    path = seed.write_text("a/b/c.md", "x\n", tmp_path)
+    assert path.read_bytes() == b"x\n"
+
+
+def test_field_types_map_every_run_field() -> None:
+    profile = seed.load_profile()
+    types = seed.field_types(profile.entities["sim_run"])
+    assert types["obs_mean"] == "number"
+    assert types["data_path"] == "path"
+
+
+def test_deck_args_candidate_only_flag_is_parsed() -> None:
+    assert deck.parse_args(["--candidate-only"]).candidate_only is True
+    assert deck.parse_args([]).candidate_only is False

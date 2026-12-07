@@ -348,9 +348,7 @@ export const en = {
     pathLabel: 'Vault path',
     reason: {
       seedSourceMissing:
-        'The vault folder is empty, but the sample vault selected by SEED_SAMPLE_SET is missing from the app.',
-      seedProfileMismatch:
-        'The vault folder is empty, but the sample set (SEED_SAMPLE_SET) was written for another profile than ACTIVE_PROFILE, so nothing was copied. In .env, set SEED_SAMPLE_SET to match ACTIVE_PROFILE (md for computational-sim, tbg for evidence-lab) or set SEED_SAMPLE_VAULT=false, then restart.',
+        'The vault folder is empty, but the sample vault (sample_vault/) is missing from the app. Rebuild the image, or set SEED_SAMPLE_VAULT=false and restart.',
     },
   },
   adoption: {

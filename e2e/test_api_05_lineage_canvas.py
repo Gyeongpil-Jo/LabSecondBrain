@@ -1,43 +1,54 @@
 """Scenario 5: lineage ``.canvas`` and cross queries (docs 07 6.1, API column).
 
-The switch to ``device-lineage-eln`` is also the first of scenario 6's three
-switches; its hash comparison is checked here.
+Runs on ``computational-sim``, the profile active since the start: the seed canvas
+``Simulation lineage.canvas`` and the profile's presets, whose results are checked
+against the vault (the seed chain and scenario 4's new run).
 """
 
 from __future__ import annotations
 
 import copy
 import json
-import math
+from collections import Counter
 
 import jsonschema
 import pytest
 
 from e2e.conftest import (
     REPO_ROOT,
+    SAMPLE_DECK_NAME,
     App,
     Json,
-    ProfileLists,
-    ProfileSwitch,
     expect,
     if_match,
     notes_of_type,
-    profile_lists,
-    switch_profile,
 )
 
 pytestmark = pytest.mark.e2e
 
-FROM_PROFILE = "evidence-lab"
-PROFILE = "device-lineage-eln"
-CANVAS_NAME = "Device lineage.canvas"
+PROFILE = "computational-sim"
+CANVAS_NAME = "Simulation lineage.canvas"
 EXPORT_NAME = "E2E lineage export.canvas"
 CANVAS_SCHEMA = REPO_ROOT / "backend/core/schemas/jsoncanvas-1.0.schema.json"
-RUN_OUTPUTS = ("Ic", "Rn", "IcRn")
 MOVE_BY = 40
-# 07 6.3 (and backend/tests/test_sample_data.py): the device heading top_icrn_short.
-TOP_ICRN_SHORT_DEVICE = "G-JJ-003"
-UNTYPED_NOTE_PARAM = "Fraunhofer pattern"
+UNTYPED_NOTE_PARAM = "RMSD"
+LINEAGE_PRESET = "system_lineage"
+LINEAGE_ROOT = "17_Systems/SYS-001.md"
+# 07 6.3: SYS-001's chain in the seed (the analysis compares both runs).
+LINEAGE_SEED_NOTES = {
+    LINEAGE_ROOT,
+    "18_Sim_Inputs/INP-261110-01.md",
+    "25_Sim_Runs/SIM-261112-01.md",
+    "35_Sim_Analysis/SAN-261115-01.md",
+}
+DECK_IMPORT_NOTE = f"apoE-FH/SYS-001/{SAMPLE_DECK_NAME}.import.md"
+LINEAGE_OTHER_SYSTEM = {
+    "17_Systems/SYS-002.md",
+    "18_Sim_Inputs/INP-261110-02.md",
+    "25_Sim_Runs/SIM-261112-02.md",
+}
+QUALITY_PRESET = "quality_overview"
+RUNS_AFTER_SCENARIO4 = 3  # SIM-261112-01, SIM-261112-02 and scenario 4's run
 
 
 def canvas_path(app: App, name: str) -> str:
@@ -57,42 +68,13 @@ def allowed_writes(app: App, path: str) -> int:
     )
 
 
-def test_scenario5_switch_to_device_lineage_changes_only_the_seed_raw_run(
-    settled: App,
-) -> None:
-    """Scenarios 5 and 6: after ``PUT /api/profiles/active`` and the settle wait no
-    ``.md``/``.canvas`` file is gone or moved, and the only changed hash is the new
-    profile's seed raw run (analysed automatically)."""
-    settled.memo.put(f"lists:{FROM_PROFILE}", profile_lists(settled))
-    switch = switch_profile(settled, PROFILE)
-    settled.memo.put(f"switch:{PROFILE}", switch)
-    assert switch.response["active"] == PROFILE
-    assert len(switch.awaiting_analysis) == 1, switch.awaiting_analysis
-    assert switch.removed == set()
-    assert switch.added == set()
-    assert switch.changed == set(switch.awaiting_analysis)
-
-
-def test_scenario5_seed_iv_gate_run_gets_ic_rn_icrn(settled: App) -> None:
-    """Scenario 5: meanwhile the first tick analysed the seed ``IV-gate`` run and filled
-    ``Ic``, ``Rn``, ``IcRn`` (01 9.5)."""
-    switch = settled.memo.get(f"switch:{PROFILE}", ProfileSwitch)
-    data = settled.vault.frontmatter(switch.awaiting_analysis[0])
-    assert data["kind"] == "IV-gate"
-    assert data["status"] == "processed"
-    for key in RUN_OUTPUTS:
-        value = data[key]
-        assert isinstance(value, int | float) and math.isfinite(value), (key, value)
-
-
-def test_scenario5_switch_changes_template_and_preset_lists(settled: App) -> None:
-    """Scenario 6 (first switch): the template and preset lists change."""
-    before = settled.memo.get(f"lists:{FROM_PROFILE}", ProfileLists)
-    after = profile_lists(settled)
-    settled.memo.put(f"lists:{PROFILE}", after)
-    assert after.profile_id == PROFILE
-    assert after.entity_types != before.entity_types
-    assert after.preset_ids != before.preset_ids
+def run_preset(app: App, preset_id: str, params: dict[str, object]) -> Json:
+    return expect(
+        app.api.post(
+            f"/api/tables/presets/{preset_id}/run", json_body={"params": params}
+        ),
+        200,
+    )
 
 
 def test_scenario5_canvas_put_of_unchanged_document_writes_nothing(
@@ -235,27 +217,30 @@ def test_scenario5_every_preset_runs_without_error(settled: App) -> None:
     assert failures == {}
 
 
-def test_scenario5_top_icrn_short_first_row_is_the_sample_contract_device(
+def test_scenario5_system_lineage_holds_seed_chain_and_new_run_only(
     settled: App,
 ) -> None:
-    """Scenario 5: ``top_icrn_short``'s first row is the device 07 6.3 names, with
-    its ``L`` and best ``IcRn`` as the vault holds them."""
-    result = expect(
-        settled.api.post(
-            "/api/tables/presets/top_icrn_short/run", json_body={"params": {}}
-        ),
-        200,
-    )
+    """Scenario 5: ``system_lineage`` of ``SYS-001`` holds the seed chain of 07 6.3,
+    scenario 4's new run (its input is ``INP-261110-01``) and the sample deck's
+    import note (its PPT target is ``SYS-001``), and none of ``SYS-002``'s notes."""
+    result = run_preset(settled, LINEAGE_PRESET, {"system": "SYS-001"})
+    assert result["root"] == LINEAGE_ROOT
+    nodes = {node["path"] for node in result["graph"]["nodes"]}
+    expected = LINEAGE_SEED_NOTES | {
+        settled.memo.get("measurement_path", str),
+        f"{settled.folder(PROFILE, 'ppt_imports')}/{DECK_IMPORT_NOTE}",
+    }
+    assert nodes == expected
+    assert not nodes & LINEAGE_OTHER_SYSTEM
+
+
+def test_scenario5_quality_overview_counts_match_the_vault(settled: App) -> None:
+    """Scenario 5: ``quality_overview`` counts the runs per ``quality`` as the vault's
+    ``sim_run`` notes hold them (the two seed runs and scenario 4's run, all ``ok``)."""
+    result = run_preset(settled, QUALITY_PRESET, {})
     keys = [column["key"] for column in result["columns"]]
-    assert result["rows"], result
-    first = dict(zip(keys, result["rows"][0], strict=True))
-    assert first["device"]["name"] == TOP_ICRN_SHORT_DEVICE
-    device = settled.vault.frontmatter(first["device"]["path"])
-    assert first["L_nm"] == device["L"]
-    best = max(
-        data["IcRn"]
-        for data in notes_of_type(settled.vault, "run").values()
-        if data.get("device") == f"[[{TOP_ICRN_SHORT_DEVICE}]]"
-        and isinstance(data.get("IcRn"), int | float)
-    )
-    assert first["IcRn_max_uV"] == pytest.approx(best)
+    rows = [dict(zip(keys, row, strict=True)) for row in result["rows"]]
+    counted = {row["quality"]: row["runs"] for row in rows}
+    runs = notes_of_type(settled.vault, "sim_run").values()
+    assert counted == dict(Counter(data.get("quality") for data in runs))
+    assert counted == {"ok": RUNS_AFTER_SCENARIO4}

@@ -31,6 +31,7 @@ if TYPE_CHECKING:
     import httpx2 as httpx
 
     from backend.app_context import AppContext
+    from backend.core.profile_registry import ProfileRegistry
     from backend.settings import Settings
 
 LIVE_MARKER = "live"
@@ -185,6 +186,10 @@ BROWSER_HEADERS = {"host": TEST_HOST, "origin": TEST_ORIGIN, "x-lsb-request": "1
 """What the browser sends on a same-origin unsafe request (docs 05 2.2)."""
 UNSAFE_REQUEST_HEADERS = ("origin", "x-lsb-request")
 INDEX_READY_TIMEOUT_S = 60.0
+BUILTIN_PROFILE_ID = "computational-sim"
+"""The one built-in profile (docs 01 chapter 10)."""
+CLONE_PROFILE_ID = "sim-clone"
+"""Id of the user clone tests create when they need a second profile."""
 
 
 def app_environ(
@@ -192,8 +197,9 @@ def app_environ(
 ) -> dict[str, str]:
     """Environment for ``build_settings``: sample raw-data and PPT folders mounted.
 
-    The tests keep the ``tbg`` sample set (``sample_vault/``, ``evidence-lab``,
-    ``sample_raw_data/``, ``sample_ppt_watch/``) pinned; the app defaults to ``md``.
+    Every value is pinned (``computational-sim``, ``sample_raw_data/``,
+    ``sample_ppt_watch/``, seeding from ``sample_vault/``), so the tests do not
+    depend on the defaults of ``backend.settings``.
     """
     from backend.settings import REPO_ROOT
 
@@ -205,12 +211,27 @@ def app_environ(
         "PPT_WATCH_PATH": str(REPO_ROOT / "sample_ppt_watch"),
         "WATCH_MODE": "poll",
         "SEED_SAMPLE_VAULT": "true",
-        "SEED_SAMPLE_SET": "tbg",
-        "ACTIVE_PROFILE": "evidence-lab",
+        "ACTIVE_PROFILE": BUILTIN_PROFILE_ID,
         "TZ": TEST_TIMEZONE,
     }
     environ.update(overrides)
     return environ
+
+
+def clone_builtin_profile(
+    registry: ProfileRegistry,
+    new_id: str = CLONE_PROFILE_ID,
+    *,
+    source_id: str = BUILTIN_PROFILE_ID,
+) -> str:
+    """Clone a built-in profile into the user root and confirm its plugin trust.
+
+    The clone is a second installed profile that ``set_active`` accepts (01 11);
+    returns ``new_id``.
+    """
+    registry.clone(source_id, new_id)
+    registry.confirm_trust(new_id, registry.trust_status(new_id).files)
+    return new_id
 
 
 @pytest.fixture
@@ -225,10 +246,9 @@ def user_profiles_dir(tmp_path: Path) -> Path:
 def app_settings(vault_dir: Path, state_dir: Path, user_profiles_dir: Path) -> Settings:
     """Settings for a temporary vault and state folder.
 
-    The vault folder is empty, so start-up seeds it from ``sample_vault/`` (the
-    ``tbg`` set pinned by ``app_environ``, docs 02
-    8.3). ``sample_raw_data/`` and ``sample_ppt_watch/`` are mounted as the raw-data
-    and PPT roots; the watcher polls.
+    The vault folder is empty, so start-up seeds it from ``sample_vault/`` (docs 02
+    8.3) under ``computational-sim``. ``sample_raw_data/`` and ``sample_ppt_watch/``
+    are mounted as the raw-data and PPT roots; the watcher polls.
     """
     from backend.settings import build_settings
 

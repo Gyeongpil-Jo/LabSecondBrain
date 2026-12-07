@@ -38,11 +38,11 @@ from backend.tests.conftest import (
 )
 from backend.tests.test_assistant import HangingBody, hanging_response
 
-RAMAN_PATH: Final = "20_Measurements/Raman/Raman-261006-01.md"
-RAMAN_SOURCE: Final = f"vault://{RAMAN_PATH}"
-CITED: Final = "# Raman-261006-01"
-ANSWER: Final = "선폭은 39.3 cm⁻¹입니다."
-QUESTION: Final = "[[Raman-261006-01]] 2D 피크 폭은?"
+RUN_PATH: Final = "25_Sim_Runs/SIM-261112-01.md"
+RUN_SOURCE: Final = f"vault://{RUN_PATH}"
+CITED: Final = "# SIM-261112-01"
+ANSWER: Final = "평균 골격 RMSD는 0.579 nm입니다."
+QUESTION: Final = "[[SIM-261112-01]] 평균 골격 RMSD는?"
 SENTINEL_KEY: Final = "sk-ant-test-SENTINEL"
 ASK: Final = "/api/assistant/ask"
 CONVERSATIONS: Final = "/api/assistant/conversations"
@@ -76,7 +76,7 @@ def frame(event: str, data: object) -> bytes:
 
 
 def cited_answer(title: str = "model title") -> list[dict[str, object]]:
-    citation = search_result_citation(RAMAN_SOURCE, title, CITED)
+    citation = search_result_citation(RUN_SOURCE, title, CITED)
     return answer_stream([(ANSWER, [citation])])
 
 
@@ -271,7 +271,7 @@ def test_conversation_routes_list_get_and_delete(
     assert turn["question"] == QUESTION
     assert turn["display"]["segments"][0]["text"] == ANSWER
     badge = turn["display"]["segments"][0]["citations"][0]["badges"][0]
-    assert badge["path"] == RAMAN_PATH and "missing" not in badge
+    assert badge["path"] == RUN_PATH and "missing" not in badge
 
     assert client.delete(f"{CONVERSATIONS}/{conversation_id}").status_code == 204
     missing = client.get(f"{CONVERSATIONS}/{conversation_id}")

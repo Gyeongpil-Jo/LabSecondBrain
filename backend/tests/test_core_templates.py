@@ -99,7 +99,7 @@ WEB_CLIP_KEYS: Final = (
 EXAMPLE_WEEKLY_AUDIT: Final = """---
 type: weekly_audit
 date: "2026-12-07"
-profile: "evidence-lab"
+profile: "computational-sim"
 pending_analysis: 3
 quality_check: 1
 pending_candidates: 7
@@ -115,7 +115,7 @@ body_sha256: "<body sha256>"
 
 ## 분석 대기 (3)
 
-- [[Raman-261007-01]] · Raman · `raman/Raman-261007-01.csv`
+- [[SIM-261112-02]] · Simulation run · `apoe-fh/ff14sb_clust5_4.csv`
 """
 
 EXAMPLE_WEB_CLIP: Final = """---
@@ -153,12 +153,12 @@ def example_audit_variables() -> dict[str, JsonValue]:
     section: dict[str, JsonValue] = {
         "title": "분석 대기",
         "count": 3,
-        "items": ["[[Raman-261007-01]] · Raman · `raman/Raman-261007-01.csv`"],
+        "items": ["[[SIM-261112-02]] · Simulation run · `apoe-fh/ff14sb_clust5_4.csv`"],
         "more": 0,
     }
     return {
         "date": "2026-12-07",
-        "profile": "evidence-lab",
+        "profile": "computational-sim",
         **counts,
         "sections": [section],
     }

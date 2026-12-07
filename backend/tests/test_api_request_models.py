@@ -28,8 +28,8 @@ API_PREFIX: Final = "/api/"
 ORIGIN_KEYS: Final = ("actor", "origin", "origin_detail")
 FORBIDDEN_EXTRA: Final = "extra_forbidden"
 ORIGIN_VALUE: Final = "agent"
-SAMPLE_NOTE: Final = "10_Samples/S-261006-01.md"
-NEW_NOTE: Final = "10_Samples/S-261006-90.md"
+SAMPLE_NOTE: Final = "17_Systems/SYS-001.md"
+NEW_NOTE: Final = "17_Systems/SYS-090.md"
 
 
 def _build_app(settings: Settings) -> FastAPI:

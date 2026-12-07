@@ -10,7 +10,7 @@ function snapshot(overrides: Partial<SnapshotInfo> = {}): SnapshotInfo {
   return {
     sha: 'abc1234',
     committed_at: '2026-12-06T10:00:00+09:00',
-    subject: 'analyze: R-01',
+    subject: 'analyze: SIM-261112-01',
     kind: 'agent',
     batch_id: 'batch-1',
     origin_detail: 'worker:analyzer',
@@ -40,7 +40,7 @@ describe('SnapshotList', () => {
     const client = createTestQueryClient()
     seedShell(client)
     renderWithProviders(<SnapshotList />, { client })
-    await screen.findByText('analyze: R-01')
+    await screen.findByText('analyze: SIM-261112-01')
     expect(api.last('GET /api/git/snapshots')?.query.get('limit')).toBe('20')
     expect(screen.getAllByRole('button', { name: 'Roll back…' })).toHaveLength(1)
     expect(screen.getByText('Rolled back')).toBeInTheDocument()
@@ -52,9 +52,9 @@ describe('SnapshotList', () => {
   it('test_snapshot_expands_files_and_colours_patch_by_first_character', async () => {
     const api = mockApi({
       'GET /api/git/snapshots': json({ items: [snapshot()] }),
-      'GET /api/git/snapshots/:sha/files': json({ items: [{ path: '20_Measurements/R-01.md', status: 'M' }] }),
+      'GET /api/git/snapshots/:sha/files': json({ items: [{ path: '25_Sim_Runs/SIM-261112-01.md', status: 'M' }] }),
       'GET /api/git/snapshots/:sha/diff': json({
-        path: '20_Measurements/R-01.md',
+        path: '25_Sim_Runs/SIM-261112-01.md',
         patch: '@@ -1,2 +1,2 @@\n-status: raw\n+status: processed\n context',
         truncated: true,
       }),
@@ -62,14 +62,14 @@ describe('SnapshotList', () => {
     const client = createTestQueryClient()
     seedShell(client)
     renderWithProviders(<SnapshotList />, { client })
-    await userEvent.click(await screen.findByRole('button', { name: 'Show files of analyze: R-01' }))
-    await userEvent.click(await screen.findByRole('button', { name: /20_Measurements\/R-01.md/ }))
+    await userEvent.click(await screen.findByRole('button', { name: 'Show files of analyze: SIM-261112-01' }))
+    await userEvent.click(await screen.findByRole('button', { name: /25_Sim_Runs\/SIM-261112-01.md/ }))
     const added = await screen.findByText('+status: processed')
     expect(added).toHaveAttribute('data-tone', 'added')
     expect(screen.getByText('-status: raw')).toHaveAttribute('data-tone', 'removed')
     expect(screen.getByText('@@ -1,2 +1,2 @@')).toHaveAttribute('data-tone', 'hunk')
     expect(screen.getByText('The diff was cut at 1 MiB.')).toBeInTheDocument()
-    expect(api.last('GET /api/git/snapshots/:sha/diff')?.query.get('path')).toBe('20_Measurements/R-01.md')
+    expect(api.last('GET /api/git/snapshots/:sha/diff')?.query.get('path')).toBe('25_Sim_Runs/SIM-261112-01.md')
     expect(within(added.closest('pre') as HTMLElement).queryByRole('link')).toBeNull()
   })
 

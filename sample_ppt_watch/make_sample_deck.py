@@ -41,55 +41,62 @@ from backend.workers.ppt_deck import content_hash, extract_slides
 
 # --- Slide contents (imported by tests) -------------------------------------
 
-SAMPLE_ID = "S-261006-01"
-CONCEPT_WIKILINK = "[[Raman 2D band]]"
-LITERATURE_CITEKEY = "seo2025moire"
-LITERATURE_TITLE = "Moiré renormalization of the Raman 2D band near the magic angle"
-SEED_EVIDENCE_SENTENCE = (
-    "Near a twist angle of about 1.1 degrees the superlattice bands become "
-    "nearly flat, so electron correlations should dominate."
+SYSTEM_ID = "SYS-001"
+CONCEPT_WIKILINK = "[[RMSD]]"
+LITERATURE_CITEKEY = "chernyaeva2023apoe"
+LITERATURE_TITLE = (
+    "Reduced binding of apoE4 to complement factor H promotes amyloid-beta "
+    "oligomerization and neuroinflammation"
 )
-SEED_TARGET_NOTE = "Magic angle"
+SEED_EVIDENCE_SENTENCE = (
+    "In the NPT runs the fluctuations of the box volume tell us how compressible "
+    "the solvated complex is, provided the barostat samples the right ensemble."
+)
+SEED_TARGET_NOTE = "Isothermal compressibility"
 
-OVERVIEW_SLIDE_TITLE = f"Sample overview: {SAMPLE_ID}"
+OVERVIEW_SLIDE_TITLE = f"System overview: {SYSTEM_ID}"
 OVERVIEW_SLIDE_BODY = (
-    "Twisted bilayer graphene, target twist 1.1°, hBN encapsulated",
-    "Clean central area of about 8 × 10 µm, two bubbles near the edge",
-    f"Background: {CONCEPT_WIKILINK}",
+    "apoE2 (residues 23–162) with complement factor H CCP5–7, "
+    "HADDOCK model cluster 5 structure 4",
+    "CHARMM36m, TIP3P water, 3 Cl⁻, 170,210 atoms, NPT 298 K and 1 bar, 250 ns",
+    f"Stability measure: {CONCEPT_WIKILINK} of the complex backbone",
 )
 OVERVIEW_SLIDE_NOTES = (
-    "Show the optical image first and point out the clean central area."
+    "Show the starting structure first and point out the apoE2–FH interface."
 )
 
 LITERATURE_SLIDE_TITLE = "Literature"
 LITERATURE_SLIDE_BODY = (
-    "Seo et al. (2025)",
+    "Chernyaeva et al. (2023), EMBO Reports",
     LITERATURE_TITLE,
-    "Linewidth grows from 26 to above 40 cm⁻¹ below 1.3°",
+    "Fig EV2: many docked models dissociated quickly; "
+    "cluster 5 was on average the most stable",
 )
 
 BACKUP_SLIDE_TITLE = "Backup data"
 BACKUP_SLIDE_BODY = (
-    "2D linewidth by position (cm⁻¹)",
-    "Center: 39.3  |  Edge: 34.1  |  Bernal reference: 51.8",
-    "2D/G intensity ratio at center: 1.41",
+    "Backbone RMSD by quarter of the run (nm)",
+    "CHARMM36m: 0.53 | 0.59 | 0.62 | 0.58   ff14SB: 0.48 | 0.49 | 0.49 | 0.54",
+    "FH RMSD after fitting on apoE2, CHARMM36m (nm): 1.16 | 1.15 | 1.30 | 1.47",
 )
 
-KOREAN_SLIDE_TITLE = "측정 계획"
+KOREAN_SLIDE_TITLE = "역장 비교 계획"
 KOREAN_SLIDE_BODY = (
-    "다음 주에는 시료 중심부에서 1 µm 간격으로 Raman 맵을 얻는다.",
-    "2D 반치폭과 2D/G 세기 비의 분포를 함께 본다.",
-    "G 피크 위치로 변형 성분을 따로 추정해 각 무질서와 구분한다.",
+    "같은 시작 구조를 CHARMM36m과 Amber ff14SB로 각각 250 ns 돌린 두 런을 비교한다.",
+    "골격 RMSD, 회전 반경, apoE2에 맞춘 FH RMSD를 네 구간 평균으로 나눠 본다.",
+    "열용량과 압축률은 설정이 같은 런끼리만 비교한다.",
 )
-KOREAN_SLIDE_NOTES = "레이저 출력은 0.5 mW로 유지하고 맵 하나에 두 시간을 잡는다."
+KOREAN_SLIDE_NOTES = (
+    "두 런은 차단 거리와 분산 보정도 다르므로 차이를 역장만의 효과로 읽지 않는다."
+)
 
-SEED_SLIDE_TITLE = "Why the twist angle matters"
+SEED_SLIDE_TITLE = "Reading the box volume"
 SEED_SLIDE_BODY = (SEED_EVIDENCE_SENTENCE,)
 
 LOGISTICS_SLIDE_TITLE = "Lab logistics"
 LOGISTICS_SLIDE_BODY = (
-    "The cryostat is booked on Thursday afternoon.",
-    "Please return the tweezers to the glovebox drawer after use.",
+    "The GPU queue is closed for maintenance on Friday morning.",
+    "Please move finished trajectories to the archive disk.",
     "Next group meeting moves to room 302.",
 )
 
@@ -105,17 +112,6 @@ BODY_FONT_SIZE = Pt(24)
 BLANK_LAYOUT_INDEX = 6
 HIDDEN_ATTRIBUTE = "show"
 HIDDEN_VALUE = "0"
-
-DECK_DIR = Path(__file__).resolve().parent
-PROJECT_FOLDER = "TBG"
-DECK_FILE_NAME = "LabMeeting-261006.pptx"
-DECK_PATH = DECK_DIR / PROJECT_FOLDER / DECK_FILE_NAME
-DECK_SOURCE_PATH = f"{PROJECT_FOLDER}/{DECK_FILE_NAME}"
-"""The deck's ``source_path``: its path under the PPT watch root (docs 03 4.2)."""
-DECK_TITLE = "Lab meeting 2026-10-06"
-DECK_AUTHOR = "Lab Second Brain sample data"
-# Fixed so that docProps/core.xml does not depend on when the script ran.
-DECK_TIMESTAMP = datetime(2026, 10, 6, 9, 0, 0)
 
 
 @dataclass(frozen=True)
@@ -144,6 +140,19 @@ HIDDEN_SLIDE_NUMBER = 3
 KOREAN_SLIDE_NUMBER = 4
 SEED_SLIDE_NUMBER = 5
 UNRELATED_SLIDE_NUMBER = 6
+
+# --- Deck file ---------------------------------------------------------------
+
+DECK_DIR = Path(__file__).resolve().parent
+PROJECT_FOLDER = "apoE-FH"
+DECK_FILE_NAME = "LabMeeting-261118.pptx"
+DECK_PATH = DECK_DIR / PROJECT_FOLDER / DECK_FILE_NAME
+DECK_SOURCE_PATH = f"{PROJECT_FOLDER}/{DECK_FILE_NAME}"
+"""The deck's ``source_path``: its path under the PPT watch root (docs 03 4.2)."""
+DECK_TITLE = "Lab meeting 2026-11-18"
+DECK_AUTHOR = "Lab Second Brain sample data"
+# Fixed so that docProps/core.xml does not depend on when the script ran.
+DECK_TIMESTAMP = datetime(2026, 11, 18, 9, 0, 0)
 
 
 def add_text_box(
@@ -208,15 +217,17 @@ def write_deck(path: Path = DECK_PATH) -> Path:
 
 REPO_ROOT = DECK_DIR.parent
 SAMPLE_VAULT_DIR = REPO_ROOT / "sample_vault"
-REVIEW_PROFILE_FILE = REPO_ROOT / "profiles" / "evidence-lab" / "profile.yaml"
+REVIEW_PROFILE_FILE = REPO_ROOT / "profiles" / "computational-sim" / "profile.yaml"
 FOLDERS_KEY = "folders"
 REVIEW_ROLE = "ppt_review"
 NOTE_SUFFIX = ".md"
 
 SEED_CANDIDATE_DECISION = "pending"
 SEED_CANDIDATE_LINK_METHOD = "llm_inferred"
+
 SEED_CANDIDATE_REASON = (
-    "샘플 데이터: 슬라이드가 말하는 1.1도 근처의 평탄한 띠는 이 개념 노트의 주제다."
+    "샘플 데이터: 슬라이드가 말하는 NPT 상자 부피의 요동은 이 개념 노트가 정의하는 "
+    "등온 압축률을 재는 방법이다."
 )
 SEED_CANDIDATE_CONFIDENCE = 0.8
 SEED_CANDIDATE_ORIGIN = "llm:track_b"
@@ -224,7 +235,7 @@ SEED_CANDIDATE_ORIGIN = "llm:track_b"
 
 
 def review_folder(profile_file: Path = REVIEW_PROFILE_FILE) -> str:
-    """The ``{ppt_review}`` role folder; the three built-ins share it (01 2.2)."""
+    """The ``{ppt_review}`` role folder of the review profile (01 2.2)."""
     profile = yaml.safe_load(profile_file.read_text(encoding="utf-8"))
     return str(profile[FOLDERS_KEY][REVIEW_ROLE]).strip("/")
 
@@ -240,7 +251,7 @@ def sample_deck_name() -> str:
 
 
 def seed_candidate_record(deck_path: Path = DECK_PATH) -> CandidateRecord:
-    """The pending candidate between the fifth slide and ``Magic angle``.
+    """The pending candidate between the fifth slide and the compressibility concept.
 
     Every hash comes from ``deck_path`` with the functions the PPT watcher uses,
     so importing that file leaves the candidate valid (03 5.5 step 2).

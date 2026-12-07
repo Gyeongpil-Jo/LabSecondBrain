@@ -143,9 +143,9 @@ describe('i18n', () => {
   })
 
   it('test_localize_picks_language_or_keeps_string', () => {
-    expect(localize({ ko: '시료', en: 'Sample' }, 'ko')).toBe('시료')
-    expect(localize({ ko: '', en: 'Sample' }, 'ko')).toBe('Sample')
-    expect(localize('Raman', 'ko')).toBe('Raman')
+    expect(localize({ ko: '계', en: 'System' }, 'ko')).toBe('계')
+    expect(localize({ ko: '', en: 'System' }, 'ko')).toBe('System')
+    expect(localize('RMSD', 'ko')).toBe('RMSD')
     expect(localize(null, 'en')).toBe('')
   })
 })

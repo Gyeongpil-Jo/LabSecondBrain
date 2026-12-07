@@ -4,7 +4,7 @@ The knowledge linker ranks literature and concept notes against each slide's
 text with ``Bm25Index(docs).top(query, k)``. Tokens are taken after NFKC and
 casefold: runs of two or more ASCII letters and digits, and character bigrams
 of Hangul and Han runs. Bigrams let a query word with a particle attached
-("그래핀은") or a compound written without spaces still meet the note's word.
+("역장은") or a compound written without spaces still meet the note's word.
 """
 
 from __future__ import annotations

@@ -1,7 +1,7 @@
 # computational-sim: simulation lineage notes (docs 01 chapter 10, designed on the
 # principles of schema.md: flat YAML, one note per run or artefact, quoted wikilinks).
 # The four common entities (literature_import, literature, concept, project) and the
-# literature block are shared byte-for-byte with the other built-in profiles (01 8.4).
+# literature block follow the common definitions of 01 8.4.
 schema_version: 1
 id: computational-sim
 name: {ko: 계산 시뮬레이션, en: Computational simulation}
@@ -156,7 +156,7 @@ entities:
     parent_link_fields:
       - {field: runs, parent: sim_run, cardinality: many, required: true}
 
-  # --- common entities (01 8.4): identical in all three built-in profiles ---
+  # --- common entities (01 8.4) ---
   literature_import:
     label: {ko: 문헌 가져오기, en: Literature import}
     folder: "{literature}"

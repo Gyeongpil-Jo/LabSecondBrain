@@ -16,7 +16,7 @@ function setup(path: string, status = statusFixture()) {
   installFakeWebSocket()
   const api = mockApi({
     'GET /api/jobs': json({ items: [], total: 0, limit: 50, offset: 0 }),
-    'GET /api/templates': json({ profile_id: 'evidence-lab', entities: [], quick_actions: [] }),
+    'GET /api/templates': json({ profile_id: 'computational-sim', entities: [], quick_actions: [] }),
     'GET /api/settings': json({ paths: { vault: './data/vault', raw: null, ppt_watch: null, user_profiles: null } }),
     'GET /api/vault/adoption': json({ preview: { md_files: 3 }, profiles: [] }),
   })

@@ -23,6 +23,7 @@ from backend.core.guardrails import (
     writes_suspended_error,
 )
 from backend.core.proc import run_tool, running_tool_groups
+from backend.tests.conftest import BUILTIN_PROFILE_ID, CLONE_PROFILE_ID
 from backend.tests.test_vault_writer import RecordingNotifier
 from backend.tests.worker_fakes import (
     WAIT_TIMEOUT_S,
@@ -505,7 +506,7 @@ def test_profile_change_drops_periodic_jobs_and_restarts_first_tick(
     supervisor.submit(_periodic(key="a"))
     human = supervisor.submit(make_job(key="b"))
 
-    supervisor.on_profile_changed("device-lineage-eln")
+    supervisor.on_profile_changed(CLONE_PROFILE_ID)
 
     assert supervisor.queued_count() == 1
     assert jobs.get(human.id) is not None
@@ -536,10 +537,10 @@ def test_profile_change_is_forwarded_to_every_worker_that_listens(
     for worker in (first, second, silent):
         supervisor.register(worker)
 
-    supervisor.on_profile_changed("device-lineage-eln")
+    supervisor.on_profile_changed(CLONE_PROFILE_ID)
 
-    assert first.profile_changes == ["device-lineage-eln"]
-    assert second.profile_changes == ["device-lineage-eln"]
+    assert first.profile_changes == [CLONE_PROFILE_ID]
+    assert second.profile_changes == [CLONE_PROFILE_ID]
 
 
 def test_failing_worker_profile_hook_is_logged_and_others_still_hear(
@@ -814,7 +815,7 @@ def test_apply_profile_change_reaches_worker_with_the_active_profile(
     app_ctx.apply_profile_change()
     assert app_ctx.wait_index_ready(WAIT_TIMEOUT_S * 6)
 
-    assert worker.profile_changes == ["evidence-lab"]
+    assert worker.profile_changes == [BUILTIN_PROFILE_ID]
 
 
 def test_installed_supervisor_resolves_writes_suspended_once_writes_recover(

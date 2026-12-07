@@ -46,13 +46,13 @@ OPERATION_FLOOD_ITEMS: Final = 120_000
 SHORT_TIMEOUT_S: Final = 1.0
 CATASTROPHIC_INPUT: Final = "a" * 32 + "b"
 
-KOREAN_TEXT: Final = '기판: SiO2/Si — 신호 약함. "G" 피크 # 주석 아님'
-KOREAN_LINK: Final = "트위스트 이중층 그래핀"
-LINK_WITH_COLON: Final = "층수: 단층 vs 이중층"
+KOREAN_TEXT: Final = '조성: apoE2/FH — 수렴 약함. "RMSD" 증가 # 주석 아님'
+KOREAN_LINK: Final = "apoE2–FH 복합체 안정성"
+LINK_WITH_COLON: Final = "역장: CHARMM36m vs ff14SB"
 INJECTED_DECISION: Final = "x\ndecision: approved"
 CLIP_VALUES: Final[Mapping[str, str]] = {
     "clip_markdown": "본문 {{ not_a_variable }} {% if x %} 그대로",
-    "clip_description": "설명: 그래핀",
+    "clip_description": "설명: 단백질 복합체",
     "clip_published": "2026-10-06",
     "clip_arxiv_id": "2610.01234",
     "clip_pdf_url": "https://arxiv.org/pdf/2610.01234",
@@ -122,7 +122,7 @@ def plausible_value(field: Mapping[str, Any], entity: Mapping[str, Any]) -> Json
     if field_type == "enum":
         return first_enum_value(field, entity)
     if field_type == "path":
-        return "Raman/2026-10-06/S12 map.csv"
+        return "apoe-fh/2026-11-12/c36 run.csv"
     if field_type == "date":
         return clock.today_local().isoformat()
     if field_type == "datetime":
@@ -134,7 +134,7 @@ def plausible_value(field: Mapping[str, Any], entity: Mapping[str, Any]) -> Json
     if field_type == "link":
         return KOREAN_LINK
     if field_type == "link_list":
-        return ["G-JJ-001", LINK_WITH_COLON]
+        return ["SIM-261112-01", LINK_WITH_COLON]
     if field_type == "list":
         return ["첫 항목", "second: item"]
     raise AssertionError(f"unknown field type {field_type}")
@@ -200,29 +200,43 @@ def test_builtin_template_with_empty_values_passes_check_rendered(
 
 
 def test_render_korean_and_wikilink_values_are_quoted(runner: KnapRunner) -> None:
-    template = PROFILES_DIR / "evidence-lab" / "templates" / "sample.knap.md"
-    values: dict[str, JsonValue] = {
-        "date": "2026-10-06",
-        "material": KOREAN_TEXT,
-        "substrate": "SiO2/Si",
-        "measurements": ["Raman-261006-01"],
+    templates = PROFILES_DIR / "computational-sim" / "templates"
+    system_values: dict[str, JsonValue] = {
+        "codebase": KOREAN_LINK,
+        "protocol": LINK_WITH_COLON,
+        "composition": KOREAN_TEXT,
+        "n_atoms": 170210,
+        "force_field": "CHARMM36m",
+        "water_model": "TIP3P",
+        "ions": "",
+        "box": "",
+        "structure_path": "",
+        "status": "prepared",
+    }
+    system = render_and_check(runner, templates / "system.knap.md", system_values)
+    assert f'codebase: "[[{KOREAN_LINK}]]"' in system
+    assert f'protocol: "[[{LINK_WITH_COLON}]]"' in system
+    assert '"조성: apoE2/FH — 수렴 약함. \\"RMSD\\" 증가 # 주석 아님"' in system
+    literature_values: dict[str, JsonValue] = {
+        "citekey": "chernyaeva2023apoe",
+        "topics": ["RMSD"],
         "projects": [KOREAN_LINK, LINK_WITH_COLON],
     }
-    output = render_and_check(runner, template, values)
-    assert f'  - "[[{KOREAN_LINK}]]"' in output
-    assert f'  - "[[{LINK_WITH_COLON}]]"' in output
-    assert '"기판: SiO2/Si — 신호 약함. \\"G\\" 피크 # 주석 아님"' in output
+    literature = render_and_check(
+        runner, templates / "literature.knap.md", literature_values
+    )
+    assert f'  - "[[{KOREAN_LINK}]]"' in literature
+    assert f'  - "[[{LINK_WITH_COLON}]]"' in literature
 
 
 def test_render_value_with_newline_stays_inside_quoted_scalar(
     runner: KnapRunner,
 ) -> None:
-    template = PROFILES_DIR / "evidence-lab" / "templates" / "instrument.knap.md"
+    template = PROFILES_DIR / "computational-sim" / "templates" / "codebase.knap.md"
     values: dict[str, JsonValue] = {
-        "model": INJECTED_DECISION,
-        "location": "",
-        "status": "ok",
-        "issue": "",
+        "repo_url": INJECTED_DECISION,
+        "version": "",
+        "language": "",
     }
     output = render_and_check(runner, template, values)
     assert "\ndecision:" not in output
@@ -604,19 +618,19 @@ def test_check_rendered_unquoted_wikilink_rejected(
     runner: KnapRunner, tmp_path: Path
 ) -> None:
     template = write_template(
-        tmp_path, "---\ntype: x\nsample: {{ sample | wikilink }}\n---\n"
+        tmp_path, "---\ntype: x\nsystem: {{ system | wikilink }}\n---\n"
     )
-    output = runner.render(template, {"sample": "S-261006-03"}).output
-    assert "sample: [[S-261006-03]]" in output
+    output = runner.render(template, {"system": "SYS-001"}).output
+    assert "system: [[SYS-001]]" in output
     with pytest.raises(KnapOutputError) as raised:
         check_rendered(
             output,
             note_type="x",
-            expected={"sample": "S-261006-03"},
-            allowed_keys=["sample"],
+            expected={"system": "SYS-001"},
+            allowed_keys=["system"],
         )
     assert raised.value.reason == "nested_value"
-    assert raised.value.key == "sample"
+    assert raised.value.key == "system"
 
 
 @pytest.mark.parametrize(

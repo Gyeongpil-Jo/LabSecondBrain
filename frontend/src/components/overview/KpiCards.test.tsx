@@ -20,15 +20,15 @@ const SUMMARY: AuditSummary = {
 }
 
 const PROFILE = {
-  id: 'evidence-lab',
+  id: 'computational-sim',
   profile: {
     analysis: {
-      entity: 'measurement',
+      entity: 'sim_run',
       state_field: 'status',
       pending_value: 'raw',
       done_value: 'processed',
       quality_field: 'quality',
-      data_path_field: 'raw_path',
+      data_path_field: 'data_path',
     },
   },
 } as unknown as ProfileDetail
@@ -37,7 +37,7 @@ const REPORT: AuditReport = {
   path: '90_Dashboards/Audit 2026-12-06.md',
   name: 'Audit 2026-12-06',
   date: '2026-12-06',
-  profile: 'evidence-lab',
+  profile: 'computational-sim',
   mtime: '2026-12-06T09:00:00+09:00',
   sha256: 'a'.repeat(64),
 }
@@ -70,7 +70,7 @@ describe('KpiCards', () => {
     await waitFor(() => expect(card).toBeEnabled())
     await userEvent.click(card)
     expect(router.state.location.pathname).toBe('/tables')
-    expect(router.state.location.search).toBe('?type=measurement')
+    expect(router.state.location.search).toBe('?type=sim_run')
     expect(router.state.location.state).toEqual({
       filters: [{ field: 'status', value: { kind: 'enum', anyOf: ['raw'] } }],
     })

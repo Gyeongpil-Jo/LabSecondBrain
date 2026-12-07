@@ -14,23 +14,29 @@ import { json, mockApi } from '@/test/api'
 import { installFakeWebSocket } from '@/test/ws'
 
 const templates: TemplatesInfo = {
-  profile_id: 'evidence-lab',
+  profile_id: 'computational-sim',
   entities: [
     {
-      type: 'sample',
-      label: { ko: '시료', en: 'Sample' },
-      template: 'sample.knap.md',
+      type: 'system',
+      label: { ko: '계 구성', en: 'System' },
+      template: 'system.knap.md',
       quick_capture: true,
       name_input: false,
     },
-    { type: 'run', label: { ko: '런', en: 'Run' }, template: 'run.knap.md', quick_capture: false, name_input: false },
+    {
+      type: 'sim_run',
+      label: { ko: '런', en: 'Run' },
+      template: 'sim_run.knap.md',
+      quick_capture: false,
+      name_input: false,
+    },
   ],
   quick_actions: [
     {
-      id: 'set_device_status',
-      title: { ko: '소자 상태 변경', en: 'Set device status' },
+      id: 'set_system_status',
+      title: { ko: '계 상태 변경', en: 'Set system status' },
       action: 'patch',
-      entity: 'device',
+      entity: 'system',
     },
   ],
 }
@@ -41,7 +47,9 @@ function setup(status = statusFixture()) {
     'GET /api/jobs': json({ items: [], total: 0, limit: 50, offset: 0 }),
     'GET /api/templates': json(templates),
     'GET /api/notes/names': json({
-      items: [{ name: 'S-001', path: '10_Samples/S-001.md', title: 'S-001', type: 'sample', ext: 'md', unique: true }],
+      items: [
+        { name: 'SYS-001', path: '17_Systems/SYS-001.md', title: 'SYS-001', type: 'system', ext: 'md', unique: true },
+      ],
     }),
   })
   const client = createTestQueryClient()
@@ -104,9 +112,9 @@ describe('CommandPalette', () => {
     setup()
     await screen.findByRole('heading', { name: 'Approvals' })
     act(() => setUi({ paletteOpen: true }))
-    await userEvent.type(await screen.findByRole('combobox'), '시료')
-    await userEvent.click(await screen.findByRole('option', { name: 'New Sample' }))
-    expect(getUi().modal).toEqual({ kind: 'quickCapture', form: { kind: 'entity', id: 'sample' } })
+    await userEvent.type(await screen.findByRole('combobox'), '계 구성')
+    await userEvent.click(await screen.findByRole('option', { name: 'New System' }))
+    expect(getUi().modal).toEqual({ kind: 'quickCapture', form: { kind: 'entity', id: 'system' } })
     expect(await screen.findByRole('dialog', { name: 'Quick Capture' })).toBeInTheDocument()
   })
 
@@ -114,10 +122,10 @@ describe('CommandPalette', () => {
     const { api, router } = setup()
     await screen.findByRole('heading', { name: 'Approvals' })
     act(() => setUi({ paletteOpen: true }))
-    await userEvent.type(await screen.findByRole('combobox'), 'S-0')
-    await userEvent.click(await screen.findByRole('option', { name: /S-001/ }))
-    await waitFor(() => expect(router.state.location.search).toBe('?path=10_Samples%2FS-001.md'))
-    expect(api.last('GET /api/notes/names')?.query.get('q')).toBe('S-0')
+    await userEvent.type(await screen.findByRole('combobox'), 'SYS-0')
+    await userEvent.click(await screen.findByRole('option', { name: /SYS-001/ }))
+    await waitFor(() => expect(router.state.location.search).toBe('?path=17_Systems%2FSYS-001.md'))
+    expect(api.last('GET /api/notes/names')?.query.get('q')).toBe('SYS-0')
     expect(api.last('GET /api/notes/names')?.query.get('limit')).toBe('20')
   })
 

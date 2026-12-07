@@ -3,8 +3,8 @@ import type { PresetColumn } from '@/api/types'
 import { BAR_CHART_MAX_CATEGORIES, BarChart, barChartData } from '@/components/tables/BarChart'
 
 const columns: PresetColumn[] = [
-  { key: 'technique', label: 'technique', type: 'text', note: false },
-  { key: 'measurements', label: 'measurements', type: 'number', note: false },
+  { key: 'kind', label: 'kind', type: 'text', note: false },
+  { key: 'runs', label: 'runs', type: 'number', note: false },
 ]
 
 describe('BarChart', () => {
@@ -12,37 +12,37 @@ describe('BarChart', () => {
     const data = barChartData(
       columns,
       [
-        ['Raman', 12],
-        ['PL', 3.5],
-        ['AFM', null],
-        [{ name: 'XRD', path: null }, 2],
+        ['md', 12],
+        ['mc', 3.5],
+        ['scf', null],
+        [{ name: 'remd', path: null }, 2],
       ],
-      'technique',
-      'measurements',
+      'kind',
+      'runs',
     )
     expect(data).toEqual([
-      { label: 'Raman', value: 12 },
-      { label: 'PL', value: 3.5 },
-      { label: 'XRD', value: 2 },
+      { label: 'md', value: 12 },
+      { label: 'mc', value: 3.5 },
+      { label: 'remd', value: 2 },
     ])
-    expect(barChartData(columns, [['Raman', 1]], 'missing', 'measurements')).toEqual([])
+    expect(barChartData(columns, [['md', 1]], 'missing', 'runs')).toEqual([])
   })
 
   it('test_bar_chart_draws_one_bar_per_category_with_its_value', () => {
     render(
       <BarChart
-        label="measurements by technique"
+        label="runs by kind"
         data={[
-          { label: 'Raman', value: 12 },
-          { label: 'PL', value: 3 },
+          { label: 'md', value: 12 },
+          { label: 'mc', value: 3 },
         ]}
       />,
     )
-    const chart = screen.getByRole('img', { name: 'measurements by technique' })
+    const chart = screen.getByRole('img', { name: 'runs by kind' })
     const bars = chart.querySelectorAll('rect.bar')
     expect(bars).toHaveLength(2)
     expect(Number(bars[0]?.getAttribute('width'))).toBeGreaterThan(Number(bars[1]?.getAttribute('width')))
-    expect(chart).toHaveTextContent('Raman')
+    expect(chart).toHaveTextContent('md')
     expect(chart).toHaveTextContent('12')
     expect(chart).toHaveTextContent('3')
     expect(chart.innerHTML).not.toMatch(/#[0-9a-f]{3,6}|rgb\(/i)

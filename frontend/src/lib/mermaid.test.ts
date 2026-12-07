@@ -43,7 +43,7 @@ describe('renderMermaid', () => {
       'gitGraph\n  commit\n  branch dev\n  checkout dev\n  commit\n  checkout main\n  merge dev',
     )
     const journey = renderMermaid(
-      'journey\n  title Sample prep\n  section Day 1\n    Clean wafer: 5: Me\n    Spin coat: 3: Me',
+      'journey\n  title System prep\n  section Day 1\n    Solvate box: 5: Me\n    Minimise energy: 3: Me',
     )
     expect(gitGraph).toMatchObject({ ok: true, type: 'gitGraph' })
     expect(journey).toMatchObject({ ok: true, type: 'journey' })

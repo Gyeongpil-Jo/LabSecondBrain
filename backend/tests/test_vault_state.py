@@ -20,6 +20,7 @@ import yaml
 
 from backend.core import proc
 from backend.core.git_manager import GitSnapshotManager
+from backend.core.knap_runner import KNAP_BIN, KnapRunner
 from backend.core.profile_loader import ProfileRegistry
 from backend.core.vault_state import (
     APP_DB_MIGRATIONS,
@@ -38,23 +39,28 @@ from backend.core.vault_state import (
     prepare_app_database,
     read_vault_config,
 )
-from backend.tests.conftest import FROZEN_NOW
+from backend.tests.conftest import (
+    BUILTIN_PROFILE_ID,
+    CLONE_PROFILE_ID,
+    FROZEN_NOW,
+    clone_builtin_profile,
+)
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 SAMPLE_VAULT = REPO_ROOT / "sample_vault"
 BUILTIN_PROFILES = REPO_ROOT / "profiles"
 GIT_TIMEOUT_S = 60.0
-NOTE = "10_Samples/S-001.md"
-NOTE_TEXT = '---\ntype: sample\nsample_id: "S-001"\n---\n# S-001\n'
+NOTE = "25_Sim_Runs/SIM-261112-01.md"
+NOTE_TEXT = '---\ntype: sim_run\nkind: "md"\n---\n# SIM-261112-01\n'
 BROKEN_NOTE = "00_Inbox/broken.md"
 BROKEN_NOTE_TEXT = "---\na: 1\na: 2\n---\nbody\n"
 CANVAS = "90_Dashboards/map.canvas"
 CANVAS_TEXT = '{"nodes": [], "edges": []}\n'
 PLOT_FOLDER = "_attachments/Analysis_Plots/"
-DEFAULT_PROFILE = "evidence-lab"
-OTHER_PROFILE = "computational-sim"
-NFD_NAME = unicodedata.normalize("NFD", "시료 메모.md")
-NFC_NAME = unicodedata.normalize("NFC", "시료 메모.md")
+DEFAULT_PROFILE = BUILTIN_PROFILE_ID
+OTHER_PROFILE = CLONE_PROFILE_ID
+NFD_NAME = unicodedata.normalize("NFD", "런 메모.md")
+NFC_NAME = unicodedata.normalize("NFC", "런 메모.md")
 EXCLUDE_MARKER = "# >>> labsb"
 PENDING_PATH = "30_Analysis/PPT_Knowledge/LabMeeting.md"
 UNWRITABLE_MODE = 0o555
@@ -107,7 +113,6 @@ def make_state(
     *,
     seed: bool = True,
     sample: Path | None = SAMPLE_VAULT,
-    foreign_profiles: tuple[str, ...] = (),
     initial_profile: str | None = DEFAULT_PROFILE,
 ) -> VaultState:
     git = GitSnapshotManager(vault, state)
@@ -116,7 +121,6 @@ def make_state(
         state,
         git=git,
         sample_vault_path=sample,
-        seed_foreign_profiles=foreign_profiles,
         seed_sample_vault=seed,
         initial_profile=initial_profile,
         generated_attachment_folders=[PLOT_FOLDER],
@@ -228,78 +232,20 @@ def test_seeding_with_missing_sample_reports_unavailable_and_writes_nothing(
     assert list(vault_dir.iterdir()) == []
 
 
-def test_seeding_under_foreign_profile_reports_seed_profile_mismatch_and_writes_nothing(
-    vault_dir: Path, state_dir: Path, started_states: list[VaultState]
+@pytest.mark.parametrize("initial_profile", ["my-clone", "evidence-lab", None])
+def test_seeding_under_any_initial_profile_seeds_the_vault(
+    vault_dir: Path,
+    state_dir: Path,
+    started_states: list[VaultState],
+    initial_profile: str | None,
 ) -> None:
-    state = make_state(vault_dir, state_dir, foreign_profiles=(DEFAULT_PROFILE,))
-    start(started_states, state)
-
-    status = state.status()
-    assert (status.vault, status.reason) == ("unavailable", "seed_profile_mismatch")
-    assert list(vault_dir.iterdir()) == []
-
-
-def test_seeding_under_profile_not_foreign_seeds_the_vault(
-    vault_dir: Path, state_dir: Path, started_states: list[VaultState]
-) -> None:
-    state = make_state(vault_dir, state_dir, foreign_profiles=(OTHER_PROFILE,))
+    """The one seed folder is copied whatever ``ACTIVE_PROFILE`` names (02 8.3)."""
+    state = make_state(vault_dir, state_dir, initial_profile=initial_profile)
     start(started_states, state)
 
     assert state.status().vault == "initialized"
     assert read_vault_config(vault_dir).bootstrap == "seeded"
-
-
-def test_seeding_disabled_ignores_seed_profile_mismatch(
-    vault_dir: Path, state_dir: Path, started_states: list[VaultState]
-) -> None:
-    state = make_state(
-        vault_dir, state_dir, seed=False, foreign_profiles=(DEFAULT_PROFILE,)
-    )
-    start(started_states, state)
-
-    assert state.status().vault == "initialized"
-    assert read_vault_config(vault_dir).bootstrap == "empty"
-
-
-def test_initialized_vault_ignores_seed_profile_mismatch(
-    vault_dir: Path, state_dir: Path
-) -> None:
-    first = make_state(vault_dir, state_dir)
-    first.start()
-    first.close()
-
-    second = make_state(vault_dir, state_dir, foreign_profiles=(DEFAULT_PROFILE,))
-    second.start()
-    try:
-        assert second.status().vault == "initialized"
-    finally:
-        second.close()
-
-
-@pytest.mark.parametrize(
-    ("foreign_profiles", "initial_profile", "expected"),
-    [
-        ((), DEFAULT_PROFILE, False),
-        ((OTHER_PROFILE,), DEFAULT_PROFILE, False),
-        ((OTHER_PROFILE,), None, False),
-        ((OTHER_PROFILE, DEFAULT_PROFILE), DEFAULT_PROFILE, True),
-    ],
-)
-def test_seed_profile_mismatch_is_initial_profile_among_foreign_profiles(
-    vault_dir: Path,
-    state_dir: Path,
-    foreign_profiles: tuple[str, ...],
-    initial_profile: str | None,
-    expected: bool,
-) -> None:
-    state = make_state(
-        vault_dir,
-        state_dir,
-        foreign_profiles=foreign_profiles,
-        initial_profile=initial_profile,
-    )
-
-    assert state.seed_profile_mismatch() is expected
+    assert relative_files(vault_dir) == relative_files(SAMPLE_VAULT)
 
 
 def test_restart_keeps_vault_yaml_and_ignores_new_active_profile_default(
@@ -329,7 +275,7 @@ def test_initialized_vault_without_git_gets_repository_on_start(
         'vault_id: "3f6c1d0a-9b7e-4c55-8a21-5e0f6d2b7c14"\n'
         'created_at: "2026-12-06T10:12:00+09:00"\n'
         "bootstrap: empty\n"
-        "active_profile: evidence-lab\n"
+        "active_profile: computational-sim\n"
     )
     write_file(vault_dir, ".labsb/vault.yaml", yaml_text)
     write_file(vault_dir, NOTE, NOTE_TEXT)
@@ -515,7 +461,7 @@ def test_newer_format_version_opens_read_only_and_suspends_writes(
         'vault_id: "3f6c1d0a-9b7e-4c55-8a21-5e0f6d2b7c14"\n'
         'created_at: "2026-12-06T10:12:00+09:00"\n'
         "bootstrap: seeded\n"
-        "active_profile: evidence-lab\n"
+        "active_profile: computational-sim\n"
         "future_key: kept\n"
     )
     write_file(vault_dir, ".labsb/vault.yaml", yaml_text)
@@ -730,9 +676,11 @@ def test_active_profile_persisted_through_registry_callback(
         user_root,
         state_dir,
         active_profile=state.active_profile(),
+        knap=KnapRunner([str(KNAP_BIN)]),
         persist_active=state.set_active_profile,
     )
     assert registry.active_id() == DEFAULT_PROFILE
+    clone_builtin_profile(registry, OTHER_PROFILE)
 
     registry.set_active(OTHER_PROFILE)
     state.close()

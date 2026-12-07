@@ -85,7 +85,7 @@ describe('NotificationCenter', () => {
     expect(
       notificationText(
         'ko',
-        notification({ type: 'analysis_failed', params: { code: 'plugin_timeout', plugin_id: 'raman' } }),
+        notification({ type: 'analysis_failed', params: { code: 'plugin_timeout', plugin_id: 'trajectory_summary' } }),
       ),
     ).toBe('분석에 실패했습니다: 분석 플러그인의 시간이 초과되었습니다.')
   })

@@ -26,14 +26,19 @@ from backend.core.lineage_service import (
     LineageGraph,
     LineageNode,
 )
-from backend.tests.conftest import ApiTestClient
+from backend.tests.conftest import BUILTIN_PROFILE_ID, ApiTestClient
 
 if TYPE_CHECKING:
     import httpx2 as httpx
 
-CANVAS: Final = "90_Dashboards/Device lineage.canvas"
+CANVAS: Final = "90_Dashboards/Simulation lineage.canvas"
 NEW_CANVAS: Final = "90_Dashboards/New board.canvas"
-NOTE: Final = "11_Protocols/PRT-stack-v2.md"
+NOTE: Final = "16_Sim_Protocols/SPR-npt298-v1.md"
+SYS_001_NODE: Final = "707356f4dfc15d95"
+"""Id of the ``17_Systems/SYS-001.md`` node in the sample lineage canvas."""
+SYS_001_X: Final = 880
+SYS_002_NODE: Final = "ca2f46d8b3f55506"
+RUN_NODE: Final = "97c53094e0654fc3"
 FROZEN_EXPORT: Final = "90_Dashboards/Lineage_20261006-090000.canvas"
 SECRET_NAME: Final = "outside-secret-7f3a.md"
 
@@ -160,7 +165,7 @@ def test_canvas_list_returns_every_canvas_with_sha256(
     data = read_raw(api_client, CANVAS)
     assert item["sha256"] == sha(data)
     assert item["size"] == len(data)
-    assert item["name"] == "Device lineage.canvas"
+    assert item["name"] == "Simulation lineage.canvas"
     assert set(item) == {"path", "name", "mtime", "size", "sha256"}
     assert all(path.endswith(".canvas") for path in items)
 
@@ -187,7 +192,7 @@ def test_read_canvas_returns_document_etag_and_resolved_files(
     note = body["files"][NOTE]
     assert note["path"] == NOTE
     assert note["kind"] == "note"
-    assert note["type"] == "protocol"
+    assert note["type"] == "sim_protocol"
 
 
 def test_read_file_node_outside_vault_is_missing_and_not_opened(
@@ -268,7 +273,7 @@ def test_read_canvas_deeply_nested_value_is_canvas_unreadable(
 
 def test_references_many_file_nodes_is_linear() -> None:
     count = 100_000
-    files = [f"10_Samples/S-{number:06d}.md" for number in range(count)]
+    files = [f"25_Sim_Runs/SIM-{number:06d}.md" for number in range(count)]
     nodes = [file_node(f"n{number}", file) for number, file in enumerate(files)]
     nodes.append(file_node("again", files[0]))
 
@@ -324,7 +329,7 @@ def test_save_moved_node_writes_through_writer_and_returns_new_etag(
 ) -> None:
     before = read_raw(api_client, CANVAS)
     document = loads_canvas(before)
-    node_by_id(document, "n-hbn-f12")["x"] = 420
+    node_by_id(document, RUN_NODE)["x"] = 420
 
     response = put_canvas(api_client, CANVAS, document, if_match=etag(before))
 
@@ -349,7 +354,8 @@ def test_save_noop_after_browser_roundtrip_writes_nothing(
         "edges": document["edges"],
         "nodes": [dict(reversed(list(node.items()))) for node in document["nodes"]],
     }
-    node_by_id(reordered, "n-stk-a")["x"] = 800.0
+    assert node_by_id(reordered, SYS_001_NODE)["x"] == SYS_001_X
+    node_by_id(reordered, SYS_001_NODE)["x"] = float(SYS_001_X)
 
     response = put_canvas(api_client, CANVAS, reordered, if_match=etag(before))
 
@@ -365,10 +371,10 @@ def test_save_stale_if_match_returns_409_with_current_document(
     before = read_raw(api_client, CANVAS)
     document = loads_canvas(before)
     elsewhere = loads_canvas(before)
-    node_by_id(elsewhere, "n-gr-f07")["y"] = 140
+    node_by_id(elsewhere, SYS_002_NODE)["y"] = 140
     changed_on_disk = dumps_canvas(elsewhere).encode()
     write_raw(api_client, CANVAS, changed_on_disk)
-    node_by_id(document, "n-hbn-f12")["x"] = 420
+    node_by_id(document, RUN_NODE)["x"] = 420
 
     response = put_canvas(api_client, CANVAS, document, if_match=etag(before))
 
@@ -591,12 +597,12 @@ def test_create_canvas_in_projects_folder_is_allowed_for_human_edit(
 # --- export of a lineage (05 5.4) -----------------------------------------------------
 
 
-def flake(index: int, *, color: str | None = None) -> LineageNode:
+def run(index: int, *, color: str | None = None) -> LineageNode:
     return LineageNode(
-        path=f"12_Flakes/F{index}.md",
-        name=f"F{index}",
-        type="flake",
-        title=f"F{index}",
+        path=f"25_Sim_Runs/R{index}.md",
+        name=f"R{index}",
+        type="sim_run",
+        title=f"R{index}",
         status=None,
         color=color,
         column=0,
@@ -610,7 +616,7 @@ def fake_graph(
     truncated: bool = False,
 ) -> LineageGraph:
     return LineageGraph(
-        profile_id="evidence-lab",
+        profile_id=BUILTIN_PROFILE_ID,
         columns=(),
         nodes=tuple(nodes),
         edges=edges,
@@ -654,7 +660,7 @@ def export(client: ApiTestClient, **body: object) -> httpx.Response:
 def test_export_lineage_truncated_graph_returns_422_lineage_too_large(
     api_client: ApiTestClient, lineage_override: Override
 ) -> None:
-    lineage_override[0](fake_graph([flake(1), flake(2)], truncated=True))
+    lineage_override[0](fake_graph([run(1), run(2)], truncated=True))
 
     response = export(api_client)
 
@@ -677,7 +683,7 @@ def test_export_lineage_without_nodes_returns_422_lineage_empty(
 def test_export_lineage_existing_path_returns_409(
     api_client: ApiTestClient, lineage_override: Override
 ) -> None:
-    lineage_override[0](fake_graph([flake(1), flake(2)]))
+    lineage_override[0](fake_graph([run(1), run(2)]))
     before = read_raw(api_client, CANVAS)
 
     response = export(api_client, path=CANVAS)
@@ -690,7 +696,7 @@ def test_export_lineage_existing_path_returns_409(
 def test_export_lineage_to_note_path_returns_422(
     api_client: ApiTestClient, lineage_override: Override
 ) -> None:
-    lineage_override[0](fake_graph([flake(1), flake(2)]))
+    lineage_override[0](fake_graph([run(1), run(2)]))
 
     response = export(api_client, path="90_Dashboards/Lineage.md")
 
@@ -701,7 +707,7 @@ def test_export_lineage_to_note_path_returns_422(
 def test_export_lineage_filter_rejects_unknown_keys_and_bad_depth(
     api_client: ApiTestClient, lineage_override: Override
 ) -> None:
-    lineage_override[0](fake_graph([flake(1), flake(2)]))
+    lineage_override[0](fake_graph([run(1), run(2)]))
 
     unknown = export(api_client, filter={"color": "1"})
     too_deep = export(api_client, filter={"depth": 11})
@@ -713,21 +719,21 @@ def test_export_lineage_passes_the_filter_to_the_lineage_service(
     api_client: ApiTestClient, lineage_override: Override
 ) -> None:
     install, asked = lineage_override
-    install(fake_graph([flake(1)]))
-    query = {"types": ["flake", "stack"], "q": "F", "depth": 3, "include_ppt": False}
+    install(fake_graph([run(1)]))
+    query = {"types": ["system", "sim_run"], "q": "S", "depth": 3, "include_ppt": False}
 
     response = export(api_client, filter=query)
 
     assert response.status_code == 201, response.text
     assert asked == [
-        LineageFilter(types=("flake", "stack"), q="F", depth=3, include_ppt=False)
+        LineageFilter(types=("system", "sim_run"), q="S", depth=3, include_ppt=False)
     ]
 
 
 def test_export_lineage_writes_file_nodes_colours_and_labelled_edges(
     api_client: ApiTestClient, lineage_override: Override
 ) -> None:
-    parent, child = flake(1, color="4"), flake(2)
+    parent, child = run(1, color="4"), run(2)
     edge = GraphEdge(source=parent.path, target=child.path, field="parent")
     lineage_override[0](fake_graph([parent, child], (edge,)))
 

@@ -31,6 +31,7 @@ from backend.core.note_file import UNCERTAIN, parse_note
 from backend.core.notifications import NotificationService
 from backend.core.ppt_format import parse_import_note, slide_label
 from backend.core.proc import ToolResult, ToolUnavailableError
+from backend.core.profile_model import PptTargetEntity
 from backend.core.vault_indexer import DEFAULT_TREE_KINDS, Indexer, TreeResult
 from backend.settings import build_settings
 from backend.tests.conftest import INDEX_READY_TIMEOUT_S, app_environ
@@ -69,27 +70,30 @@ from sample_ppt_watch.make_sample_deck import (
     HIDDEN_SLIDE_NUMBER,
     KOREAN_SLIDE_BODY,
     KOREAN_SLIDE_NUMBER,
-    SAMPLE_ID,
+    PROJECT_FOLDER,
     SLIDES,
+    SYSTEM_ID,
     SlideSpec,
     build_deck,
 )
 
 PNG_MAGIC: Final = b"\x89PNG\r\n\x1a\n"
-PROJECT: Final = "TBG"
-SAMPLE_DECK: Final = f"{PROJECT}/LabMeeting-261006.pptx"
+PROJECT: Final = PROJECT_FOLDER
+DECK_NAME: Final = "LabMeeting-261118"
+SAMPLE_DECK: Final = f"{PROJECT}/{DECK_NAME}.pptx"
 IMPORTS: Final = "30_Analysis/PPT_Imports"
 ATTACHMENT_IMAGES: Final = "_attachments/PPT_Imports"
-SAMPLE_NOTE: Final = f"{IMPORTS}/{PROJECT}/{SAMPLE_ID}/LabMeeting-261006.import.md"
-OTHER_SAMPLE: Final = "S-261006-02"
-MEASUREMENT_ID: Final = "Raman-261007-01"
+SAMPLE_NOTE: Final = f"{IMPORTS}/{PROJECT}/{SYSTEM_ID}/{DECK_NAME}.import.md"
+OTHER_SYSTEM: Final = "SYS-002"
+INPUT_ID: Final = "INP-261110-01"
+"""A ``sim_input`` of the seed whose ``system`` link points at ``SYSTEM_ID``."""
 JOB_ID: Final = "20261006T090000-abcdef"
 QUIET_S: Final = 2.0
 GIVE_UP_S: Final = 120.0
 HUNDRED: Final = 100
 REQUIRE_SOFFICE_ENV: Final = "LSB_REQUIRE_SOFFICE"
 COPIED_NOTE: Final = SAMPLE_NOTE.removesuffix(".import.md") + ".import 1.md"
-MOVED_NOTE: Final = "00_Inbox/LabMeeting-261006.import.md"
+MOVED_NOTE: Final = f"00_Inbox/{DECK_NAME}.import.md"
 CORRUPT_MEMBER: Final = "ppt/slides/slide1.xml"
 LOCAL_HEADER_BYTES: Final = 30
 LOCAL_NAME_LENGTHS_AT: Final = 26
@@ -399,14 +403,14 @@ def test_gate_slow_copy_emits_one_stable_event(
 def test_gate_ignores_office_owner_file(ppt_root: Path, clock: FakeClock) -> None:
     folder = ppt_root / PROJECT
     copy_sample(ppt_root)
-    for name in ("~$LabMeeting-261006.pptx", ".hidden.pptx", ".~lock.deck.pptx#"):
+    for name in (f"~${DECK_NAME}.pptx", ".hidden.pptx", ".~lock.deck.pptx#"):
         shutil.copyfile(DECK_PATH, folder / name)
     (folder / "deck.pptx.tmp").write_bytes(DECK_PATH.read_bytes())
     (folder / "empty.pptx").write_bytes(b"")
     (folder / "link.pptx").symlink_to(DECK_PATH)
     gate = StabilityGate(ppt_root, monotonic=clock)
 
-    gate.poke(f"{PROJECT}/~$LabMeeting-261006.pptx")
+    gate.poke(f"{PROJECT}/~${DECK_NAME}.pptx")
     gate.poke(f"{PROJECT}/link.pptx")
     gate.poke(f"{PROJECT}/empty.pptx")
 
@@ -457,7 +461,7 @@ def test_import_sample_deck_writes_note_images_and_follow_ups(
     assert len(run.batch_ids) == 1
     values = frontmatter(ctx, SAMPLE_NOTE)
     assert values["project"] == PROJECT
-    assert values["target"] == f"[[{SAMPLE_ID}]]"
+    assert values["target"] == f"[[{SYSTEM_ID}]]"
     assert values["generated_by"] == "worker:ppt_watcher"
     assert values["slides_rendered"] is True
     content_hash = str(values["content_hash"])
@@ -480,10 +484,10 @@ def test_import_note_roundtrips_through_parser(
     note = parse_import_note(read_note(ctx, SAMPLE_NOTE))
 
     extracted = extract_slides(copy)
-    assert note.deck_name == "LabMeeting-261006"
-    assert note.frontmatter.title == "LabMeeting-261006"
+    assert note.deck_name == DECK_NAME
+    assert note.frontmatter.title == DECK_NAME
     assert note.frontmatter.source_path == SAMPLE_DECK
-    assert note.frontmatter.target == SAMPLE_ID
+    assert note.frontmatter.target == SYSTEM_ID
     assert [(s.number, s.text, s.notes, s.hidden) for s in note.slides] == [
         (s.number, s.text, s.notes, s.hidden) for s in extracted
     ]
@@ -563,7 +567,7 @@ def test_changed_content_overwrites_and_keeps_old_png_folder(
     target = save_deck(ppt_root / SAMPLE_DECK, SLIDES)
     run_import(watcher)
     old_hash = str(frontmatter(ctx, SAMPLE_NOTE)["content_hash"])
-    _set_target_as_person(ctx, SAMPLE_NOTE, f"[[{OTHER_SAMPLE}]]")
+    _set_target_as_person(ctx, SAMPLE_NOTE, f"[[{OTHER_SYSTEM}]]")
     save_deck(target, edited_slides("A new first slide"))
 
     run = run_import(watcher)
@@ -573,7 +577,7 @@ def test_changed_content_overwrites_and_keeps_old_png_folder(
     values = frontmatter(ctx, SAMPLE_NOTE)
     new_hash = str(values["content_hash"])
     assert new_hash != old_hash
-    assert values["target"] == f"[[{OTHER_SAMPLE}]]"
+    assert values["target"] == f"[[{OTHER_SYSTEM}]]"
     assert values["project"] == PROJECT
     assert image_folders(ctx) == sorted([old_hash, new_hash])
     assert "A new first slide" in read_note(ctx, SAMPLE_NOTE)
@@ -764,20 +768,20 @@ def test_dash_prefixed_deck_name_never_reaches_argv(
 def test_target_single_filename_match_assigned(
     watcher: PptWatcher, ctx: AppContext, ppt_root: Path
 ) -> None:
-    source_path = f"{PROJECT}/{OTHER_SAMPLE} Raman summary.pptx"
-    copy_sample(ppt_root, source_path)  # the slides name S-261006-01
+    source_path = f"{PROJECT}/{OTHER_SYSTEM} RMSD summary.pptx"
+    copy_sample(ppt_root, source_path)  # the slides name SYS-001
 
     run = run_import(watcher, source_path)
 
-    path = f"{IMPORTS}/{PROJECT}/{OTHER_SAMPLE}/{OTHER_SAMPLE} Raman summary.import.md"
+    path = f"{IMPORTS}/{PROJECT}/{OTHER_SYSTEM}/{OTHER_SYSTEM} RMSD summary.import.md"
     assert run.result["path"] == path
-    assert frontmatter(ctx, path)["target"] == f"[[{OTHER_SAMPLE}]]"
+    assert frontmatter(ctx, path)["target"] == f"[[{OTHER_SYSTEM}]]"
 
 
 def test_target_ambiguous_goes_to_unassigned_with_marker(
     watcher: PptWatcher, ctx: AppContext, ppt_root: Path
 ) -> None:
-    ambiguous = f"{PROJECT}/{SAMPLE_ID} vs {OTHER_SAMPLE}.pptx"
+    ambiguous = f"{PROJECT}/{SYSTEM_ID} vs {OTHER_SYSTEM}.pptx"
     copy_sample(ppt_root, ambiguous)
     loose = "Overview.pptx"
     save_deck(ppt_root / loose, [SlideSpec("Plans", ("Nothing to match here",))])
@@ -786,7 +790,7 @@ def test_target_ambiguous_goes_to_unassigned_with_marker(
     second = run_import(watcher, loose)
 
     first_path = (
-        f"{IMPORTS}/{PROJECT}/_Unassigned/{SAMPLE_ID} vs {OTHER_SAMPLE}.import.md"
+        f"{IMPORTS}/{PROJECT}/_Unassigned/{SYSTEM_ID} vs {OTHER_SYSTEM}.import.md"
     )
     assert first.result["path"] == first_path
     assert frontmatter(ctx, first_path)["target"] == UNCERTAIN
@@ -798,32 +802,42 @@ def test_target_ambiguous_goes_to_unassigned_with_marker(
     assert note.frontmatter.target == UNCERTAIN
 
 
-def test_measurement_id_resolves_to_sample_via_link(
-    watcher: PptWatcher, ctx: AppContext, ppt_root: Path
+def test_input_id_resolves_to_system_via_link(
+    watcher: PptWatcher,
+    ctx: AppContext,
+    ppt_root: Path,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    profile = ctx.registry.active()
+    targets = (
+        *profile.ppt_target_entities,
+        PptTargetEntity(entity="sim_input", via="system"),
+    )
+    with_via = profile.model_copy(update={"ppt_target_entities": targets})
+    monkeypatch.setattr(ctx.registry, "active", lambda: with_via)
     source_path = f"{PROJECT}/Weekly.pptx"
     save_deck(
         ppt_root / source_path,
-        [SlideSpec("Raman", (f"Map {MEASUREMENT_ID}: linewidth grows",))],
+        [SlideSpec("NPT run", (f"Input {INPUT_ID}: volume settles after 5 ns",))],
     )
 
     run = run_import(watcher, source_path)
 
-    assert run.result["path"] == f"{IMPORTS}/{PROJECT}/{SAMPLE_ID}/Weekly.import.md"
-    assert frontmatter(ctx, str(run.result["path"]))["target"] == f"[[{SAMPLE_ID}]]"
+    assert run.result["path"] == f"{IMPORTS}/{PROJECT}/{SYSTEM_ID}/Weekly.import.md"
+    assert frontmatter(ctx, str(run.result["path"]))["target"] == f"[[{SYSTEM_ID}]]"
 
 
 def test_name_clash_with_other_deck_gets_source_suffix(
     watcher: PptWatcher, ctx: AppContext, ppt_root: Path
 ) -> None:
     copy_sample(ppt_root)
-    copy_sample(ppt_root, "Other/LabMeeting-261006.pptx")
+    copy_sample(ppt_root, f"Other/{DECK_NAME}.pptx")
     run_import(watcher)
 
-    run = run_import(watcher, "Other/LabMeeting-261006.pptx")
+    run = run_import(watcher, f"Other/{DECK_NAME}.pptx")
 
     path = str(run.result["path"])
-    assert path.rsplit("/", 1)[-1].startswith("LabMeeting-261006 (")
+    assert path.rsplit("/", 1)[-1].startswith(f"{DECK_NAME} (")
     note = parse_import_note(read_note(ctx, path))
     assert note.deck_name == path.rsplit("/", 1)[-1].removesuffix(".import.md")
 

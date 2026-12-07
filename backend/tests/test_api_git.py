@@ -17,9 +17,9 @@ if TYPE_CHECKING:
     import httpx2 as httpx
 
 HT: Final = WriteOrigin.HUMAN_TRIGGERED
-PLUGIN: Final = "plugin:raman_spectrum"
-MEASUREMENT: Final = "20_Measurements/Raman/Raman-261006-01.md"
-PLOT: Final = "_attachments/Analysis_Plots/Raman-261006-01.spectrum.png"
+PLUGIN: Final = "plugin:trajectory_summary"
+RUN_NOTE: Final = "25_Sim_Runs/SIM-261112-01.md"
+PLOT: Final = "_attachments/Analysis_Plots/SIM-261112-01.trajectory.png"
 PNG_BYTES: Final = b"\x89PNG\r\n\x1a\nfake-plot"
 UNKNOWN_SHA: Final = "deadbeef"
 UNKNOWN_BATCH: Final = "20261006T090000-abcdef"
@@ -51,15 +51,15 @@ def git(client: ApiTestClient, *args: str) -> str:
 
 def analysis_batch(client: ApiTestClient, *, plot: bool = False) -> str:
     """A human-triggered analysis batch made through the writer."""
-    with writer_of(client).batch(HT, PLUGIN, "analyze Raman") as batch:
-        batch.patch_frontmatter(MEASUREMENT, {"quality": "check"})
+    with writer_of(client).batch(HT, PLUGIN, "analyze run") as batch:
+        batch.patch_frontmatter(RUN_NOTE, {"quality": "check"})
         if plot:
             batch.write_attachment(PLOT, PNG_BYTES)
         return batch.id
 
 
 def plot_only_batch(client: ApiTestClient) -> str:
-    with writer_of(client).batch(HT, PLUGIN, "plot Raman") as batch:
+    with writer_of(client).batch(HT, PLUGIN, "plot run") as batch:
         batch.write_attachment(PLOT, PNG_BYTES)
         return batch.id
 
@@ -147,7 +147,7 @@ def test_writer_batch_appears_in_snapshot_list_with_its_trailers(
     assert first == {
         "sha": git(api_client, "rev-parse", "HEAD").strip(),
         "committed_at": first["committed_at"],
-        "subject": f"[agent] analyze Raman (batch {batch_id})",
+        "subject": f"[agent] analyze run (batch {batch_id})",
         "kind": "agent",
         "batch_id": batch_id,
         "origin_detail": PLUGIN,
@@ -190,14 +190,14 @@ def test_snapshot_files_and_diff_of_batch(api_client: ApiTestClient) -> None:
 
     files = api_client.get(f"/api/git/snapshots/{head}/files")
     diff = api_client.get(
-        f"/api/git/snapshots/{head[:7]}/diff", params={"path": MEASUREMENT}
+        f"/api/git/snapshots/{head[:7]}/diff", params={"path": RUN_NOTE}
     )
 
     assert files.status_code == 200
-    assert files.json() == {"items": [{"path": MEASUREMENT, "status": "M"}]}
+    assert files.json() == {"items": [{"path": RUN_NOTE, "status": "M"}]}
     assert diff.status_code == 200
     body = diff.json()
-    assert (body["path"], body["truncated"]) == (MEASUREMENT, False)
+    assert (body["path"], body["truncated"]) == (RUN_NOTE, False)
     assert '+quality: "check"' in body["patch"]
     assert '-quality: "ok"' in body["patch"]
 
@@ -211,7 +211,7 @@ def test_snapshot_diff_is_cut_at_one_mebibyte(
     monkeypatch.setattr(api_client.ctx.git, "patch", lambda _sha, _path: huge)
 
     body = api_client.get(
-        f"/api/git/snapshots/{head}/diff", params={"path": MEASUREMENT}
+        f"/api/git/snapshots/{head}/diff", params={"path": RUN_NOTE}
     ).json()
 
     assert body["truncated"] is True
@@ -231,7 +231,7 @@ def test_git_excluded_attachments_are_absent_from_snapshots(
     )
 
     assert head["batch_id"] == batch_id
-    assert files["items"] == [{"path": MEASUREMENT, "status": "M"}]
+    assert files["items"] == [{"path": RUN_NOTE, "status": "M"}]
     assert diff.status_code == 404
     assert code(diff) == "path_not_found"
     assert (vault(api_client) / PLOT).read_bytes() == PNG_BYTES
@@ -256,7 +256,7 @@ def test_unknown_snapshot_returns_404_snapshot_not_found(
     api_client: ApiTestClient, route: str
 ) -> None:
     response = api_client.get(
-        f"/api/git/snapshots/{UNKNOWN_SHA}/{route}", params={"path": MEASUREMENT}
+        f"/api/git/snapshots/{UNKNOWN_SHA}/{route}", params={"path": RUN_NOTE}
     )
 
     assert response.status_code == 404
@@ -280,7 +280,7 @@ def test_rollback_preview_classifies_without_writing(
     api_client: ApiTestClient,
 ) -> None:
     batch_id = analysis_batch(api_client)
-    changed = (vault(api_client) / MEASUREMENT).read_bytes()
+    changed = (vault(api_client) / RUN_NOTE).read_bytes()
     head = git(api_client, "rev-parse", "HEAD")
 
     response = api_client.get(
@@ -291,19 +291,19 @@ def test_rollback_preview_classifies_without_writing(
     assert response.json() == {
         "batch_id": batch_id,
         "commit": None,
-        "reverted": [MEASUREMENT],
+        "reverted": [RUN_NOTE],
         "skipped": [],
         "conflicts": [],
     }
-    assert (vault(api_client) / MEASUREMENT).read_bytes() == changed
+    assert (vault(api_client) / RUN_NOTE).read_bytes() == changed
     assert git(api_client, "rev-parse", "HEAD") == head
-    assert not writer_of(api_client).is_held(MEASUREMENT)
+    assert not writer_of(api_client).is_held(RUN_NOTE)
 
 
 def test_rollback_reverts_batch_reports_hold_and_keeps_history(
     api_client: ApiTestClient,
 ) -> None:
-    original = (vault(api_client) / MEASUREMENT).read_bytes()
+    original = (vault(api_client) / RUN_NOTE).read_bytes()
     batch_id = analysis_batch(api_client, plot=True)
     agent_sha = git(api_client, "rev-parse", "HEAD").strip()
 
@@ -315,13 +315,13 @@ def test_rollback_reverts_batch_reports_hold_and_keeps_history(
     assert body == {
         "batch_id": batch_id,
         "commit": head,
-        "reverted": [MEASUREMENT],
+        "reverted": [RUN_NOTE],
         "skipped": [],
         "conflicts": [],
     }
-    assert (vault(api_client) / MEASUREMENT).read_bytes() == original
+    assert (vault(api_client) / RUN_NOTE).read_bytes() == original
     assert (vault(api_client) / PLOT).read_bytes() == PNG_BYTES
-    assert writer_of(api_client).is_held(MEASUREMENT)
+    assert writer_of(api_client).is_held(RUN_NOTE)
     assert git(api_client, "merge-base", "--is-ancestor", agent_sha, "HEAD") == ""
 
     listed = snapshots(api_client, limit=2)
@@ -329,7 +329,7 @@ def test_rollback_reverts_batch_reports_hold_and_keeps_history(
     assert listed[0]["reverts"] == batch_id
     assert (listed[1]["sha"], listed[1]["rolled_back"]) == (agent_sha, True)
     assert api_client.get(f"/api/git/snapshots/{head}/files").json() == {
-        "items": [{"path": MEASUREMENT, "status": "M"}]
+        "items": [{"path": RUN_NOTE, "status": "M"}]
     }
     audit = api_client.ctx.audit
     assert audit is not None
@@ -352,14 +352,14 @@ def test_rollback_leaves_file_edited_after_batch_as_conflict(
     api_client: ApiTestClient,
 ) -> None:
     batch_id = analysis_batch(api_client)
-    target = vault(api_client) / MEASUREMENT
+    target = vault(api_client) / RUN_NOTE
     edited = target.read_text(encoding="utf-8").replace("check", "checked by me")
     target.write_text(edited, encoding="utf-8")
 
     preview = api_client.get("/api/git/rollback/preview", params={"batch_id": batch_id})
     result = api_client.post("/api/git/rollback", json={"batch_id": batch_id})
 
-    expected_conflict = [{"path": MEASUREMENT, "reason": "modified_after_batch"}]
+    expected_conflict = [{"path": RUN_NOTE, "reason": "modified_after_batch"}]
     assert preview.json()["conflicts"] == expected_conflict
     assert result.status_code == 200
     assert result.json()["reverted"] == []
@@ -384,7 +384,7 @@ def test_rollback_with_failing_snapshot_returns_503_snapshot_failed(
     api_client: ApiTestClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     batch_id = analysis_batch(api_client)
-    changed = (vault(api_client) / MEASUREMENT).read_bytes()
+    changed = (vault(api_client) / RUN_NOTE).read_bytes()
 
     def fail(action: str) -> None:
         raise SnapshotFailedError("git_failed")
@@ -395,21 +395,21 @@ def test_rollback_with_failing_snapshot_returns_503_snapshot_failed(
 
     assert response.status_code == 503
     assert code(response) == "snapshot_failed"
-    assert (vault(api_client) / MEASUREMENT).read_bytes() == changed
+    assert (vault(api_client) / RUN_NOTE).read_bytes() == changed
 
 
 def test_rollback_while_git_operation_in_progress_returns_503_writes_suspended(
     api_client: ApiTestClient,
 ) -> None:
     batch_id = analysis_batch(api_client)
-    changed = (vault(api_client) / MEASUREMENT).read_bytes()
+    changed = (vault(api_client) / RUN_NOTE).read_bytes()
     (vault(api_client) / ".git" / "MERGE_HEAD").write_text("0" * 40 + "\n")
 
     response = api_client.post("/api/git/rollback", json={"batch_id": batch_id})
 
     assert response.status_code == 503
     assert code(response) == "writes_suspended"
-    assert (vault(api_client) / MEASUREMENT).read_bytes() == changed
+    assert (vault(api_client) / RUN_NOTE).read_bytes() == changed
 
 
 @pytest.mark.parametrize(

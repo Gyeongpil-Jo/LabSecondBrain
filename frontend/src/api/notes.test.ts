@@ -16,7 +16,7 @@ import {
 import { expectRoute, type RouteExpectation } from '@/test/api'
 
 const SHA = 'a'.repeat(64)
-const PATH = '10_Samples/S-261006-01 #a.md'
+const PATH = '17_Systems/SYS-001 #a.md'
 
 const cases: (RouteExpectation & { name: string })[] = [
   {
@@ -60,14 +60,14 @@ const cases: (RouteExpectation & { name: string })[] = [
     name: 'search_notes_sends_all_parameters',
     route: 'GET /api/search',
     call: () =>
-      searchNotes({ q: '시료 박막', mode: 'any', types: ['sample'], folder: '10_Samples', limit: 20, offset: 40 }),
-    query: { q: '시료 박막', mode: 'any', types: 'sample', folder: '10_Samples', limit: '20', offset: '40' },
+      searchNotes({ q: '단백질 복합체', mode: 'any', types: ['system'], folder: '17_Systems', limit: 20, offset: 40 }),
+    query: { q: '단백질 복합체', mode: 'any', types: 'system', folder: '17_Systems', limit: '20', offset: '40' },
   },
   {
     name: 'suggest_names_sends_kind_and_types',
     route: 'GET /api/notes/names',
-    call: () => suggestNames({ q: 'S-26', types: ['sample', 'device'], kind: 'any', limit: 50 }),
-    query: { q: 'S-26', types: 'sample,device', kind: 'any', limit: '50' },
+    call: () => suggestNames({ q: 'SIM-26', types: ['system', 'sim_run'], kind: 'any', limit: 50 }),
+    query: { q: 'SIM-26', types: 'system,sim_run', kind: 'any', limit: '50' },
   },
   {
     name: 'get_note_links_sends_path',
@@ -84,8 +84,8 @@ const cases: (RouteExpectation & { name: string })[] = [
   {
     name: 'resolve_link_without_from_omits_it',
     route: 'GET /api/notes/resolve',
-    call: () => resolveLink('S-1'),
-    query: { target: 'S-1' },
+    call: () => resolveLink('SYS-001'),
+    query: { target: 'SYS-001' },
   },
   {
     name: 'get_related_slides_sends_path',

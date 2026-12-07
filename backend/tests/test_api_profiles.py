@@ -1,8 +1,10 @@
 """``/api/profiles`` (docs 05 3.12, 01 chapters 11 and 12).
 
-The app runs on a vault seeded from ``sample_vault/`` with ``evidence-lab``
-active and an empty user profile folder. Clones of a built-in pack carry its
-plugin, so switching to one needs the plugin trust flow.
+The app runs on a vault seeded from ``sample_vault/`` with ``computational-sim``
+(the one built-in pack) active and an empty user profile folder. Clones of the
+built-in pack carry its plugin, so switching to one needs the plugin trust flow;
+tests that need a second installed profile clone it and confirm the trust
+through the API (``_second_profile``).
 """
 
 from __future__ import annotations
@@ -17,18 +19,24 @@ import pytest
 
 from backend.api.ws import EVENTS_PATH, PROFILES_CHANGED
 from backend.core.vault_indexer import Indexer
-from backend.tests.conftest import INDEX_READY_TIMEOUT_S, ApiTestClient
+from backend.tests.conftest import (
+    BUILTIN_PROFILE_ID,
+    CLONE_PROFILE_ID,
+    INDEX_READY_TIMEOUT_S,
+    ApiTestClient,
+)
 
 if TYPE_CHECKING:
     import httpx2 as httpx
 
-EVIDENCE_LAB = "evidence-lab"
-DEVICE_ELN = "device-lineage-eln"
+BUILTIN = BUILTIN_PROFILE_ID
+SECOND_ID = CLONE_PROFILE_ID
+"""A trusted clone of the built-in pack: the second installed profile."""
 CLONE_ID = "my-lab"
 PROFILE_YAML = "profile.yaml"
-PLUGIN_FILE = "plugins/raman_spectrum.py"
+PLUGIN_FILE = "plugins/trajectory_summary.py"
 MARKER = "test.marker"
-OLD_NAME_LINE = "name: {ko: 근거 연결형 연구 노트, en: Evidence lab}"
+OLD_NAME_LINE = "name: {ko: 계산 시뮬레이션, en: Computational simulation}"
 NEW_NAME_LINE = "name: {ko: 우리 실험실, en: Our lab}"
 
 
@@ -37,7 +45,19 @@ def _code(response: httpx.Response) -> str:
 
 
 def _clone(client: ApiTestClient, new_id: str = CLONE_ID) -> httpx.Response:
-    return client.post(f"/api/profiles/{EVIDENCE_LAB}/clone", json={"new_id": new_id})
+    return client.post(f"/api/profiles/{BUILTIN}/clone", json={"new_id": new_id})
+
+
+def _second_profile(client: ApiTestClient) -> str:
+    """Clone the built-in pack and confirm its plugin trust through the API."""
+    assert _clone(client, SECOND_ID).status_code == 201
+    _wait_index_ready(client)
+    files = client.get(f"/api/profiles/{SECOND_ID}/plugins").json()["files"]
+    shown = [{"path": f["path"], "sha256": f["sha256"]} for f in files]
+    trusted = client.post(f"/api/profiles/{SECOND_ID}/trust", json={"files": shown})
+    assert trusted.status_code == 200, trusted.json()
+    assert trusted.json()["trust"] == "confirmed"
+    return SECOND_ID
 
 
 def _file_url(profile_id: str) -> str:
@@ -58,25 +78,26 @@ def _wait_index_ready(client: ApiTestClient) -> None:
 def test_profiles_list_names_builtins_and_active(api_client: ApiTestClient) -> None:
     body = api_client.get("/api/profiles").json()
 
-    assert body["active"] == EVIDENCE_LAB
+    assert body["active"] == BUILTIN
     items = {item["id"]: item for item in body["items"]}
-    assert {EVIDENCE_LAB, DEVICE_ELN, "computational-sim"} <= set(items)
-    assert items[EVIDENCE_LAB]["active"] is True
-    assert items[EVIDENCE_LAB]["editable"] is False
-    assert items[EVIDENCE_LAB]["trust"] == "not_required"
+    assert set(items) == {BUILTIN}
+    assert items[BUILTIN]["active"] is True
+    assert items[BUILTIN]["editable"] is False
+    assert items[BUILTIN]["trust"] == "not_required"
 
 
 def test_profile_detail_carries_snapshot_and_unknown_is_404(
     api_client: ApiTestClient,
 ) -> None:
-    detail = api_client.get(f"/api/profiles/{DEVICE_ELN}")
+    second = _second_profile(api_client)
+    detail = api_client.get(f"/api/profiles/{second}")
     missing = api_client.get("/api/profiles/no-such-profile")
 
     assert detail.status_code == 200
     body = detail.json()
-    assert body["id"] == DEVICE_ELN
+    assert body["id"] == second
     assert body["active"] is False
-    assert "run" in body["profile"]["entities"]
+    assert "sim_run" in body["profile"]["entities"]
     assert missing.status_code == 404
     assert _code(missing) == "profile_not_found"
 
@@ -85,7 +106,7 @@ def test_profiles_reload_returns_listing(api_client: ApiTestClient) -> None:
     response = api_client.post("/api/profiles/reload")
 
     assert response.status_code == 200
-    assert response.json()["active"] == EVIDENCE_LAB
+    assert response.json()["active"] == BUILTIN
     _wait_index_ready(api_client)
 
 
@@ -101,7 +122,7 @@ def test_profile_clone_creates_user_pack_that_needs_trust(
     body = response.json()
     assert body["id"] == CLONE_ID
     assert body["source"] == "user"
-    assert body["cloned_from"] == EVIDENCE_LAB
+    assert body["cloned_from"] == BUILTIN
     assert body["editable"] is True
     assert body["trust"] == "required"
     listed = {item["id"] for item in api_client.get("/api/profiles").json()["items"]}
@@ -110,7 +131,7 @@ def test_profile_clone_creates_user_pack_that_needs_trust(
 
 
 def test_profile_clone_taken_or_bad_id_is_refused(api_client: ApiTestClient) -> None:
-    taken = _clone(api_client, DEVICE_ELN)
+    taken = _clone(api_client, BUILTIN)
     bad = _clone(api_client, "Bad Id")
 
     assert taken.status_code == 409
@@ -138,8 +159,8 @@ def test_profile_files_list_marks_plugins_not_editable(
 def test_profile_file_read_returns_etag_and_plugin_source_is_403(
     api_client: ApiTestClient,
 ) -> None:
-    response = _read_yaml(api_client, EVIDENCE_LAB)
-    plugin = api_client.get(_file_url(EVIDENCE_LAB), params={"path": PLUGIN_FILE})
+    response = _read_yaml(api_client, BUILTIN)
+    plugin = api_client.get(_file_url(BUILTIN), params={"path": PLUGIN_FILE})
 
     assert response.status_code == 200
     body = response.json()
@@ -151,10 +172,10 @@ def test_profile_file_read_returns_etag_and_plugin_source_is_403(
 
 
 def test_profile_file_save_on_builtin_is_read_only(api_client: ApiTestClient) -> None:
-    current = _read_yaml(api_client, EVIDENCE_LAB).json()
+    current = _read_yaml(api_client, BUILTIN).json()
 
     response = api_client.put(
-        _file_url(EVIDENCE_LAB),
+        _file_url(BUILTIN),
         params={"path": PROFILE_YAML},
         json={"text": current["text"]},
         headers={"If-Match": f'"{current["sha256"]}"'},
@@ -300,13 +321,12 @@ def test_profile_switch_rebuilds_index_and_sends_profiles_changed(
         calls.append(api_client.ctx.registry.active_id())
         return original(indexer)
 
+    second = _second_profile(api_client)
     monkeypatch.setattr(Indexer, "on_profiles_changed", spy)
 
     with api_client.websocket_connect(EVENTS_PATH) as ws:
         assert ws.receive_json()["type"] == "hello"
-        response = api_client.put(
-            "/api/profiles/active", json={"profile_id": DEVICE_ELN}
-        )
+        response = api_client.put("/api/profiles/active", json={"profile_id": second})
         _wait_index_ready(api_client)
         api_client.ctx.hub.publish(MARKER, {})
         seen = []
@@ -315,16 +335,16 @@ def test_profile_switch_rebuilds_index_and_sends_profiles_changed(
 
     assert response.status_code == 200, response.json()
     body = response.json()
-    assert body["active"] == DEVICE_ELN
+    assert body["active"] == second
     assert body["status"]["index"] == "building"
-    assert body["status"]["active_profile"] == DEVICE_ELN
-    assert calls == [DEVICE_ELN]
+    assert body["status"]["active_profile"] == second
+    assert calls == [second]
     changed = [m for m in seen if m["type"] == PROFILES_CHANGED]
-    assert [m["data"] for m in changed] == [{"active": DEVICE_ELN}]
+    assert [m["data"] for m in changed] == [{"active": second}]
     vault_yaml = api_client.ctx.vault_state.vault_path / ".labsb" / "vault.yaml"
-    assert f"active_profile: {DEVICE_ELN}" in vault_yaml.read_text(encoding="utf-8")
+    assert f"active_profile: {second}" in vault_yaml.read_text(encoding="utf-8")
     templates = api_client.get("/api/templates").json()
-    assert templates["profile_id"] == DEVICE_ELN
+    assert templates["profile_id"] == second
 
 
 def test_profile_switch_to_unknown_is_404_and_keeps_active(
@@ -334,7 +354,7 @@ def test_profile_switch_to_unknown_is_404_and_keeps_active(
 
     assert response.status_code == 404
     assert _code(response) == "profile_not_found"
-    assert api_client.ctx.registry.active_id() == EVIDENCE_LAB
+    assert api_client.ctx.registry.active_id() == BUILTIN
 
 
 def test_profile_switch_to_same_profile_does_not_rebuild(
@@ -345,7 +365,7 @@ def test_profile_switch_to_same_profile_does_not_rebuild(
         Indexer, "on_profiles_changed", lambda _indexer: calls.append(time.time())
     )
 
-    response = api_client.put("/api/profiles/active", json={"profile_id": EVIDENCE_LAB})
+    response = api_client.put("/api/profiles/active", json={"profile_id": BUILTIN})
 
     assert response.status_code == 200
     assert response.json()["status"]["index"] == "ready"
@@ -364,12 +384,13 @@ def _listen(client: ApiTestClient) -> list[str | None]:
 
 
 def test_profile_switch_calls_profile_listeners(api_client: ApiTestClient) -> None:
+    second = _second_profile(api_client)
     calls = _listen(api_client)
 
-    response = api_client.put("/api/profiles/active", json={"profile_id": DEVICE_ELN})
+    response = api_client.put("/api/profiles/active", json={"profile_id": second})
 
     assert response.status_code == 200, response.json()
-    assert calls == [DEVICE_ELN]
+    assert calls == [second]
     _wait_index_ready(api_client)
 
 
@@ -378,7 +399,7 @@ def test_profile_switch_to_same_profile_does_not_call_profile_listeners(
 ) -> None:
     calls = _listen(api_client)
 
-    response = api_client.put("/api/profiles/active", json={"profile_id": EVIDENCE_LAB})
+    response = api_client.put("/api/profiles/active", json={"profile_id": BUILTIN})
 
     assert response.status_code == 200
     assert calls == []
@@ -393,7 +414,7 @@ def test_profile_reload_and_clone_call_profile_listeners(
     _wait_index_ready(api_client)
     assert _clone(api_client).status_code == 201
 
-    assert calls == [EVIDENCE_LAB, EVIDENCE_LAB]
+    assert calls == [BUILTIN, BUILTIN]
     _wait_index_ready(api_client)
 
 
@@ -444,7 +465,7 @@ def test_user_pack_with_symlinked_plugins_dir_cannot_skip_trust(
     assert plugins["trust"] == "required"
     assert switched.status_code in (409, 422)
     assert _code(switched) in ("plugin_trust_required", "profile_invalid")
-    assert api_client.get("/api/profiles").json()["active"] == EVIDENCE_LAB
+    assert api_client.get("/api/profiles").json()["active"] == BUILTIN
     _wait_index_ready(api_client)
 
 

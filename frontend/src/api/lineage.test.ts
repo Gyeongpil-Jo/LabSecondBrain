@@ -7,19 +7,19 @@ const cases: (RouteExpectation & { name: string })[] = [
     route: 'GET /api/lineage/graph',
     call: () =>
       getLineageGraph({
-        types: ['sample', 'measurement'],
+        types: ['system', 'sim_run'],
         statuses: ['done', 'raw'],
         q: 'S-',
-        root: '10_Samples/S-1.md',
+        root: '17_Systems/SYS-001.md',
         direction: 'both',
         depth: 3,
         include_ppt: false,
       }),
     query: {
-      types: 'sample,measurement',
+      types: 'system,sim_run',
       statuses: 'done,raw',
       q: 'S-',
-      root: '10_Samples/S-1.md',
+      root: '17_Systems/SYS-001.md',
       direction: 'both',
       depth: '3',
       include_ppt: 'false',

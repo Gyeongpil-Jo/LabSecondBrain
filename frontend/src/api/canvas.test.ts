@@ -27,10 +27,10 @@ const cases: (RouteExpectation & { name: string })[] = [
     route: 'POST /api/canvas/export-lineage',
     call: () =>
       exportLineageCanvas({
-        filter: { types: ['sample'] },
+        filter: { types: ['system'] },
         positions: { 'a.md': { x: 0, y: 0, width: 320, height: 140 } },
       }),
-    body: { filter: { types: ['sample'] }, positions: { 'a.md': { x: 0, y: 0, width: 320, height: 140 } } },
+    body: { filter: { types: ['system'] }, positions: { 'a.md': { x: 0, y: 0, width: 320, height: 140 } } },
   },
 ]
 

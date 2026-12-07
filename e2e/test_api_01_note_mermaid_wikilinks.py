@@ -15,18 +15,18 @@ pytestmark = pytest.mark.e2e
 NOTE_PATH = "00_Inbox/E2E-1 Mermaid 노트.md"
 INITIAL_TEXT = "# E2E-1 Mermaid 노트\n"
 LINK_TARGETS = {
-    "S-261006-01": "10_Samples/S-261006-01.md",
-    "Raman 2D band": "50_Concepts/Raman 2D band.md",
+    "SYS-001": "17_Systems/SYS-001.md",
+    "RMSD": "50_Concepts/RMSD.md",
 }
 SAVED_TEXT = (
     "# E2E-1 Mermaid 노트\n"
     "\n"
     "```mermaid\n"
     "flowchart LR\n"
-    "  S[S-261006-01] --> R[Raman 2D band]\n"
+    "  S[SYS-001] --> R[RMSD]\n"
     "```\n"
     "\n"
-    "시료 [[S-261006-01]]에서 [[Raman 2D band]]의 위치를 본다.\n"
+    "계 [[SYS-001]]의 런에서 골격 [[RMSD]]가 수렴하는지 본다.\n"
 )
 LINKS_TIMEOUT_S = 30.0
 LINKS_INTERVAL_S = 0.5

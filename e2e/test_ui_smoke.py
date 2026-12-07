@@ -2,15 +2,15 @@
 
 One session container (``e2e/conftest.py``), one fresh browser page per test, tests in
 the order of the scenarios and the same profile sequence as the API layer: the
-settle wait, ``evidence-lab`` for 1 to 4, ``device-lineage-eln`` for 5, then
-``computational-sim`` and back to ``evidence-lab`` for 6. Each test takes the
-captures 10.5 lists for its scenario into ``data/e2e/shots/<id>.png``.
+settle wait, ``computational-sim`` for 1 to 5, then a user clone of it and back for
+6. Each test takes the captures 10.5 lists for its scenario into
+``data/e2e/shots/<id>.png``.
 
 The DOM assertions use the contracts 06 fixes (``div.mermaid-block svg``,
 ``a.internal-link[data-target]``, ``img.embed-image``, the 2.1 URLs), roles and the
 accessible names of the Korean screen text. State a scenario is about is made
-through the screen; state that is only a precondition (a profile switch before 5, the
-API-made measurement of 4) is made through the API.
+through the screen; state that is only a precondition (the API-made run of 4, the
+change to the clone's ``profile.yaml`` in 6) is made through the API.
 """
 
 from __future__ import annotations
@@ -25,45 +25,57 @@ import pytest
 from playwright.sync_api import Locator, Page, expect
 
 from e2e.conftest import (
+    BUILTIN_PROFILE,
+    CLONE_UNCAPTURED_ENTITY,
     JOB_INTERVAL_S,
     JOB_TIMEOUT_S,
     App,
     Screen,
+    customize_clone,
     nfc,
     switch_profile,
+    trust_plugins,
     wait_until,
 )
 from e2e.conftest import expect as expect_status
 
 pytestmark = pytest.mark.ui
 
-PROJECT_NOTE: Final = "70_Projects/트위스트 이중층 그래핀.md"
-MEASUREMENT_TARGET: Final = "Raman-261006-01"
-MEASUREMENT_NOTE: Final = "20_Measurements/Raman/Raman-261006-01.md"
+PROJECT_TITLE: Final = "apoE2–FH 복합체 안정성"
+PROJECT_NOTE: Final = f"70_Projects/{PROJECT_TITLE}.md"
+RUN_TARGET: Final = "SIM-261112-01"
+RUN_NOTE: Final = f"25_Sim_Runs/{RUN_TARGET}.md"
 IMPORT_NOTE: Final = (
-    "30_Analysis/PPT_Imports/TBG/S-261006-01/LabMeeting-261006.import.md"
+    "30_Analysis/PPT_Imports/apoE-FH/SYS-001/LabMeeting-261118.import.md"
 )
-KNOWLEDGE_NOTE: Final = "30_Analysis/PPT_Knowledge/LabMeeting-261006.knowledge.md"
-SEED_CANDIDATE_TARGET: Final = "Magic angle"
-LINEAGE_DEVICE: Final = "G-JJ-003"
-LINEAGE_ANCESTORS: Final = ("STK-A", "hBN-F12", "Gr-F07", "PRT-stack-v2")
-LINEAGE_UNRELATED: Final = ("STK-B", "G-SQ-001", "hBN-F15")
-CANVAS_FILE: Final = "90_Dashboards/Device lineage.canvas"
-CANVAS_MOVED_NODE: Final = "n-g-jj-003"
+KNOWLEDGE_NOTE: Final = "30_Analysis/PPT_Knowledge/LabMeeting-261118.knowledge.md"
+SEED_CANDIDATE_TARGET: Final = "Isothermal compressibility"
+LINEAGE_RUN: Final = RUN_TARGET
+LINEAGE_ANCESTORS: Final = ("INP-261110-01", "SYS-001", "CODE-gromacs", "SPR-npt298-v1")
+LINEAGE_UNRELATED: Final = ("SYS-002", "INP-261110-02")
+CANVAS_FILE: Final = "90_Dashboards/Simulation lineage.canvas"
+CANVAS_MOVED_FILE: Final = RUN_NOTE
 CANVAS_DRAG_PX: Final = (60, 40)
-PRESET_ID: Final = "top_icrn_short"
-RAW_PATH: Final = "raman/practice.csv"
-NEW_MEASUREMENT_VALUES: Final = {
-    "technique": "Raman",
-    "sample": "S-261006-01",
-    "raw_path": RAW_PATH,
+PRESET_ID: Final = "quality_overview"
+RAW_PATH: Final = "apoe-fh/practice.csv"
+NEW_RUN_VALUES: Final = {
+    "input": "INP-261110-01",
+    "kind": "md",
+    "data_path": RAW_PATH,
+    "observable": "potential_kJmol",
 }
+RUN_OUTPUTS_SHOWN: Final = ("obs_mean", "rmsd_mean", "rg_mean", "heat_capacity")
 ANALYSIS_DEFER_S: Final = (
     10.0  # the scan leaves notes changed in the last 10 s (03 3.2)
 )
-FORMULA_LEAD: Final = "모아레 주기와 트위스트 각의 관계는"
+FORMULA_LEAD: Final = "NPT 런의 엔탈피 요동은 정압 열용량을 준다."
 SAVED_LINE: Final = "- UI smoke: this line was typed and saved in the browser."
-NAME_PATTERN: Final = re.compile(r"^Raman-\d{6}-\d{2}$")
+CAPTURE_SEARCH: Final = "입력"
+CAPTURE_SYSTEM: Final = "SYS-002"
+CAPTURE_ENSEMBLE: Final = "NPT"
+NOTE_SEARCH: Final = "SIM-261112"
+NAME_PATTERN: Final = re.compile(r"^INP-\d{6}-\d{2}$")
+PATH_PATTERN: Final = re.compile(r"^18_Sim_Inputs/INP-\d{6}-\d{2}\.md$")
 TRANSLATE: Final = re.compile(r"translate\(([-\d.]+)px, ([-\d.]+)px\)")
 
 # Korean screen text (frontend/src/i18n) used as accessible names.
@@ -74,7 +86,9 @@ KO_SAVED: Final = "저장됨"
 KO_UNSAVED: Final = "저장하지 않은 변경"
 KO_LINK_PANEL: Final = "노트의 링크"
 KO_PALETTE: Final = "명령 팔레트"
-KO_NEW_MEASUREMENT: Final = "새 측정"
+KO_NEW_INPUT: Final = "새 입력"
+KO_INPUT_FORM: Final = "입력"
+KO_ENSEMBLE: Final = "앙상블"
 KO_CREATE: Final = "만들기"
 KO_NEW_NOTE: Final = "새 노트(Quick Capture)"
 KO_QUICK_CAPTURE: Final = "빠른 생성"
@@ -86,12 +100,19 @@ KO_ROLLBACK_CONFIRM: Final = "롤백"
 KO_ROLLBACK_DONE: Final = "롤백 완료"
 KO_ACTIVATE: Final = "활성화"
 KO_CLONE: Final = "복제"
+KO_CLONE_ID: Final = "새 id"
+KO_CLONE_NAME_KO: Final = "이름(한국어)"
+KO_CLONE_NAME_EN: Final = "이름(영어)"
 KO_AVAILABLE: Final = "사용 가능"
 
+UI_CLONE: Final = "sim-ui-clone"
+UI_CLONE_NAMES: Final = {
+    "ko": "계산 시뮬레이션 UI 복제",
+    "en": "Computational sim UI clone",
+}
 PROFILE_CARDS: Final = {
-    "evidence-lab": "근거 연결형 연구 노트",
-    "device-lineage-eln": "소자 계보 ELN",
-    "computational-sim": "계산 시뮬레이션",
+    BUILTIN_PROFILE: "계산 시뮬레이션",
+    UI_CLONE: UI_CLONE_NAMES["ko"],
 }
 
 
@@ -167,17 +188,35 @@ def capture_names(page: Page) -> set[str]:
     return {text.split()[-1] for text in texts}
 
 
+def profile_card(page: Page, profile_id: str) -> Locator:
+    return page.get_by_role("listitem", name=PROFILE_CARDS[profile_id], exact=True)
+
+
 def activate_in_settings(screen: Screen, profile_id: str) -> None:
     """06 6.8: the profile card's 활성화 asks for confirmation, then switches."""
     page = screen.page
     screen.goto("/settings?tab=profiles")
-    card = page.get_by_role("listitem", name=PROFILE_CARDS[profile_id])
+    card = profile_card(page, profile_id)
     card.get_by_role("button", name=KO_ACTIVATE).click()
     dialog = page.get_by_role("dialog")
     expect(dialog).to_be_visible()
     dialog.get_by_role("button", name=KO_ACTIVATE).click()
     expect(card.get_by_role("button", name=KO_ACTIVATE)).to_have_count(0)
     screen.app.settle(full=False, profile_id=profile_id)
+
+
+def clone_in_settings(screen: Screen, source_id: str, new_id: str) -> None:
+    """06 6.8: the card's 복제 opens the clone dialog; its 복제 makes the user pack."""
+    page = screen.page
+    screen.goto("/settings?tab=profiles")
+    profile_card(page, source_id).get_by_role("button", name=KO_CLONE).click()
+    dialog = page.get_by_role("dialog")
+    dialog.get_by_role("textbox", name=KO_CLONE_ID).fill(new_id)
+    dialog.get_by_role("textbox", name=KO_CLONE_NAME_KO).fill(UI_CLONE_NAMES["ko"])
+    dialog.get_by_role("textbox", name=KO_CLONE_NAME_EN).fill(UI_CLONE_NAMES["en"])
+    dialog.get_by_role("button", name=KO_CLONE, exact=True).click()
+    expect(dialog).to_be_hidden()
+    expect(profile_card(page, new_id)).to_be_visible()
 
 
 # --- after the first start (captures S-01, S-02) --------------------------------------
@@ -193,7 +232,7 @@ def test_first_start_overview_shows_cards_and_snapshots(screen: Screen) -> None:
     expect(page.get_by_role("button", name="승인 대기 1")).to_be_visible()
     snapshots = page.get_by_role("region", name="Git 스냅샷").get_by_role("listitem")
     expect(
-        snapshots.filter(has_text="[agent] import ppt LabMeeting-261006")
+        snapshots.filter(has_text="[agent] import ppt LabMeeting-261118")
     ).to_be_visible()
     screen.shot("S-01")
     screen.assert_clean()
@@ -248,18 +287,16 @@ def test_scenario1_wikilink_click_changes_url_and_title(screen: Screen) -> None:
     """6.1 ①: clicking a wikilink changes the URL and the note's title."""
     page = screen.page
     open_note(screen, PROJECT_NOTE)
-    expect(preview(page).locator("h1").first).to_have_text("트위스트 이중층 그래핀")
-    link = preview(page).locator(f'a.internal-link[data-target="{MEASUREMENT_TARGET}"]')
+    expect(preview(page).locator("h1").first).to_have_text(PROJECT_TITLE)
+    link = preview(page).locator(f'a.internal-link[data-target="{RUN_TARGET}"]')
     link.first.click()
     page.wait_for_url(re.compile(r"/workspace\?path="))
-    expect(preview(page).locator("h1").first).to_have_text(MEASUREMENT_TARGET)
-    assert url_query(page, "path") == MEASUREMENT_NOTE
-    expect(page.locator("main header code").first).to_have_text(MEASUREMENT_NOTE)
-    # S-04: the measurement note reached by the wikilink, with its backlinks.
+    expect(preview(page).locator("h1").first).to_have_text(RUN_TARGET)
+    assert url_query(page, "path") == RUN_NOTE
+    expect(page.locator("main header code").first).to_have_text(RUN_NOTE)
+    # S-04: the run note reached by the wikilink, with its backlinks.
     backlinks = page.get_by_role("region", name=re.compile(r"^백링크"))
-    expect(
-        backlinks.get_by_role("link", name="트위스트 이중층 그래핀").first
-    ).to_be_visible()
+    expect(backlinks.get_by_role("link", name=PROJECT_TITLE).first).to_be_visible()
     collapse_properties(page)
     screen.shot("S-04")
     screen.assert_clean()
@@ -293,24 +330,23 @@ def test_scenario2_palette_template_form_creates_and_opens_note(
     page.keyboard.press("ControlOrMeta+k")
     palette = page.get_by_role("dialog", name=KO_PALETTE)
     search = palette.get_by_role("combobox", name=KO_PALETTE)
-    search.fill("Raman")
+    search.fill(NOTE_SEARCH)
     notes = palette.get_by_role("group", name="노트").get_by_role("option")
     expect(notes.first).to_be_visible()
     screen.shot("S-17")
 
-    search.fill("측정")
-    palette.get_by_role("option", name=KO_NEW_MEASUREMENT).click()
-    form = page.get_by_role("dialog", name="측정")
-    form.get_by_role("combobox", name="기법").select_option("Raman")
-    form.get_by_role("combobox", name="시료").select_option("S-261006-01")
-    form.get_by_role("textbox", name="원본 경로").fill(RAW_PATH)
+    search.fill(CAPTURE_SEARCH)
+    palette.get_by_role("option", name=KO_NEW_INPUT, exact=True).click()
+    form = page.get_by_role("dialog", name=KO_INPUT_FORM, exact=True)
+    # The required marker joins the label's accessible name, so the link field is
+    # found by its 06 7.1 ``data-field`` wrapper.
+    form.locator('[data-field="system"] select').select_option(CAPTURE_SYSTEM)
+    form.get_by_role("textbox", name=KO_ENSEMBLE, exact=True).fill(CAPTURE_ENSEMBLE)
     result = form.get_by_role("region", name=KO_PREVIEW)
     name = result.get_by_role("definition").nth(0)
     path = result.get_by_role("definition").nth(1)
     expect(name).to_have_text(NAME_PATTERN)
-    expect(path).to_have_text(
-        re.compile(r"^20_Measurements/Raman/Raman-\d{6}-\d{2}\.md$")
-    )
+    expect(path).to_have_text(PATH_PATTERN)
     expect(form.get_by_role("button", name=KO_CREATE)).to_be_enabled()
     screen.shot("S-05")
 
@@ -321,6 +357,8 @@ def test_scenario2_palette_template_form_creates_and_opens_note(
     assert url_query(page, "path") == expected_path
     expect(page.locator("main header code").first).to_have_text(expected_path)
     assert screen.app.vault.exists(expected_path)
+    data = screen.app.vault.frontmatter(expected_path)
+    assert data["system"] == f"[[{CAPTURE_SYSTEM}]]", data
     screen.app.memo.put("ui_captured_note", expected_path)
     screen.assert_clean()
 
@@ -390,15 +428,15 @@ def test_scenario3_candidate_card_shows_slide_and_evidence_then_approve_links(
     screen.assert_clean()
 
 
-# --- scenario 4: analysis of a raw measurement (S-09, S-10) ---------------------------
+# --- scenario 4: analysis of a raw simulation run (S-09, S-10) ------------------------
 
 
 def test_scenario4_tables_row_appears_and_analysis_loads_plot(screen: Screen) -> None:
-    """6.1 ④: with Tables open, a measurement made through the API appears as a row;
+    """6.1 ④: with Tables open, a run made through the API appears as a row;
     pressing its 분석 실행 within 10 s loads the ResultDrawer plot."""
     page = screen.page
     app = screen.app
-    screen.goto("/tables?type=measurement")
+    screen.goto("/tables?type=sim_run")
     table = page.get_by_role("table")
     expect(table.get_by_role("row").nth(1)).to_be_visible()
 
@@ -406,8 +444,8 @@ def test_scenario4_tables_row_appears_and_analysis_loads_plot(screen: Screen) ->
         app.api.post(
             "/api/templates/render",
             json_body={
-                "form": {"kind": "entity", "id": "measurement"},
-                "values": NEW_MEASUREMENT_VALUES,
+                "form": {"kind": "entity", "id": "sim_run"},
+                "values": NEW_RUN_VALUES,
             },
         ),
         201,
@@ -425,10 +463,11 @@ def test_scenario4_tables_row_appears_and_analysis_loads_plot(screen: Screen) ->
     expect(row.get_by_role("cell", name="processed", exact=True)).to_be_visible(
         timeout=int(JOB_TIMEOUT_S * 1000)
     )
-    row.get_by_role("cell", name=name, exact=True).nth(1).click()
+    # A plain-text cell opens the drawer; the name cell is a link to the note.
+    row.get_by_role("cell", name="processed", exact=True).click()
     drawer = page.get_by_role("dialog", name=name)
     expect_image_loaded(drawer.get_by_role("figure").get_by_role("img").first)
-    for field in ("peak_position", "peak_width", "intensity_ratio"):
+    for field in RUN_OUTPUTS_SHOWN:
         expect(drawer.get_by_role("cell", name=field, exact=True)).to_be_visible()
     screen.shot("S-10")
 
@@ -440,25 +479,25 @@ def test_scenario4_tables_row_appears_and_analysis_loads_plot(screen: Screen) ->
     screen.assert_clean()
 
 
-# --- scenario 5: lineage, canvas, presets on device-lineage-eln (S-11..S-13) ----------
+# --- scenario 5: lineage, canvas, presets on computational-sim (S-11..S-13) -----------
 
 
-def test_scenario5_lineage_trace_highlights_device_ancestors(screen: Screen) -> None:
-    """S-11: clicking a device highlights its ancestors down to the flakes and the
-    protocol and dims the nodes outside its lineage."""
+def test_scenario5_lineage_trace_highlights_run_ancestors(screen: Screen) -> None:
+    """S-11: clicking a run highlights its ancestors up to the code and the protocol
+    and dims the other system's branch."""
     page = screen.page
-    ensure_profile(screen.app, "device-lineage-eln")
+    ensure_profile(screen.app, BUILTIN_PROFILE)
     screen.goto("/lineage")
-    device = entity_node(page, LINEAGE_DEVICE)
-    expect(device).to_have_count(1)
-    device.click()
-    expect(device).to_have_attribute("data-focused", "true")
+    run = entity_node(page, LINEAGE_RUN)
+    expect(run).to_have_count(1)
+    run.click()
+    expect(run).to_have_attribute("data-focused", "true")
     for name in LINEAGE_ANCESTORS:
         expect(entity_node(page, name)).to_have_attribute("data-dimmed", "false")
     for name in LINEAGE_UNRELATED:
         expect(entity_node(page, name)).to_have_attribute("data-dimmed", "true")
     detail = page.get_by_role("complementary", name="상세")
-    expect(detail.get_by_role("heading", name=LINEAGE_DEVICE)).to_be_visible()
+    expect(detail.get_by_role("heading", name=LINEAGE_RUN)).to_be_visible()
     screen.shot("S-11")
     screen.assert_clean()
 
@@ -467,15 +506,18 @@ def test_scenario5_canvas_node_count_and_dragged_position_kept(screen: Screen) -
     """6.1 ⑤: the canvas shows as many nodes as the file has; a dragged node keeps
     its position after saving and opening the canvas again."""
     page = screen.page
-    ensure_profile(screen.app, "device-lineage-eln")
+    ensure_profile(screen.app, BUILTIN_PROFILE)
     vault = screen.app.vault
     document = json.loads(vault.read_text(CANVAS_FILE))
+    moved_id = next(
+        n["id"] for n in document["nodes"] if n.get("file") == CANVAS_MOVED_FILE
+    )
     url = f"/lineage?canvas={quote(CANVAS_FILE)}"
     screen.goto(url)
     nodes = page.locator(".react-flow__node")
     expect(nodes).to_have_count(len(document["nodes"]))
 
-    node = page.locator(f'.react-flow__node[data-id="{CANVAS_MOVED_NODE}"]')
+    node = page.locator(f'.react-flow__node[data-id="{moved_id}"]')
     box = node.bounding_box()
     assert box is not None
     start_x, start_y = box["x"] + box["width"] / 2, box["y"] + box["height"] / 4
@@ -490,7 +532,7 @@ def test_scenario5_canvas_node_count_and_dragged_position_kept(screen: Screen) -
 
     def saved() -> dict[str, object] | None:
         current = json.loads(vault.read_text(CANVAS_FILE))
-        found = next(n for n in current["nodes"] if n["id"] == CANVAS_MOVED_NODE)
+        found = next(n for n in current["nodes"] if n["id"] == moved_id)
         return found if (found["x"], found["y"]) == tuple(map(round, moved)) else None
 
     stored = wait_until(
@@ -511,7 +553,7 @@ def test_scenario5_canvas_node_count_and_dragged_position_kept(screen: Screen) -
 def test_scenario5_preset_table_rows_match_api_result(screen: Screen) -> None:
     """6.1 ⑤: the preset table has as many rows as the API result (S-13)."""
     page = screen.page
-    ensure_profile(screen.app, "device-lineage-eln")
+    ensure_profile(screen.app, BUILTIN_PROFILE)
     presets = expect_status(screen.app.api.get("/api/tables/presets"), 200)
     info = next(item for item in presets["items"] if item["id"] == PRESET_ID)
     params = {param["name"]: param["default"] for param in info["params"]}
@@ -525,8 +567,8 @@ def test_scenario5_preset_table_rows_match_api_result(screen: Screen) -> None:
     screen.goto(f"/tables?preset={PRESET_ID}")
     body_rows = page.get_by_role("tabpanel").locator("table tbody tr")
     expect(body_rows).to_have_count(len(result["rows"]))
-    first = result["rows"][0][0]
-    expect(body_rows.first.get_by_role("link", name=first["name"])).to_be_visible()
+    first = [str(cell) for cell in result["rows"][0]]
+    expect(body_rows.first.get_by_role("cell")).to_have_text(first)
     screen.shot("S-13")
     screen.assert_clean()
 
@@ -535,25 +577,41 @@ def test_scenario5_preset_table_rows_match_api_result(screen: Screen) -> None:
 
 
 def test_scenario6_settings_switch_changes_quick_capture_list(screen: Screen) -> None:
-    """6.1 ⑥: switching the profile in Settings changes the Quick Capture list."""
+    """6.1 ⑥: cloning ``computational-sim`` in Settings adds a user card; after its
+    ``profile.yaml`` takes one entity out of Quick Capture, switching to the clone
+    and back changes the Quick Capture list.
+
+    The clone's file change and its plugin trust are preconditions made through the
+    API: activating an untrusted pack answers 409 ``plugin_trust_required`` before
+    the trust dialog opens, and the browser logs every 4xx response as a console
+    error, which 07 5.4 does not allow.
+    """
     page = screen.page
-    ensure_profile(screen.app, "device-lineage-eln")
+    app = screen.app
+    ensure_profile(app, BUILTIN_PROFILE)
+    screen.goto("/workspace")
+    builtin_types = capture_names(page)
+    assert CLONE_UNCAPTURED_ENTITY in builtin_types, builtin_types
+
+    clone_in_settings(screen, BUILTIN_PROFILE, UI_CLONE)
+    customize_clone(app, UI_CLONE)
+    trust_plugins(app, UI_CLONE)
     screen.goto("/settings?tab=profiles")
-    for title in PROFILE_CARDS.values():
-        card = page.get_by_role("listitem", name=title)
+    for profile_id in PROFILE_CARDS:
+        card = profile_card(page, profile_id)
         expect(card.get_by_role("button", name=KO_CLONE)).to_be_visible()
+    expect(profile_card(page, UI_CLONE)).to_contain_text(UI_CLONE)
     screen.shot("S-14")
 
-    activate_in_settings(screen, "computational-sim")
+    activate_in_settings(screen, UI_CLONE)
     screen.goto("/workspace")
-    sim_types = capture_names(page)
-    assert "sim_run" in sim_types and "measurement" not in sim_types, sim_types
+    clone_types = capture_names(page)
+    assert clone_types == builtin_types - {CLONE_UNCAPTURED_ENTITY}, clone_types
 
-    activate_in_settings(screen, "evidence-lab")
+    activate_in_settings(screen, BUILTIN_PROFILE)
     screen.goto("/workspace")
-    lab_types = capture_names(page)
-    assert "measurement" in lab_types and "sim_run" not in lab_types, lab_types
-    assert {"literature", "concept", "project"} <= sim_types & lab_types
+    assert capture_names(page) == builtin_types
+    assert {"literature", "concept", "project"} <= clone_types
     screen.assert_clean()
 
 
@@ -564,7 +622,7 @@ def test_scenario6_overview_rollback_preview_then_run_shows_done(
     (S-15), run it: the dialog reports the rollback as done."""
     page = screen.page
     app = screen.app
-    ensure_profile(app, "evidence-lab")
+    ensure_profile(app, BUILTIN_PROFILE)
     path = app.memo.get("ui_measurement_path", str)
     batch_id = app.memo.get("ui_batch_id", str)
     name = path.rsplit("/", 1)[-1].removesuffix(".md")

@@ -49,7 +49,7 @@ def is_safe_name(name: str) -> bool: ...   # 아래 "새 이름" 규칙의 판�
 
 `path` 타입 필드(`raw_path`, `data_path`)와 생성 파일의 `source_path`는 `resolve_external_path(root: Literal["raw", "ppt_watch"], value: str, *, roots: ExternalRoots) -> ExternalPath`로만 연다. `ExternalRoots(raw, ppt_watch)`의 두 값은 `ExternalRoot(path, host_display)`다. 값은 루트 기준 상대 경로, `/` 구분, NFC다. `.` 성분과 빈 성분(`a//b`, `./a`)은 거부하지 않고 지운다. 결과는 `ExternalPath(rel, abs_path, kind, display)`이고 `kind`는 `file` 또는 `dir`, `display`는 호스트 루트 문자열에 `rel`을 붙인 화면 표시용 경로다. 루트 안에서 끝나는 심링크는 허용한다. 두 루트 아래를 쓰기 모드로 여는 코드는 없다.
 
-호스트 루트 문자열(`host_display`)은 환경 변수 `RAW_DATA_HOST_PATH`와 `PPT_WATCH_HOST_PATH`에서 읽는다. 화면 표시용 호스트 경로 변수는 `VAULT_HOST_PATH`, `USER_PROFILES_HOST_PATH`까지 넷이고, compose가 env 파일의 `VAULT_PATH`, `RAW_DATA_PATH`, `PPT_WATCH_PATH`, `USER_PROFILES_PATH` 값을 이 이름으로 컨테이너에 넘긴다(개요 6장, D-13). 값은 env 파일에 적힌 문자열 그대로라서 상대 경로일 수 있고(기본값 `./sample_raw_data_md`) 화면은 받은 대로 보여 준다. 값이 없으면(로컬 실행) 그 루트의 절대 경로를 쓴다. 이 문자열은 경로 표시(`05` 3.1의 `Capabilities.roots`, 3.14의 `Settings.paths`, `raw_path` 배지)에만 쓰고 파일을 여는 데는 쓰지 않는다. `display`는 호스트 루트 문자열에 `\`가 있고 `/`가 없으면(Windows 경로) `rel`의 구분자를 `\`로 바꿔 붙인다.
+호스트 루트 문자열(`host_display`)은 환경 변수 `RAW_DATA_HOST_PATH`와 `PPT_WATCH_HOST_PATH`에서 읽는다. 화면 표시용 호스트 경로 변수는 `VAULT_HOST_PATH`, `USER_PROFILES_HOST_PATH`까지 넷이고, compose가 env 파일의 `VAULT_PATH`, `RAW_DATA_PATH`, `PPT_WATCH_PATH`, `USER_PROFILES_PATH` 값을 이 이름으로 컨테이너에 넘긴다(개요 6장, D-13). 값은 env 파일에 적힌 문자열 그대로라서 상대 경로일 수 있고(기본값 `./sample_raw_data`) 화면은 받은 대로 보여 준다. 값이 없으면(로컬 실행) 그 루트의 절대 경로를 쓴다. 이 문자열은 경로 표시(`05` 3.1의 `Capabilities.roots`, 3.14의 `Settings.paths`, `raw_path` 배지)에만 쓰고 파일을 여는 데는 쓰지 않는다. `display`는 호스트 루트 문자열에 `\`가 있고 `/`가 없으면(Windows 경로) `rel`의 구분자를 `\`로 바꿔 붙인다.
 
 | `ExternalPathError.code` | 조건 | 처리 |
 |---|---|---|
@@ -119,7 +119,7 @@ def parse_note(text: str, *, types: Mapping[str, str] | None = None) -> ParsedNo
 노트 읽기 응답과 Properties 편집 요청이 쓰는 속성 하나의 형태는 아래와 같고 순서는 파일의 키 순서다. `type`은 `01`의 열 가지 이름 또는 `unsupported`다. `value`는 문자열, 숫자, 불리언, `null` 또는 그 배열이고 `link`는 대괄호를 포함한다. `issue`는 `null`, `type_mismatch`, `uncertain`, `unquoted_wikilink`, `nested`, `multiline` 중 하나이고 뒤의 셋은 원문 편집으로만 고친다.
 
 ```json
-{"key": "sample", "type": "link", "value": "[[S-261006-01]]", "raw": "\"[[S-261006-01]]\"", "declared": true, "issue": null}
+{"key": "system", "type": "link", "value": "[[SYS-001]]", "raw": "\"[[SYS-001]]\"", "declared": true, "issue": null}
 ```
 
 ### 2.3 줄 단위 패처와 바이트 동일성
@@ -165,7 +165,7 @@ def patch_frontmatter(text: str, changes: Mapping[str, PatchValue], *, types: Ma
 
 ### 3.1 주체와 연산
 
-`WriteOrigin`은 `human_edit`, `human_triggered`, `agent`이고 어느 경로가 어느 값인지는 개요 D-04의 표가 정한다. `origin_detail`은 배치마다 하나인 `<접두어>:<이름>` 문자열(`^[a-z]+:[a-z0-9_.\-]+$`)이다. 접두어는 `api`(`api:notes.save`, `api:approvals.unlink`), `worker`(`worker:ppt_watcher`), `plugin`(`plugin:raman_spectrum`), `llm`(`llm:track_b`), `system`(`system:rollback`, `system:bootstrap`)이다. 정책에서 뜻을 갖는 것은 둘이다. `llm:`은 `candidate` 생성만 할 수 있고, `system:rollback`만 `restore`를 쓸 수 있다. 나머지는 기록용이고 생성 파일의 `generated_by` 값이 된다. 연산은 `create`(C), `overwrite`(O), `patch_frontmatter`(P), `trash`(T), `write_attachment`(A), `write_canvas`(W)와 롤백 전용 `restore`다. unlink, 이동, 이름 바꾸기 연산은 `VaultWriter`에 없다.
+`WriteOrigin`은 `human_edit`, `human_triggered`, `agent`이고 어느 경로가 어느 값인지는 개요 D-04의 표가 정한다. `origin_detail`은 배치마다 하나인 `<접두어>:<이름>` 문자열(`^[a-z]+:[a-z0-9_.\-]+$`)이다. 접두어는 `api`(`api:notes.save`, `api:approvals.unlink`), `worker`(`worker:ppt_watcher`), `plugin`(`plugin:trajectory_summary`), `llm`(`llm:track_b`), `system`(`system:rollback`, `system:bootstrap`)이다. 정책에서 뜻을 갖는 것은 둘이다. `llm:`은 `candidate` 생성만 할 수 있고, `system:rollback`만 `restore`를 쓸 수 있다. 나머지는 기록용이고 생성 파일의 `generated_by` 값이 된다. 연산은 `create`(C), `overwrite`(O), `patch_frontmatter`(P), `trash`(T), `write_attachment`(A), `write_canvas`(W)와 롤백 전용 `restore`다. unlink, 이동, 이름 바꾸기 연산은 `VaultWriter`에 없다.
 
 ### 3.2 정책 표
 
@@ -513,7 +513,7 @@ format_version: 1            # 정수. 이 문서의 형식은 1
 vault_id: "3f6c1d0a-9b7e-4c55-8a21-5e0f6d2b7c14"   # uuid4. 한 번 만들고 바꾸지 않는다
 created_at: "2026-12-06T10:12:00+09:00"
 bootstrap: seeded            # seeded | empty | adopted
-active_profile: evidence-lab # ProfileRegistry.set_active()가 VaultState.set_active_profile()로만 바꾼다
+active_profile: computational-sim # ProfileRegistry.set_active()가 VaultState.set_active_profile()로만 바꾼다
 git:
   track_generated_attachments: false
 ```
@@ -539,18 +539,19 @@ git:
 
 | `VAULT_PATH`의 상태 | 판정 | 동작 |
 |---|---|---|
-| `unavailable` | 없음, 디렉터리 아님, 쓸 수 없음, `vault.yaml`이 형식에 맞지 않거나 읽히지 않음(8.1), 시드할 폴더가 없음, 시드 세트가 `ACTIVE_PROFILE`용이 아님 | 쓰지 않는다. 워커를 띄우지 않고 원인을 보여 준다 |
+| `unavailable` | 없음, 디렉터리 아님, 쓸 수 없음, `vault.yaml`이 형식에 맞지 않거나 읽히지 않음(8.1), 시드할 폴더가 없음 | 쓰지 않는다. 워커를 띄우지 않고 원인을 보여 준다 |
 | `initialized` | `.labsb/vault.yaml`이 있고 읽힌다 | 정상 기동. `.git`이 없으면 7.2의 초기화를, 디렉터리면 제외 블록 다시 쓰기를 한다. 작업 트리에 커밋하지 않은 변경이 있어도 받아들이고 `[human]` 유휴 타이머를 건다(7.3) |
 | `read_only` | `vault.yaml`의 `format_version`이 앱보다 새것 | 읽기만 한다(8.1) |
-| 빈 폴더 | 항목이 없다(`.DS_Store`는 무시) | `SEED_SAMPLE_VAULT`가 참(기본)이면 `vault_state.py`가 `SEED_SAMPLE_SET`이 고른 시드 폴더를 NFC 이름으로 복사하고 `bootstrap: seeded`, 아니면 `bootstrap: empty`다. 시드 폴더는 `md`(기본)면 `sample_vault_md/`, `tbg`면 `sample_vault/`이고 이미지에서는 `/app` 아래 같은 이름이다. 이어서 `vault.yaml` 작성(`active_profile`은 `ACTIVE_PROFILE`, `01` 1.2) → 7.2의 저장소 초기화 → 전체 색인 |
+| 빈 폴더 | 항목이 없다(`.DS_Store`는 무시) | `SEED_SAMPLE_VAULT`가 참(기본)이면 `vault_state.py`가 시드 폴더 `sample_vault/`(이미지에서는 `/app/sample_vault/`)를 NFC 이름으로 복사하고 `bootstrap: seeded`, 아니면 `bootstrap: empty`다. 이어서 `vault.yaml` 작성(`active_profile`은 `ACTIVE_PROFILE`, `01` 1.2) → 7.2의 저장소 초기화 → 전체 색인 |
 | `adoption_required` | 비어 있지 않고 `vault.yaml`이 없다 | 아무것도 쓰지 않는다. 미리보기를 보여 주고 사용자가 프로파일을 골라 확인하면 `vault.yaml`(`bootstrap: adopted`) 작성 → 7.2 → 전체 색인. `.git`이 디렉터리인데 작업 트리가 깨끗하지 않으면(7.2의 판정) 거절한다 |
 
 - 편입 함수는 `vault_state.py`의 `VaultState.adoption_preview() -> AdoptionPreview`와 `VaultState.adopt(profile_id: str) -> VaultStatus`이고 `05` 3.1이 부른다. 상태가 `adoption_required`가 아니면 둘 다 `VaultAdoptionError("vault_not_adoptable")`다. 기존 Git 저장소의 작업 트리가 깨끗하지 않으면(7.2) `adopt()`는 아무것도 쓰지 않고 `VaultAdoptionError("adoption_dirty_worktree", paths=…)`를 낸다(HTTP 409, `details.paths`). 사용자가 호스트에서 커밋하거나 되돌린 뒤 다시 시도한다. 저장소에 명령을 실행하게 하는 설정이 있으면(7.1) 미리보기와 편입 모두 `status`를 부르기 전에 `VaultAdoptionError("adoption_unsafe_git_config", keys=…)`를 낸다(HTTP 409, `details.keys`). 프로파일이 설치돼 있는지는 호출하는 API가 먼저 본다(`05` 3.1).
 - 편입 미리보기 `AdoptionPreview`의 필드: `md_count`, `canvas_count`(점으로 시작하는 경로 제외), `git_layout`(`absent` \| `directory` \| `file`), `git_branch`, `dirty_count`, `dirty_paths`(앞 200개), `adoptable`, `has_obsidian`, `initial_commit_files`, `initial_commit_bytes`, `largest_files`(`{path, bytes}` 5개), `nfd_names`, `symlinks`, `frontmatter_errors`. 변경 수와 목록은 7.2의 편입 판정과 같은 `status` 호출에서 얻으므로 앱이 제외할 파일은 들어가지 않는다. `git_branch`와 `dirty_count`는 `.git`이 디렉터리일 때만, `initial_commit_*`와 `largest_files`는 `.git`이 없을 때만 값이 있다(첫 커밋에서 7.2의 제외 대상은 뺀다).
 - 시드 복사는 정규 파일만 `O_EXCL`로 새로 만든다. 심링크와 `.DS_Store`는 건너뛰고 `.gitkeep` 같은 점 파일은 복사한다. 이미 있는 파일은 바꾸지 않는다.
-- 시드 폴더는 `backend/app_context.py`의 `sample_vault_dir(settings.seed_sample_set)`가 고르고(표는 `SAMPLE_VAULT_DIRS`) `VaultState`가 `sample_vault_path`로 받는다. `VaultState`는 세트를 모르고 받은 폴더 하나만 복사한다. 고른 폴더가 없으면 `seed_source_missing`이다. 세트마다 그 노트가 쓰인 프로파일을 `SAMPLE_SET_PROFILES`에 함께 적는다: `md`는 `computational-sim`, `tbg`는 `evidence-lab`, `device-lineage-eln`, `computational-sim`(세 내장 프로파일의 노트를 모두 담는다. 첫 값이 그 세트의 `ACTIVE_PROFILE`이다). `seed_foreign_profiles(settings.seed_sample_set)`는 다른 세트에만 적힌 프로파일(`md`면 `evidence-lab`, `device-lineage-eln`, `tbg`면 없음)을 구하고 `VaultState`가 `seed_foreign_profiles`로 받는다. 빈 폴더를 시드하려는데 `ACTIVE_PROFILE`이 그중 하나면(`VaultState.seed_profile_mismatch()`) 아무것도 복사하거나 쓰지 않고 `unavailable`(이유 `seed_profile_mismatch`)이다. 어느 세트에도 적히지 않은 id(사용자 프로파일, 없는 id)는 전처럼 시드한다. 예전 `.env`(`ACTIVE_PROFILE=evidence-lab`, `SEED_SAMPLE_SET` 없음)로 새 빈 폴더를 띄우면 기본 세트 `md`의 노트가 `evidence-lab` 볼트에 들어가는 것을 막는다. 사용자는 `SEED_SAMPLE_SET`을 `ACTIVE_PROFILE`에 맞추거나 `SEED_SAMPLE_VAULT=false`로 두고 다시 시작한다. 판정은 시드할 때만 하므로 `SEED_SAMPLE_VAULT=false`이거나 이미 `vault.yaml`이 있는 볼트에는 영향이 없다. 목록을 받지 않은 `VaultState`(빈 목록)는 판정하지 않는다. 세트는 첫 기동에만 쓰이고 `vault.yaml`에 남지 않는다. 기본 세트와 두 세트의 내용은 `07` 2장과 6.3이 소유한다(D-33).
-- 편입은 폴더를 만들지 않는다. 역할 폴더는 그 안에 첫 파일을 쓸 때 생긴다. 시드 폴더(`sample_vault_md/`, `sample_vault/`) 안에서는 저장소를 만들지 않는다(D-27). 시드의 기계 소유 노트(문헌 가져오기 노트. `tbg`는 둘, `md`는 하나)는 4장의 스탬프(`generated_by`, `body_sha256`)를 가진 채 복사되므로 다시 클립해도 `stamp_missing`으로 막히지 않는다(`07` 6.3).
-- 상태 요약 `VaultStatus`: `vault`(`initialized` \| `adoption_required` \| `unavailable` \| `read_only`), `git`(`ok` \| `locked` \| `detached_head` \| `operation_in_progress` \| `unsupported_layout` \| `unsafe_config`), `index`(`building` \| `ready`), `audit`(`ok` \| `degraded`), `policy`(`ok` \| `error`), `watch_mode`, `reason`. `reason`은 `unavailable`이면 `missing`, `not_directory`, `not_writable`, `vault_yaml_invalid`, `vault_yaml_unreadable`, `seed_source_missing`, `seed_profile_mismatch` 중 하나, `read_only`면 `format_version_newer`이고 그 밖에는 `null`이다. 볼트가 `unavailable`이면 `git`은 `unsupported_layout`이다. `05`가 상태 응답에 싣는다.
+- 시드 폴더는 `backend/app_context.py`의 `SAMPLE_VAULT_DIR`(저장소 루트의 `sample_vault/`) 하나이고 `VaultState`가 `sample_vault_path`로 받는다. 폴더가 없으면 `seed_source_missing`이다. 시드를 고르는 설정은 없다. 예전 `.env`에 남은 `SEED_SAMPLE_SET`은 읽지 않으므로 오류도 내지 않는다(`07` 2장). `ACTIVE_PROFILE`이 무엇이든 시드는 같고, 그 값은 `vault.yaml`의 `active_profile`로만 쓰인다. 그 id가 설치되지 않은 프로파일이면 볼트는 `initialized`로 뜨고 '활성 프로파일 없음' 상태다(`01` 1.2, 12장). 시드의 내용은 `07` 6.3이 소유한다(D-27, D-34).
+- 예전 버전이 만든 볼트는 `vault.yaml`이 있으므로 시드하지 않고 그대로 연다. `active_profile`이 지운 내장 프로파일(`evidence-lab`, `device-lineage-eln`, 개요 D-34)이면 그 값을 지우거나 바꾸지 않고 위와 같이 '활성 프로파일 없음'으로 뜬다. 예전 시드의 노트는 볼트에 남는다. 지운 두 프로파일만 쓰던 타입(시료, 측정, 소자 등)의 노트는 설치된 어느 프로파일도 그 `type`을 선언하지 않으므로 선언이 없는 노트로 색인된다(2.2). 그 노트의 원본 경로가 가리키던 그래핀 샘플의 원본 파일과 덱은 저장소에서 지워졌으므로, 예전 `.env`의 `RAW_DATA_PATH=./sample_raw_data`, `PPT_WATCH_PATH=./sample_ppt_watch`는 이제 MD 샘플의 폴더를 가리킨다.
+- 편입은 폴더를 만들지 않는다. 역할 폴더는 그 안에 첫 파일을 쓸 때 생긴다. 시드 폴더 `sample_vault/` 안에서는 저장소를 만들지 않는다(D-27). 시드의 기계 소유 노트(문헌 가져오기 노트 `@chernyaeva2023apoe.import`와 시드 후보)는 4장의 스탬프(`generated_by`, `body_sha256`)를 가진 채 복사되므로 다시 클립해도 `stamp_missing`으로 막히지 않는다(`07` 6.3).
+- 상태 요약 `VaultStatus`: `vault`(`initialized` \| `adoption_required` \| `unavailable` \| `read_only`), `git`(`ok` \| `locked` \| `detached_head` \| `operation_in_progress` \| `unsupported_layout` \| `unsafe_config`), `index`(`building` \| `ready`), `audit`(`ok` \| `degraded`), `policy`(`ok` \| `error`), `watch_mode`, `reason`. `reason`은 `unavailable`이면 `missing`, `not_directory`, `not_writable`, `vault_yaml_invalid`, `vault_yaml_unreadable`, `seed_source_missing` 중 하나, `read_only`면 `format_version_newer`이고 그 밖에는 `null`이다. 볼트가 `unavailable`이면 `git`은 `unsupported_layout`이다. `05`가 상태 응답에 싣는다.
 
 ## 9. 색인기
 
@@ -632,7 +633,7 @@ def search(self, query: str, *, mode: Literal["all", "any"] = "all", limit: int 
 ```
 
 - 질의는 NFC로 바꾸고 제어 문자를 공백으로 바꾼 뒤 공백으로 나눈다. 용어가 하나도 없으면 빈 결과다. 큰따옴표로 묶은 부분은 공백을 포함한 한 용어다. 용어는 12개까지, 용어 하나는 64자까지 쓴다. 3자 이상인 용어는 `"`를 `""`로 바꾼 인용 구로 만들어 `idx_fts MATCH`에 넣고, `mode`가 `all`이면 `AND`, `any`면 `OR`로 잇는다. 1–2자 용어는 trigram으로 찾을 수 없으므로 `idx_fts`의 네 열에 `LIKE '%용어%' ESCAPE '\'`를 건다(전체 스캔, 노트 5천 개에서 약 7 ms). 한국어의 두 글자 명사(`시료`, `박막`) 때문에 필요하다.
-- 순위는 긴 용어가 있으면 `bm25(idx_fts, 10.0, 5.0, 2.0, 1.0)`, 짧은 용어뿐이면 `mtime_ns` 내림차순이다. `snippet`은 긴 용어가 있으면 `snippet(idx_fts, 3, char(57344), char(57345), '…', 12)`, 없으면 첫 일치 주변 80자다. trigram 토크나이저에서는 글자 하나가 토큰 하나라서 토큰 12개는 열두어 글자다(`오늘은 그래핀 박막의 라만…`). 본문에 일치가 없는 노트(이름·제목·속성만 일치)는 본문 앞부분이 강조 없이 나온다. FTS 조각이 빈 문자열일 때만(본문이 빔) 80자 방식으로 본문, 속성, 제목, 이름 순으로 찾는다. 강조 구간은 U+E000과 U+E001로 감싸고 HTML로 바꾸는 것은 화면 쪽이다.
+- 순위는 긴 용어가 있으면 `bm25(idx_fts, 10.0, 5.0, 2.0, 1.0)`, 짧은 용어뿐이면 `mtime_ns` 내림차순이다. `snippet`은 긴 용어가 있으면 `snippet(idx_fts, 3, char(57344), char(57345), '…', 12)`, 없으면 첫 일치 주변 80자다. trigram 토크나이저에서는 글자 하나가 토큰 하나라서 토큰 12개는 열두어 글자다(`오늘은 apoE2–FH 복합체의 골격…`). 본문에 일치가 없는 노트(이름·제목·속성만 일치)는 본문 앞부분이 강조 없이 나온다. FTS 조각이 빈 문자열일 때만(본문이 빔) 80자 방식으로 본문, 속성, 제목, 이름 순으로 찾는다. 강조 구간은 U+E000과 U+E001로 감싸고 HTML로 바꾸는 것은 화면 쪽이다.
 - 동점은 `mtime_ns` 내림차순, 그다음 경로 순이다. `total`은 같은 조건의 `COUNT(*)`이다. `SearchHit.score`는 `-bm25`(클수록 관련이 높다)이고 짧은 용어뿐이면 0이다. `offset`의 상한은 API가 건다(`05`).
 
 ### 9.5 갱신, 감시, 제외
@@ -783,3 +784,4 @@ def fill_required(text: str, required: Sequence[str], *, list_keys: Collection[s
 | 10.3 | 패턴은 `.md`를 뗀 노트 이름에 맞춤 | `next_sequence`, `create_with_sequence` |
 | 1.2(호스트 루트 문자열의 예), 8.3(시드 복사) | 상대 경로 예를 새 기본값 `./sample_raw_data_md`로 바꿨다. 빈 볼트에 복사할 시드 폴더를 `SEED_SAMPLE_SET`이 고른다고 고쳤다(`md`면 `sample_vault_md/`, `tbg`면 `sample_vault/`). 고르는 곳(`sample_vault_dir()`, `SAMPLE_VAULT_DIRS`)과 `VaultState`가 세트를 모른다는 점, 세트가 `vault.yaml`에 남지 않는다는 점을 더했다 | 기본 샘플을 실제 단백질 MD 데이터로 바꾸고 기존 시드는 회귀 테스트용으로 남겼다(개요 D-33). `backend/app_context.py`, `backend/settings.py` |
 | 8.3(시드 세트와 프로파일) | 세트마다 그 노트가 쓰인 프로파일 목록(`SAMPLE_SET_PROFILES`: `md`는 `computational-sim`, `tbg`는 세 내장 프로파일)을 두고, 빈 볼트를 시드하려는데 `ACTIVE_PROFILE`이 다른 세트에만 적힌 프로파일(`seed_foreign_profiles`)이면 시드하지 않고 `unavailable`(이유 `seed_profile_mismatch`)로 둔다. `VaultStatus.reason` 목록에 더함 | `SEED_SAMPLE_SET`의 기본값(`md`)이 `ACTIVE_PROFILE`과 따로 정해져, 예전 `.env`(`evidence-lab`, 세트 없음)로 새 빈 볼트를 띄우면 `md` 노트가 `evidence-lab` 볼트에 시드됐다(`app_context.sample_vault_profiles`, `VaultState.seed_profile_mismatch`) |
+| 1.2(호스트 루트 문자열의 예), 2.2(예), 3.1(`origin_detail`의 예), 8.1(`vault.yaml` 예), 8.3, 9.4(조각의 예) | 시드 폴더를 `SAMPLE_VAULT_DIR`(`sample_vault/`) 하나로 고치고 `SEED_SAMPLE_SET`, `sample_vault_dir()`, `SAMPLE_VAULT_DIRS`, `SAMPLE_SET_PROFILES`, `seed_foreign_profiles`, `seed_profile_mismatch`(판정 표의 조건과 `VaultStatus.reason` 값 포함)를 지웠다. 예전 `.env`의 `SEED_SAMPLE_SET`은 무시된다는 점, 지운 프로파일을 `active_profile`로 적은 예전 볼트가 '활성 프로파일 없음' 상태로 열리고 예전 시드 노트는 선언 없는 노트로 남는다는 항목을 더했다. 예의 경로, 노트, 플러그인, 활성 프로파일을 `computational-sim`과 번들 샘플의 것으로 바꿨다 | 소유자의 요청으로 번들 샘플과 내장 프로파일을 하나씩만 둔다(개요 D-34). `backend/app_context.py`의 `SAMPLE_VAULT_DIR`, `backend/core/vault_state.py`, `backend/settings.py`. 예전 볼트의 동작은 `backend/tests/test_app_context.py::test_old_vault_with_removed_profile_opens_without_active_profile`가 고정한다 |

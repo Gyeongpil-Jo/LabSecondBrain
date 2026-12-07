@@ -9,12 +9,12 @@ vi.mock('@/lib/mermaid', async (importOriginal) => {
   return { ...actual, mountMermaid: vi.fn(actual.mountMermaid) }
 })
 
-const FLOW = 'flowchart LR\n  A[시료 준비] --> B[측정]'
+const FLOW = 'flowchart LR\n  A[계 준비] --> B[시뮬레이션]'
 const SEQUENCE = 'sequenceDiagram\n  Alice->>Bob: hi'
 const BROKEN = 'flowchart LR\n  A["<b>bold</b>" --> B'
 const LINKS = [
   'flowchart LR',
-  '  A["Sample A-01"]:::internal-link --> B["docs"]',
+  '  A["SYS-001"]:::internal-link --> B["docs"]',
   '  C["bad"]:::internal-link',
   '  click B href "https://example.com/docs"',
   '  click C href "./relative/note.md"',
@@ -36,7 +36,7 @@ describe('PeleMermaid', () => {
     const { container } = render(<PeleMermaid source={FLOW} />)
     const host = block(container).querySelector(':scope > div.pele-host')
     expect(host?.querySelector('svg.pele.pele-flowchart')).not.toBeNull()
-    expect(container.querySelector('.pele-label')?.textContent).toBe('시료 준비')
+    expect(container.querySelector('.pele-label')?.textContent).toBe('계 준비')
     expect(block(container).dataset.mermaidState).toBe('ok')
   })
 
@@ -95,10 +95,10 @@ describe('PeleMermaid', () => {
     const onOpenNote = vi.fn()
     const onOpenExternal = vi.fn()
     const { container } = render(<PeleMermaid source={LINKS} onOpenNote={onOpenNote} onOpenExternal={onOpenExternal} />)
-    const internal = container.querySelector('a.internal-link[data-href="Sample A-01"] text')
+    const internal = container.querySelector('a.internal-link[data-href="SYS-001"] text')
     expect(internal).not.toBeNull()
     expect(fireEvent.click(internal as Element)).toBe(false)
-    expect(onOpenNote).toHaveBeenCalledWith('Sample A-01')
+    expect(onOpenNote).toHaveBeenCalledWith('SYS-001')
 
     const external = container.querySelector('a[href^="https://example.com/docs"]')
     expect(fireEvent.click(external as Element)).toBe(false)

@@ -55,18 +55,22 @@ from backend.tests.claude_fakes import (
     sse_response,
 )
 from backend.tests.conftest import (
+    BUILTIN_PROFILE_ID,
     INDEX_READY_TIMEOUT_S,
     ApiTestClient,
     app_environ,
+    clone_builtin_profile,
     open_api_client,
 )
 from backend.tests.test_api_clip import clipper_installer
 from backend.tests.test_api_route_list import app_route_list
 from backend.tests.test_api_tables import NOTE_PARAMS
 from backend.tests.test_knowledge_linker import (
+    CONCEPT,
+    CONCEPT_PATH,
     IMPORT_PATH,
-    MAGIC_SLIDE,
     SOURCE,
+    VOLUME_SLIDE,
     add_candidate,
     answer,
     candidate,
@@ -362,9 +366,9 @@ def observe(
 
 # --- the probes -----------------------------------------------------------------------
 
-SAMPLE_NOTE: Final = "10_Samples/S-261006-01.md"
-NEW_NOTE: Final = "10_Samples/S-261010-01.md"
-CANVAS: Final = "90_Dashboards/Device lineage.canvas"
+SYSTEM_NOTE: Final = "17_Systems/SYS-001.md"
+NEW_NOTE: Final = "17_Systems/SYS-003.md"
+CANVAS: Final = "90_Dashboards/Simulation lineage.canvas"
 NEW_CANVAS: Final = "90_Dashboards/Probe board.canvas"
 PROBE_NODE: Final = {
     "id": "0123456789abcdef",
@@ -375,30 +379,41 @@ PROBE_NODE: Final = {
     "width": 120,
     "height": 60,
 }
-DEVICE_ELN: Final = "device-lineage-eln"
-EVIDENCE_LAB: Final = "evidence-lab"
 CLONE_ID: Final = "my-lab"
 PROFILE_YAML: Final = "profile.yaml"
-MAGIC_CONCEPT: Final = "50_Concepts/Magic angle.md"
-LINKED_SLIDE: Final = "Compare with [[Magic angle]] results."
-RAMAN_PENDING: Final = "20_Measurements/Raman/Raman-261007-01.md"
-RAMAN_DONE: Final = "20_Measurements/Raman/Raman-261006-01.md"
+LINKED_SLIDE: Final = f"Compare with [[{CONCEPT}]] results."
+RUN_PENDING: Final = "25_Sim_Runs/SIM-261112-02.md"
+RUN_DONE: Final = "25_Sim_Runs/SIM-261112-01.md"
 PLUGIN_RESULT: Final = {
-    "fields": {"peak_position": 2680.5, "peak_width": 31.25, "intensity_ratio": 1.75},
+    "fields": {
+        "obs_mean": -2293947.12,
+        "obs_std": 1647.81,
+        "obs_drift": 6.61,
+        "obs_sem": 25.94,
+        "equil_time": 0.0,
+        "temperature_mean": 298.0,
+        "pressure_mean": 1.86,
+        "density_mean": 1017.93,
+        "energy_drift": 24799.22,
+        "rmsd_mean": 0.58,
+        "rg_mean": 2.72,
+        "heat_capacity": 6310.89,
+        "compressibility": 5.9e-05,
+    },
     "plots": {"quicklook": "quicklook.png"},
     "quality": "ok",
     "quality_reasons": [],
 }
 PNG_BYTES: Final = b"\x89PNG\r\n\x1a\n" + b"\x00" * 32
-KNOWLEDGE: Final = "30_Analysis/PPT_Knowledge/LabMeeting-261006.md"
+KNOWLEDGE: Final = "30_Analysis/PPT_Knowledge/LabMeeting-261118.md"
 KNOWLEDGE_TEXT: Final = (
     '---\ntype: ppt_knowledge\ntitle: "Lab meeting"\n---\n# Lab meeting\n\n'
-    "Slide 01 links [[S-261006-01]].\n"
+    "Slide 01 links [[SYS-001]].\n"
 )
 LINKER: Final = "worker:knowledge_linker"
-SAMPLE_CSV: Final = b"date,material\n2026-10-06,graphene\n"
-QUESTION: Final = "[[Raman-261006-01]] 2D 피크 폭은?"
-ANSWER_TEXT: Final = "선폭은 39.3 cm⁻¹입니다."
+INPUT_CSV: Final = b"system,date\nSYS-001,2026-11-20\n"
+QUESTION: Final = "[[SIM-261112-01]] 평균 회전 반경은?"
+ANSWER_TEXT: Final = "평균 회전 반경은 2.72 nm입니다."
 
 Installer = Callable[[AppContext], None]
 
@@ -450,13 +465,6 @@ def _if_match(ctx: AppContext, rel: str) -> dict[str, str]:
     return {"If-Match": f'"{_sha((ctx.settings.vault_path / rel).read_bytes())}"'}
 
 
-def _activate(client: ApiTestClient, profile_id: str) -> None:
-    client.ctx.registry.set_active(profile_id)
-    assert client.ctx.indexer is not None
-    client.ctx.indexer.on_profiles_changed()
-    assert client.ctx.wait_index_ready(INDEX_READY_TIMEOUT_S)
-
-
 def _entity(type_name: str) -> dict[str, object]:
     return {"form": {"kind": "entity", "id": type_name}, "values": {}}
 
@@ -503,8 +511,8 @@ def _clip_preview(lab: Lab, client: ApiTestClient) -> str:
 def _batch_preview(client: ApiTestClient) -> httpx.Response:
     return client.post(
         "/api/templates/batch/preview",
-        files={"file": ("rows.csv", SAMPLE_CSV, "application/octet-stream")},
-        data={"entity": "sample"},
+        files={"file": ("rows.csv", INPUT_CSV, "application/octet-stream")},
+        data={"entity": "sim_input"},
     )
 
 
@@ -524,7 +532,7 @@ def _ask(client: ApiTestClient) -> httpx.Response:
 
 def _clone(client: ApiTestClient) -> None:
     response = client.post(
-        f"/api/profiles/{EVIDENCE_LAB}/clone", json={"new_id": CLONE_ID}
+        f"/api/profiles/{BUILTIN_PROFILE_ID}/clone", json={"new_id": CLONE_ID}
     )
     assert response.status_code == 201, response.text
     assert client.ctx.wait_index_ready(INDEX_READY_TIMEOUT_S)
@@ -535,13 +543,13 @@ def _clone(client: ApiTestClient) -> None:
 
 def probe_notes_save(lab: Lab) -> Observation:
     client = lab.open()
-    text = (client.ctx.settings.vault_path / SAMPLE_NOTE).read_text(encoding="utf-8")
+    text = (client.ctx.settings.vault_path / SYSTEM_NOTE).read_text(encoding="utf-8")
     return lab.observe(
         client,
         lambda: client.put(
             "/api/notes/file",
-            params={"path": SAMPLE_NOTE},
-            headers=_if_match(client.ctx, SAMPLE_NOTE),
+            params={"path": SYSTEM_NOTE},
+            headers=_if_match(client.ctx, SYSTEM_NOTE),
             json={"text": text + "\nEdited.\n"},
         ),
     )
@@ -549,13 +557,13 @@ def probe_notes_save(lab: Lab) -> Observation:
 
 def probe_notes_properties(lab: Lab) -> Observation:
     client = lab.open()
-    body = {"set": [{"key": "substrate", "value": "Si"}], "remove": []}
+    body = {"set": [{"key": "water_model", "value": "TIP4P"}], "remove": []}
     return lab.observe(
         client,
         lambda: client.patch(
             "/api/notes/properties",
-            params={"path": SAMPLE_NOTE},
-            headers=_if_match(client.ctx, SAMPLE_NOTE),
+            params={"path": SYSTEM_NOTE},
+            headers=_if_match(client.ctx, SYSTEM_NOTE),
             json=body,
         ),
     )
@@ -563,7 +571,7 @@ def probe_notes_properties(lab: Lab) -> Observation:
 
 def probe_notes_create(lab: Lab) -> Observation:
     client = lab.open()
-    body = {"path": NEW_NOTE, "text": "---\ntype: sample\n---\n# new\n"}
+    body = {"path": NEW_NOTE, "text": "---\ntype: system\n---\n# new\n"}
     return lab.observe(client, lambda: client.post("/api/notes", json=body))
 
 
@@ -573,24 +581,23 @@ def probe_notes_trash(lab: Lab) -> Observation:
         client,
         lambda: client.post(
             "/api/notes/trash",
-            json={"path": SAMPLE_NOTE},
-            headers=_if_match(client.ctx, SAMPLE_NOTE),
+            json={"path": SYSTEM_NOTE},
+            headers=_if_match(client.ctx, SYSTEM_NOTE),
         ),
     )
 
 
 def probe_templates_render(lab: Lab) -> Observation:
     client = lab.open()
-    _activate(client, DEVICE_ELN)
     return lab.observe(
-        client, lambda: client.post("/api/templates/render", json=_entity("cooldown"))
+        client, lambda: client.post("/api/templates/render", json=_entity("system"))
     )
 
 
 def probe_approvals_decide(lab: Lab) -> Observation:
     client = _linker_client(lab)
-    write_deck(client.ctx, [MAGIC_SLIDE])
-    path = add_candidate(client.ctx, candidate(1, MAGIC_SLIDE, "Magic angle"))
+    write_deck(client.ctx, [VOLUME_SLIDE])
+    path = add_candidate(client.ctx, candidate(1, VOLUME_SLIDE, CONCEPT))
     _sync_all_decks(client)
     return lab.observe(
         client,
@@ -606,7 +613,7 @@ def probe_approvals_unlink(lab: Lab) -> Observation:
     client = _linker_client(lab)
     write_deck(client.ctx, [LINKED_SLIDE])
     _sync_all_decks(client)
-    body = {"import_path": IMPORT_PATH, "slide_number": 1, "target_note": MAGIC_CONCEPT}
+    body = {"import_path": IMPORT_PATH, "slide_number": 1, "target_note": CONCEPT_PATH}
     return lab.observe(client, lambda: client.post("/api/approvals/unlink", json=body))
 
 
@@ -688,13 +695,13 @@ def probe_clip_save(lab: Lab) -> Observation:
 
 def probe_measurements_run(lab: Lab) -> Observation:
     client = _analyzer_client(lab)
-    body = {"paths": [RAMAN_PENDING]}
+    body = {"paths": [RUN_PENDING]}
     return lab.observe(client, lambda: client.post("/api/measurements/run", json=body))
 
 
 def probe_measurements_reanalyze(lab: Lab) -> Observation:
     client = _analyzer_client(lab)
-    body = {"path": RAMAN_DONE, "waive": ["overwrite"]}
+    body = {"path": RUN_DONE, "waive": ["overwrite"]}
     return lab.observe(
         client, lambda: client.post("/api/measurements/reanalyze", json=body)
     )
@@ -702,9 +709,9 @@ def probe_measurements_reanalyze(lab: Lab) -> Observation:
 
 def probe_approvals_suggest(lab: Lab) -> Observation:
     client = _linker_client(lab)
-    write_deck(client.ctx, [MAGIC_SLIDE])
+    write_deck(client.ctx, [VOLUME_SLIDE])
     client.ctx.claude = make_service(
-        FakeClaudeTransport([answer((1, MAGIC_SLIDE, "Magic angle", 0.8))])
+        FakeClaudeTransport([answer((1, VOLUME_SLIDE, CONCEPT, 0.8))])
     )
     return lab.observe(
         client,
@@ -732,9 +739,9 @@ def probe_git_rollback(lab: Lab) -> Observation:
     writer = client.ctx.writer
     assert writer is not None
     with writer.batch(
-        WriteOrigin.HUMAN_TRIGGERED, "plugin:raman_spectrum", "analyze"
+        WriteOrigin.HUMAN_TRIGGERED, "plugin:trajectory_summary", "analyze"
     ) as batch:
-        batch.patch_frontmatter(RAMAN_DONE, {"quality": "check"})
+        batch.patch_frontmatter(RUN_DONE, {"quality": "check"})
         batch_id = batch.id
     return lab.observe(
         client, lambda: client.post("/api/git/rollback", json={"batch_id": batch_id})
@@ -745,7 +752,7 @@ def probe_confirm_other(lab: Lab) -> Observation:
     client = lab.open(notifications.install, supervisor_module.install)
     client.ctx.services.get(SUPERVISOR).register(FakeWorker("analyzer", {"analyze"}))
     notification = _notification_service(client).notify(
-        "analysis_needs_path", {"field": "raw_path"}, "note-sha", path=RAMAN_PENDING
+        "analysis_needs_path", {"field": "data_path"}, "note-sha", path=RUN_PENDING
     )
     assert notification is not None
     return lab.observe(
@@ -760,14 +767,13 @@ def probe_vault_adoption(lab: Lab) -> Observation:
     settings = lab.settings()
     (settings.vault_path / "Existing.md").write_text("# mine\n", encoding="utf-8")
     client = lab.open(settings=settings, wait_index=False)
-    body = {"profile_id": "computational-sim"}
+    body = {"profile_id": BUILTIN_PROFILE_ID}
     return lab.observe(client, lambda: client.post("/api/vault/adoption", json=body))
 
 
 def probe_templates_link_options(lab: Lab) -> Observation:
     client = lab.open()
-    _activate(client, DEVICE_ELN)
-    body = {"form": {"kind": "action", "id": "new_run"}, "field": "device"}
+    body = {"form": {"kind": "entity", "id": "sim_input"}, "field": "system"}
     return lab.observe(
         client, lambda: client.post("/api/templates/link-options", json=body)
     )
@@ -775,10 +781,9 @@ def probe_templates_link_options(lab: Lab) -> Observation:
 
 def probe_templates_preview(lab: Lab) -> Observation:
     client = lab.open()
-    _activate(client, DEVICE_ELN)
     return lab.observe(
         client,
-        lambda: client.post("/api/templates/preview", json=_entity("cooldown")),
+        lambda: client.post("/api/templates/preview", json=_entity("system")),
     )
 
 
@@ -808,7 +813,7 @@ def _clip_response(lab: Lab, client: ApiTestClient) -> httpx.Response:
 def probe_tables_query(lab: Lab) -> Observation:
     client = lab.open()
     return lab.observe(
-        client, lambda: client.post("/api/tables/query", json={"type": "sample"})
+        client, lambda: client.post("/api/tables/query", json={"type": "sim_run"})
     )
 
 
@@ -843,7 +848,8 @@ def probe_assistant_delete(lab: Lab) -> Observation:
 
 def probe_profiles_active(lab: Lab) -> Observation:
     client = lab.open()
-    body = {"profile_id": DEVICE_ELN}
+    clone_builtin_profile(client.ctx.registry, CLONE_ID)
+    body = {"profile_id": CLONE_ID}
     observation = lab.observe(
         client, lambda: client.put("/api/profiles/active", json=body)
     )
@@ -855,7 +861,8 @@ def probe_profiles_clone(lab: Lab) -> Observation:
     client = lab.open()
     body = {"new_id": CLONE_ID}
     observation = lab.observe(
-        client, lambda: client.post(f"/api/profiles/{EVIDENCE_LAB}/clone", json=body)
+        client,
+        lambda: client.post(f"/api/profiles/{BUILTIN_PROFILE_ID}/clone", json=body),
     )
     assert client.ctx.wait_index_ready(INDEX_READY_TIMEOUT_S)
     return observation
@@ -883,7 +890,7 @@ def probe_profiles_validate(lab: Lab) -> Observation:
     client = lab.open()
     return lab.observe(
         client,
-        lambda: client.post(f"/api/profiles/{EVIDENCE_LAB}/validate", json={}),
+        lambda: client.post(f"/api/profiles/{BUILTIN_PROFILE_ID}/validate", json={}),
     )
 
 
@@ -912,7 +919,7 @@ def probe_profiles_reload(lab: Lab) -> Observation:
 def probe_notifications_dismiss(lab: Lab) -> Observation:
     client = lab.open(notifications.install)
     notification = _notification_service(client).notify(
-        "analysis_needs_path", {"field": "raw_path"}, "note-sha", path=RAMAN_PENDING
+        "analysis_needs_path", {"field": "data_path"}, "note-sha", path=RUN_PENDING
     )
     assert notification is not None
     return lab.observe(
@@ -1138,6 +1145,6 @@ def test_origin_mismatches_with_nothing_recorded_reports_it() -> None:
 
 
 def test_detail_matches_reads_placeholder_as_identifier() -> None:
-    assert _detail_matches("plugin:<id>", "plugin:raman_spectrum")
-    assert not _detail_matches("plugin:<id>", "worker:raman")
+    assert _detail_matches("plugin:<id>", "plugin:trajectory_summary")
+    assert not _detail_matches("plugin:<id>", "worker:trajectory")
     assert not _detail_matches("api:notes.save", None)

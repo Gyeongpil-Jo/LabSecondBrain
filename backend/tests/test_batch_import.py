@@ -1,8 +1,10 @@
 """Batch import of notes from CSV, JSON, BibTeX and CSL-JSON (docs 03 2.3).
 
 Runs the real knap CLI on a vault seeded from ``sample_vault/`` (clock frozen at
-2026-10-06 09:00 KST, ``evidence-lab`` active). Profiles are switched through
-the registry and the index rebuilt, as the profile switch route does.
+2026-10-06 09:00 KST, ``computational-sim`` active). Name tokens from enum and
+link fields, a folder token and a ``bool`` field run on the form-feature clone
+of ``test_note_creation`` (``featured_ctx``), activated through the registry
+with the index rebuilt, as the profile switch route does.
 """
 
 from __future__ import annotations
@@ -47,15 +49,23 @@ from backend.core.note_file import UNCERTAIN, parse_note
 from backend.core.vault_indexer import IndexNotReadyError
 from backend.core.vault_writer import VaultWriter
 from backend.plugin_api import JsonValue
-from backend.tests.conftest import FrozenClock
+from backend.tests.conftest import BUILTIN_PROFILE_ID, FrozenClock
+from backend.tests.test_note_creation import clone_with_form_features
 
-EVIDENCE_LAB = "evidence-lab"
-DEVICE_ELN = "device-lineage-eln"
-COMPUTATIONAL_SIM = "computational-sim"
 IMPORT_DETAIL = "api:templates.batch"
+INPUTS = "18_Sim_Inputs"
+SEED_LITERATURE_KEY = "chernyaeva2023apoe"
+SEED_LITERATURE_DOI = "10.15252/embr.202256467"
 
 
 # --- helpers -------------------------------------------------------------------------
+
+
+@pytest.fixture
+def featured_ctx(app_ctx: AppContext) -> AppContext:
+    """``app_ctx`` with the form-feature clone of ``test_note_creation`` active."""
+    clone_with_form_features(app_ctx)
+    return app_ctx
 
 
 def _activate(ctx: AppContext, profile_id: str) -> None:
@@ -124,22 +134,16 @@ def _codes(preview: BatchPreview, row: int) -> list[tuple[str, str | None]]:
 
 PROFILE_CASES: Sequence[tuple[str, str, bytes, list[str]]] = [
     (
-        EVIDENCE_LAB,
-        "sample",
-        _csv("date,material", "2026-10-06,graphene", ",hBN"),
-        ["10_Samples/S-261006-03.md", "10_Samples/S-261006-04.md"],
+        BUILTIN_PROFILE_ID,
+        "sim_input",
+        _csv("date,ensemble", "2026-10-06,NPT", ",NVT"),
+        [f"{INPUTS}/INP-261006-01.md", f"{INPUTS}/INP-261006-02.md"],
     ),
     (
-        DEVICE_ELN,
-        "flake",
-        _csv("material,thickness_nm,Substrate", "hBN,12,SiO2", "Gr,3.5,"),
-        ["12_Flakes/hBN-F16.md", "12_Flakes/Gr-F08.md"],
-    ),
-    (
-        COMPUTATIONAL_SIM,
+        BUILTIN_PROFILE_ID,
         "system",
-        _csv("composition,n_atoms,codebase", "water box,300,CODE-lammps"),
-        ["17_Systems/SYS-002.md"],
+        _csv("composition,n_atoms,codebase", "water box,300,CODE-gromacs"),
+        ["17_Systems/SYS-003.md"],
     ),
 ]
 
@@ -168,29 +172,27 @@ def test_batch_import_builtin_profile_entity_creates_every_row(
 
 
 def test_batch_import_values_are_typed_in_created_notes(app_ctx: AppContext) -> None:
-    _activate(app_ctx, DEVICE_ELN)
     service = _service(app_ctx)
 
     preview = service.preview(
-        "flake", _csv("material,thickness_nm", "hBN,12"), format="csv"
+        "sim_input", _csv("ensemble,temperature_K", "NPT,310"), format="csv"
     )
     service.commit(preview.job_id)
 
-    text = _read(app_ctx, "12_Flakes/hBN-F16.md")
-    assert "thickness_nm: 12\n" in text
-    assert 'material: "hBN"' in text
+    text = _read(app_ctx, f"{INPUTS}/INP-261006-01.md")
+    assert "temperature_K: 310\n" in text
+    assert 'ensemble: "NPT"' in text
 
 
 def test_batch_import_json_array_of_objects(app_ctx: AppContext) -> None:
-    _activate(app_ctx, DEVICE_ELN)
     upload = json.dumps(
-        [{"material": "Gr", "thickness_nm": 2.5, "substrate": "hBN"}]
+        [{"ensemble": "NVT", "temperature_K": 298.5, "system": "SYS-002"}]
     ).encode()
 
-    preview = _service(app_ctx).preview("flake", upload, format="json")
+    preview = _service(app_ctx).preview("sim_input", upload, format="json")
 
     assert preview.ok == 1
-    assert preview.rows[0].name == "Gr-F08"
+    assert preview.rows[0].name == "INP-261006-01"
 
 
 # --- the docs 03 2.3 tests ------------------------------------------------------------
@@ -202,7 +204,7 @@ def test_batch_preview_writes_nothing_to_vault(app_ctx: AppContext) -> None:
     store = _store(app_ctx)
 
     preview = _service(app_ctx, store).preview(
-        "sample", _csv("date,material", "2026-10-06,graphene"), format="csv"
+        "sim_input", _csv("date,ensemble", "2026-10-06,NPT"), format="csv"
     )
 
     assert preview.ok == 1
@@ -210,71 +212,70 @@ def test_batch_preview_writes_nothing_to_vault(app_ctx: AppContext) -> None:
     assert (store.root / preview.job_id).is_dir()
 
 
-def test_batch_preview_reports_every_bad_row(app_ctx: AppContext) -> None:
+def test_batch_preview_reports_every_bad_row(featured_ctx: AppContext) -> None:
     upload = _csv(
-        "technique,sample,date,raw_path",
-        "Raman,S-261006-01,2026-10-06,raman/Raman-261006-01.csv",
-        "FTIR,S-261006-01,2026-10-06,",
-        "Raman,S-261006-01,2026/10/06,",
-        "PL,S-999999-99,2026-10-06,",
-        "PL,S-261006-02,2026-10-06,/abs/data.csv",
-        ",S-261006-02,2026-10-06,",
-        "PL,S-261006-02,2026-10-06,pl/missing.csv",
+        "kind,system,input,date,data_path",
+        "md,SYS-001,INP-261110-01,2026-10-06,apoe-fh/c36_clust5_4.csv",
+        "qm,SYS-001,INP-261110-01,2026-10-06,",
+        "md,SYS-001,INP-261110-01,2026/10/06,",
+        "mc,SYS-001,INP-999999-99,2026-10-06,",
+        "mc,SYS-002,INP-261110-02,2026-10-06,/abs/data.csv",
+        ",SYS-002,INP-261110-02,2026-10-06,",
+        "mc,SYS-002,INP-261110-02,2026-10-06,apoe-fh/missing.csv",
     )
 
-    preview = _service(app_ctx).preview("measurement", upload, format="csv")
+    preview = _service(featured_ctx).preview("sim_run", upload, format="csv")
 
     assert preview.total == 7
     assert preview.ok == 2
     assert preview.errors == 5
     assert _codes(preview, 1) == []
-    assert _codes(preview, 2) == [("enum_violation", "technique")]
+    assert _codes(preview, 2) == [("enum_violation", "kind")]
     assert _codes(preview, 3) == [("bad_date", "date")]
-    assert _codes(preview, 4) == [("unknown_link_target", "sample")]
-    assert _codes(preview, 5) == [("bad_path", "raw_path")]
-    assert _codes(preview, 6) == [("name_token_missing", "technique")]
+    assert _codes(preview, 4) == [("unknown_link_target", "input")]
+    assert _codes(preview, 5) == [("bad_path", "data_path")]
+    assert _codes(preview, 6) == [("name_token_missing", "kind")]
     rows = _rows(preview)
     assert rows[7]["status"] == "ok"
-    assert rows[7]["warnings"] == ["raw_not_found: raw_path"]
-    assert rows[1]["name"] == "Raman-261006-02"
-    assert rows[7]["path"] == "20_Measurements/PL/PL-261006-01.md"
+    assert rows[7]["warnings"] == ["raw_not_found: data_path"]
+    assert rows[1]["name"] == "SIM-261006-01 SYS-001 MD"
+    assert rows[7]["path"] == "25_Sim_Runs/mc/SIM-261006-02 SYS-002 mc.md"
 
 
 def test_batch_preview_number_and_bool_errors_are_row_errors(
-    app_ctx: AppContext,
+    featured_ctx: AppContext,
 ) -> None:
-    _activate(app_ctx, DEVICE_ELN)
-    service = _service(app_ctx)
+    service = _service(featured_ctx)
 
-    flakes = service.preview(
-        "flake", _csv("material,thickness_nm", "hBN,thick", "Gr,inf"), format="csv"
+    inputs = service.preview(
+        "sim_input", _csv("ensemble,temperature_K", "NPT,hot", "NVT,inf"), format="csv"
     )
-    stacks = service.preview(
-        "stack",
-        _csv("name,flakes,success", "STK-Q,hBN-F12; Gr-F07,maybe"),
+    runs = service.preview(
+        "sim_run",
+        _csv("kind,system,input,restarted", "md,SYS-001,INP-261110-01,maybe"),
         format="csv",
     )
 
-    assert _codes(flakes, 1) == [("bad_number", "thickness_nm")]
-    assert _codes(flakes, 2) == [("bad_number", "thickness_nm")]
-    assert _codes(stacks, 1) == [("bad_bool", "success")]
+    assert _codes(inputs, 1) == [("bad_number", "temperature_K")]
+    assert _codes(inputs, 2) == [("bad_number", "temperature_K")]
+    assert _codes(runs, 1) == [("bad_bool", "restarted")]
 
 
 def test_batch_commit_is_one_batch_and_rolls_back_as_one(app_ctx: AppContext) -> None:
     vault = _vault(app_ctx)
     service = _service(app_ctx)
     preview = service.preview(
-        "sample",
-        _csv("date,material", "2026-10-06,a", "2026-10-06,b", "2026-10-07,c"),
+        "sim_input",
+        _csv("date,ensemble", "2026-10-06,a", "2026-10-06,b", "2026-10-07,c"),
         format="csv",
     )
 
     result = service.commit(preview.job_id)
 
     assert result.created == [
-        "10_Samples/S-261006-03.md",
-        "10_Samples/S-261006-04.md",
-        "10_Samples/S-261007-01.md",
+        f"{INPUTS}/INP-261006-01.md",
+        f"{INPUTS}/INP-261006-02.md",
+        f"{INPUTS}/INP-261007-01.md",
     ]
     subjects = _git(vault, "log", "--format=%s").splitlines()
     commits = [s for s in subjects if f"(batch {result.batch_id})" in s]
@@ -289,42 +290,57 @@ def test_batch_commit_is_one_batch_and_rolls_back_as_one(app_ctx: AppContext) ->
 def test_batch_commit_sequence_race_rerenders_row(app_ctx: AppContext) -> None:
     service = _service(app_ctx)
     preview = service.preview(
-        "sample",
-        _csv("date,material", "2026-10-06,a", "2026-10-06,b"),
+        "sim_input",
+        _csv("date,ensemble", "2026-10-06,a", "2026-10-06,b"),
         format="csv",
     )
-    assert [row.name for row in preview.rows] == ["S-261006-03", "S-261006-04"]
+    assert [row.name for row in preview.rows] == ["INP-261006-01", "INP-261006-02"]
     assert app_ctx.indexer is not None and app_ctx.writer is not None
     human = NoteCreator(
         registry=app_ctx.registry,
         knap=app_ctx.knap,
         indexer=app_ctx.indexer,
         writer=app_ctx.writer,
-    ).render(RenderRequest(FormRef("entity", "sample"), {}))
-    assert human.name == "S-261006-03"
+    ).render(RenderRequest(FormRef("entity", "sim_input"), {}))
+    assert human.name == "INP-261006-01"
 
     result = service.commit(preview.job_id)
 
-    assert result.created == ["10_Samples/S-261006-04.md", "10_Samples/S-261006-05.md"]
-    assert "# S-261006-05\n" in _read(app_ctx, "10_Samples/S-261006-05.md")
-    assert 'material: "b"' in _read(app_ctx, "10_Samples/S-261006-05.md")
+    assert result.created == [
+        f"{INPUTS}/INP-261006-02.md",
+        f"{INPUTS}/INP-261006-03.md",
+    ]
+    assert "# INP-261006-03\n" in _read(app_ctx, f"{INPUTS}/INP-261006-03.md")
+    assert 'ensemble: "b"' in _read(app_ctx, f"{INPUTS}/INP-261006-03.md")
 
 
 def test_batch_plugin_owned_column_ignored(app_ctx: AppContext) -> None:
     upload = _csv(
-        "technique,sample,peak_position,meas_id,unknown",
-        "Raman,S-261006-01,2700.5,X-1,zzz",
+        "kind,input,obs_mean,status,unknown",
+        "md,INP-261110-01,-2293947.1,processed,zzz",
     )
     service = _service(app_ctx)
 
-    preview = service.preview("measurement", upload, format="csv")
+    preview = service.preview("sim_run", upload, format="csv")
     result = service.commit(preview.job_id)
 
-    assert preview.ignored_columns == ["peak_position", "meas_id", "unknown"]
+    assert preview.ignored_columns == ["obs_mean", "status", "unknown"]
     text = _read(app_ctx, result.created[0])
     values = dict(parse_note(text).values())
-    assert values["peak_position"] in (None, "")
-    assert values["meas_id"] == "Raman-261006-02"
+    assert values["obs_mean"] in (None, "")
+    assert values["status"] == "raw"
+
+
+def test_batch_system_owned_id_field_column_ignored(featured_ctx: AppContext) -> None:
+    upload = _csv("kind,system,input,run_id", "md,SYS-001,INP-261110-01,X-1")
+    service = _service(featured_ctx)
+
+    preview = service.preview("sim_run", upload, format="csv")
+    result = service.commit(preview.job_id)
+
+    assert preview.ignored_columns == ["run_id"]
+    values = dict(parse_note(_read(featured_ctx, result.created[0])).values())
+    assert values["run_id"] == "SIM-261006-01 SYS-001 MD"
 
 
 # --- header mapping -------------------------------------------------------------------
@@ -332,11 +348,11 @@ def test_batch_plugin_owned_column_ignored(app_ctx: AppContext) -> None:
 
 def test_batch_preview_label_headers_map_to_fields(app_ctx: AppContext) -> None:
     preview = _service(app_ctx).preview(
-        "sample", _csv("제작일,Material", "2026-10-06,graphene"), format="csv"
+        "sim_input", _csv("작성일,Ensemble", "2026-10-06,NPT"), format="csv"
     )
 
     assert preview.ignored_columns == []
-    assert preview.rows[0].name == "S-261006-03"
+    assert preview.rows[0].name == "INP-261006-01"
 
 
 def test_batch_preview_two_columns_for_one_field_raise_duplicate_column(
@@ -344,13 +360,13 @@ def test_batch_preview_two_columns_for_one_field_raise_duplicate_column(
 ) -> None:
     with pytest.raises(DuplicateColumnError) as caught:
         _service(app_ctx).preview(
-            "sample", _csv("material,Material", "a,b"), format="csv"
+            "sim_input", _csv("ensemble,Ensemble", "a,b"), format="csv"
         )
 
     assert caught.value.code == "duplicate_column"
     assert caught.value.details == {
-        "field": "material",
-        "columns": ["material", "Material"],
+        "field": "ensemble",
+        "columns": ["ensemble", "Ensemble"],
     }
 
 
@@ -358,10 +374,10 @@ def test_batch_preview_column_map_replaces_header_matching(
     app_ctx: AppContext,
 ) -> None:
     preview = _service(app_ctx).preview(
-        "sample",
-        _csv("Mat,date,junk", "graphene,2026-10-06,x"),
+        "sim_input",
+        _csv("Ens,date,junk", "NPT,2026-10-06,x"),
         format="csv",
-        column_map={"Mat": "material", "date": "date", "junk": None},
+        column_map={"Ens": "ensemble", "date": "date", "junk": None},
     )
 
     assert preview.ignored_columns == ["junk"]
@@ -371,7 +387,7 @@ def test_batch_preview_column_map_replaces_header_matching(
 def test_batch_preview_column_map_to_unknown_field_raises(app_ctx: AppContext) -> None:
     with pytest.raises(BatchImportError) as caught:
         _service(app_ctx).preview(
-            "sample", _csv("Mat", "graphene"), format="csv", column_map={"Mat": "nope"}
+            "sim_input", _csv("Ens", "NPT"), format="csv", column_map={"Ens": "nope"}
         )
 
     assert caught.value.code == "param_invalid"
@@ -398,10 +414,10 @@ def test_batch_preview_unknown_entity_raises_not_importable(
 
 
 def test_batch_preview_too_many_rows_raises_size_limit(app_ctx: AppContext) -> None:
-    upload = _csv("material", *(["x"] * 2001))
+    upload = _csv("ensemble", *(["x"] * 2001))
 
     with pytest.raises(BatchImportError) as caught:
-        _service(app_ctx).preview("sample", upload, format="csv")
+        _service(app_ctx).preview("sim_input", upload, format="csv")
 
     assert caught.value.code == "size_limit"
 
@@ -410,7 +426,7 @@ def test_batch_preview_unreadable_upload_raises_validation_error(
     app_ctx: AppContext,
 ) -> None:
     with pytest.raises(BatchImportError) as caught:
-        _service(app_ctx).preview("sample", b"\xff\xfe\x00", format="csv")
+        _service(app_ctx).preview("sim_input", b"\xff\xfe\x00", format="csv")
 
     assert caught.value.code == "validation_error"
 
@@ -440,8 +456,8 @@ def test_batch_preview_csv_with_too_many_columns_raises_size_limit(
     upload = ("," * MAX_COLUMNS + "\n" + "x\n" * SHORT_ROWS).encode()
 
     with pytest.raises(UploadTooLargeError) as caught:
-        service.preview("sample", upload, format="csv")
-    peak = _peak_bytes(lambda: service.preview("sample", upload, format="csv"))
+        service.preview("sim_input", upload, format="csv")
+    peak = _peak_bytes(lambda: service.preview("sim_input", upload, format="csv"))
 
     assert caught.value.code == "size_limit"
     assert caught.value.details == {
@@ -458,7 +474,7 @@ def test_batch_preview_json_with_too_many_keys_raises_size_limit(
     upload = json.dumps([item]).encode()
 
     with pytest.raises(UploadTooLargeError) as caught:
-        _service(app_ctx).preview("sample", upload, format="json")
+        _service(app_ctx).preview("sim_input", upload, format="json")
 
     assert caught.value.code == "size_limit"
     assert caught.value.details == {
@@ -470,10 +486,10 @@ def test_batch_preview_json_with_too_many_keys_raises_size_limit(
 def test_batch_preview_json_with_too_many_items_raises_size_limit(
     app_ctx: AppContext,
 ) -> None:
-    upload = json.dumps([{"material": "x"}] * (MAX_ROWS + 1)).encode()
+    upload = json.dumps([{"ensemble": "x"}] * (MAX_ROWS + 1)).encode()
 
     with pytest.raises(UploadTooLargeError) as caught:
-        _service(app_ctx).preview("sample", upload, format="json")
+        _service(app_ctx).preview("sim_input", upload, format="json")
 
     assert caught.value.details == {"limit_rows": MAX_ROWS, "rows": MAX_ROWS + 1}
 
@@ -482,10 +498,10 @@ def test_batch_preview_csv_too_many_rows_is_refused_while_reading(
     app_ctx: AppContext,
 ) -> None:
     service = _service(app_ctx)
-    upload = _csv("material", *(["x"] * (MAX_ROWS + 1)))
+    upload = _csv("ensemble", *(["x"] * (MAX_ROWS + 1)))
 
     with pytest.raises(UploadTooLargeError) as caught:
-        service.preview("sample", upload, format="csv")
+        service.preview("sim_input", upload, format="csv")
 
     assert caught.value.details == {"limit_rows": MAX_ROWS, "rows": MAX_ROWS + 1}
 
@@ -494,11 +510,11 @@ def test_batch_preview_csv_short_row_reads_missing_cells_as_blank(
     app_ctx: AppContext,
 ) -> None:
     preview = _service(app_ctx).preview(
-        "sample", _csv("material,date", "graphene"), format="csv"
+        "sim_input", _csv("ensemble,date", "NPT"), format="csv"
     )
 
     assert preview.ok == 1
-    assert preview.rows[0].name == "S-261006-03"
+    assert preview.rows[0].name == "INP-261006-01"
 
 
 def test_batch_preview_deeply_nested_json_upload_raises_validation_error(
@@ -507,7 +523,7 @@ def test_batch_preview_deeply_nested_json_upload_raises_validation_error(
     upload = ("[" * DEEP_JSON_LEVELS + "]" * DEEP_JSON_LEVELS).encode()
 
     with pytest.raises(BatchImportError) as caught:
-        _service(app_ctx).preview("sample", upload, format="json")
+        _service(app_ctx).preview("sim_input", upload, format="json")
 
     assert caught.value.code == "validation_error"
 
@@ -518,16 +534,15 @@ def test_batch_preview_deeply_nested_json_upload_raises_validation_error(
 def test_batch_preview_names_in_vault_and_upload_are_conflicts(
     app_ctx: AppContext,
 ) -> None:
-    _activate(app_ctx, DEVICE_ELN)
     upload = _csv(
-        "name,status",
-        "G-ZZ-001,fabricated",
-        "G-ZZ-001,bonded",
-        "G-JJ-003,fabricated",
-        "bad name,fabricated",
+        "name,language",
+        "CODE-lammps,C++",
+        "CODE-lammps,C",
+        "CODE-gromacs,C++",
+        "bad name,C++",
     )
 
-    preview = _service(app_ctx).preview("device", upload, format="csv")
+    preview = _service(app_ctx).preview("codebase", upload, format="csv")
 
     assert preview.ok == 1
     assert preview.conflicts == 2
@@ -547,8 +562,8 @@ def test_batch_commit_with_bad_rows_requires_skip_invalid(app_ctx: AppContext) -
     vault = _vault(app_ctx)
     service = _service(app_ctx)
     preview = service.preview(
-        "sample",
-        _csv("date,material", "2026-10-06,ok", "not-a-date,bad"),
+        "sim_input",
+        _csv("date,ensemble", "2026-10-06,ok", "not-a-date,bad"),
         format="csv",
     )
     before = _vault_snapshot(vault)
@@ -560,27 +575,26 @@ def test_batch_commit_with_bad_rows_requires_skip_invalid(app_ctx: AppContext) -
 
     result = service.commit(preview.job_id, skip_invalid=True)
 
-    assert result.created == ["10_Samples/S-261006-03.md"]
+    assert result.created == [f"{INPUTS}/INP-261006-01.md"]
     assert result.skipped == [{"row": 2, "code": "bad_date"}]
 
 
 def test_batch_commit_row_taken_after_preview_is_skipped_and_others_created(
     app_ctx: AppContext,
 ) -> None:
-    _activate(app_ctx, DEVICE_ELN)
     service = _service(app_ctx)
     preview = service.preview(
-        "device", _csv("name", "G-ZZ-001", "G-ZZ-002"), format="csv"
+        "codebase", _csv("name", "CODE-zz1", "CODE-zz2"), format="csv"
     )
-    taken = _vault(app_ctx) / "50_Concepts/G-ZZ-001.md"
+    taken = _vault(app_ctx) / "50_Concepts/CODE-zz1.md"
     assert app_ctx.writer is not None
 
     with app_ctx.writer.batch(WriteOrigin.HUMAN_EDIT, "api:notes.create", "x") as b:
-        b.create("50_Concepts/G-ZZ-001.md", "---\ntype: concept\n---\n")
+        b.create("50_Concepts/CODE-zz1.md", "---\ntype: concept\n---\n")
 
     result = service.commit(preview.job_id)
 
-    assert result.created == ["14_Devices/G-ZZ-002.md"]
+    assert result.created == ["15_Codebases/CODE-zz2.md"]
     assert result.skipped == [{"row": 1, "code": "name_conflict"}]
     assert taken.read_text(encoding="utf-8") == "---\ntype: concept\n---\n"
 
@@ -590,7 +604,7 @@ def test_batch_commit_after_thirty_minutes_raises_import_expired(
 ) -> None:
     store = _store(app_ctx)
     service = _service(app_ctx, store)
-    preview = service.preview("sample", _csv("material", "a"), format="csv")
+    preview = service.preview("sim_input", _csv("ensemble", "a"), format="csv")
     frozen_clock.advance(timedelta(minutes=31))
 
     with pytest.raises(ImportExpiredError) as caught:
@@ -605,36 +619,36 @@ def test_batch_commit_unknown_job_raises_import_expired(app_ctx: AppContext) -> 
         _service(app_ctx).commit("20261006T090000-abcdef")
 
 
-SAMPLE_UPLOAD = _csv("date,material", "2026-10-06,graphene", ",hBN")
-SAMPLE_PATHS = ["10_Samples/S-261006-03.md", "10_Samples/S-261006-04.md"]
+INPUT_UPLOAD = _csv("date,ensemble", "2026-10-06,NPT", ",NVT")
+INPUT_PATHS = [f"{INPUTS}/INP-261006-01.md", f"{INPUTS}/INP-261006-02.md"]
 OVERLAP_DELAY_S = 0.3
 
 
-def _sample_notes(ctx: AppContext) -> list[str]:
-    folder = _vault(ctx) / "10_Samples"
-    return sorted(f"10_Samples/{path.name}" for path in folder.glob("S-261006-*.md"))
+def _input_notes(ctx: AppContext) -> list[str]:
+    folder = _vault(ctx) / INPUTS
+    return sorted(f"{INPUTS}/{path.name}" for path in folder.glob("INP-261006-*.md"))
 
 
 def test_batch_commit_same_job_twice_creates_rows_once(app_ctx: AppContext) -> None:
     service = _service(app_ctx)
-    before = _sample_notes(app_ctx)
-    preview = service.preview("sample", SAMPLE_UPLOAD, format="csv")
+    before = _input_notes(app_ctx)
+    preview = service.preview("sim_input", INPUT_UPLOAD, format="csv")
 
     result = service.commit(preview.job_id)
     with pytest.raises(ImportExpiredError) as caught:
         service.commit(preview.job_id)
 
-    assert result.created == SAMPLE_PATHS
+    assert result.created == INPUT_PATHS
     assert caught.value.code == "import_expired"
-    assert _sample_notes(app_ctx) == sorted([*before, *SAMPLE_PATHS])
+    assert _input_notes(app_ctx) == sorted([*before, *INPUT_PATHS])
 
 
 def test_batch_commit_same_job_concurrently_creates_rows_once(
     app_ctx: AppContext, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     service = _service(app_ctx)
-    before = _sample_notes(app_ctx)
-    preview = service.preview("sample", SAMPLE_UPLOAD, format="csv")
+    before = _input_notes(app_ctx)
+    preview = service.preview("sim_input", INPUT_UPLOAD, format="csv")
     create_row = BatchImportService._create_row
 
     def slow_create_row(self: BatchImportService, *args: object) -> str | None:
@@ -658,9 +672,9 @@ def test_batch_commit_same_job_concurrently_creates_rows_once(
 
     results = [item for item in outcomes if isinstance(item, BatchCommitResult)]
     refusals = [item for item in outcomes if isinstance(item, BatchImportError)]
-    assert [item.created for item in results] == [SAMPLE_PATHS]
+    assert [item.created for item in results] == [INPUT_PATHS]
     assert [item.code for item in refusals] == ["import_expired"]
-    assert _sample_notes(app_ctx) == sorted([*before, *SAMPLE_PATHS])
+    assert _input_notes(app_ctx) == sorted([*before, *INPUT_PATHS])
 
 
 def _fail_second_sequence(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -682,8 +696,8 @@ def test_batch_commit_failure_mid_batch_reports_created_rows_and_forgets_preview
 ) -> None:
     store = _store(app_ctx)
     service = _service(app_ctx, store)
-    before = _sample_notes(app_ctx)
-    preview = service.preview("sample", SAMPLE_UPLOAD, format="csv")
+    before = _input_notes(app_ctx)
+    preview = service.preview("sim_input", INPUT_UPLOAD, format="csv")
     _fail_second_sequence(monkeypatch)
 
     with pytest.raises(BatchPartiallyCommittedError) as caught:
@@ -694,22 +708,22 @@ def test_batch_commit_failure_mid_batch_reports_created_rows_and_forgets_preview
     error = caught.value
     assert error.code == "batch_partially_committed"
     assert error.details is not None
-    assert error.details["created"] == [SAMPLE_PATHS[0]]
+    assert error.details["created"] == [INPUT_PATHS[0]]
     assert error.details["cause"] == "index_not_ready"
-    assert _sample_notes(app_ctx) == sorted([*before, SAMPLE_PATHS[0]])
+    assert _input_notes(app_ctx) == sorted([*before, INPUT_PATHS[0]])
     assert not (store.root / preview.job_id).exists()
     assert app_ctx.writer is not None
     rollback = app_ctx.writer.rollback(str(error.details["batch_id"]))
-    assert rollback.reverted == [SAMPLE_PATHS[0]]
-    assert _sample_notes(app_ctx) == before
+    assert rollback.reverted == [INPUT_PATHS[0]]
+    assert _input_notes(app_ctx) == before
 
 
 def test_batch_commit_failure_before_any_row_raises_the_cause(
     app_ctx: AppContext, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     service = _service(app_ctx)
-    before = _sample_notes(app_ctx)
-    preview = service.preview("sample", _csv("material", "a"), format="csv")
+    before = _input_notes(app_ctx)
+    preview = service.preview("sim_input", _csv("ensemble", "a"), format="csv")
 
     def unready(self: VaultWriter, *args: object, **kwargs: object) -> int:
         raise IndexNotReadyError("the index is being rebuilt")
@@ -719,11 +733,13 @@ def test_batch_commit_failure_before_any_row_raises_the_cause(
     with pytest.raises(IndexNotReadyError):
         service.commit(preview.job_id)
 
-    assert _sample_notes(app_ctx) == before
+    assert _input_notes(app_ctx) == before
 
 
 def test_batch_preview_expires_at_is_thirty_minutes_later(app_ctx: AppContext) -> None:
-    preview = _service(app_ctx).preview("sample", _csv("material", "a"), format="csv")
+    preview = _service(app_ctx).preview(
+        "sim_input", _csv("ensemble", "a"), format="csv"
+    )
 
     assert preview.expires_at == "2026-10-06T09:30:00+09:00"
 
@@ -731,10 +747,10 @@ def test_batch_preview_expires_at_is_thirty_minutes_later(app_ctx: AppContext) -
 # --- literature: BibTeX and CSL-JSON --------------------------------------------------
 
 BIBTEX = """
-@article{Kim2026Twist,
+@article{Kim2026Hinge,
   author = {Kim, Minsu and Lee, Ji-Ho},
-  title = {{Twisted} bilayer graphene},
-  journal = {Journal of Invented Physics},
+  title = {{Hinge} motions of apolipoprotein E},
+  journal = {Journal of Invented Biophysics},
   year = {2026},
   doi = {10.5555/jip.2026.001},
 }
@@ -754,16 +770,16 @@ def test_batch_bibtex_creates_stamped_literature_imports(app_ctx: AppContext) ->
 
     assert preview.entity == "literature_import"
     assert result.created == [
-        "40_Literature/@kim2026twist.import.md",
+        "40_Literature/@kim2026hinge.import.md",
         "40_Literature/@lovelace1843analytical.import.md",
     ]
     note = parse_note(_read(app_ctx, result.created[0]))
     values = dict(note.values())
-    assert values["citekey"] == "kim2026twist"
-    assert values["title"] == "Twisted bilayer graphene"
+    assert values["citekey"] == "kim2026hinge"
+    assert values["title"] == "Hinge motions of apolipoprotein E"
     assert values["authors"] == ["Minsu Kim", "Ji-Ho Lee"]
     assert values["year"] == 2026
-    assert values["venue"] == "Journal of Invented Physics"
+    assert values["venue"] == "Journal of Invented Biophysics"
     assert values["status"] == "imported"
     assert values["generated_by"] == IMPORT_DETAIL
     assert len(str(values["body_sha256"])) == 64
@@ -774,8 +790,9 @@ def test_batch_bibtex_creates_stamped_literature_imports(app_ctx: AppContext) ->
 
 def test_batch_bibtex_same_key_and_doi_is_name_conflict(app_ctx: AppContext) -> None:
     upload = (
-        b"@article{park2024disorder, title = {Again}, doi = {10.5555/ji2dm.2024.0317}}"
-    )
+        f"@article{{{SEED_LITERATURE_KEY}, title = {{Again}},"
+        f" doi = {{{SEED_LITERATURE_DOI}}}}}"
+    ).encode()
 
     preview = _service(app_ctx).preview(None, upload, format="bibtex")
 
@@ -786,25 +803,26 @@ def test_batch_bibtex_same_key_and_doi_is_name_conflict(app_ctx: AppContext) -> 
 def test_batch_bibtex_same_key_other_doi_gets_letter_suffix(
     app_ctx: AppContext,
 ) -> None:
-    upload = (
-        b"@article{park2024disorder, title = {Other}, doi = {10.5555/other}}\n"
-        b"@article{park2024disorder, title = {Third}, doi = {10.5555/third}}\n"
-    )
+    upload = "".join(
+        f"@article{{{SEED_LITERATURE_KEY}, title = {{{title}}},"
+        f" doi = {{10.5555/{title.lower()}}}}}\n"
+        for title in ("Other", "Third")
+    ).encode()
 
     preview = _service(app_ctx).preview(None, upload, format="bibtex")
 
     assert [row.name for row in preview.rows] == [
-        "@park2024disordera.import",
-        "@park2024disorderb.import",
+        f"@{SEED_LITERATURE_KEY}a.import",
+        f"@{SEED_LITERATURE_KEY}b.import",
     ]
-    assert preview.rows[0].warnings == ("citekey_suffixed: park2024disordera",)
+    assert preview.rows[0].warnings == (f"citekey_suffixed: {SEED_LITERATURE_KEY}a",)
 
 
 def test_batch_bibtex_entity_argument_other_than_import_entity_raises(
     app_ctx: AppContext,
 ) -> None:
     with pytest.raises(BatchImportError) as caught:
-        _service(app_ctx).preview("sample", BIBTEX.encode(), format="bibtex")
+        _service(app_ctx).preview("sim_input", BIBTEX.encode(), format="bibtex")
 
     assert caught.value.code == "param_invalid"
 
@@ -882,15 +900,15 @@ def test_batch_preview_render_error_marks_row_and_keeps_others(
     service = _service(app_ctx, knap=knap)
 
     preview = service.preview(
-        "sample", _csv("material", "fine", "explode", "also fine"), format="csv"
+        "sim_input", _csv("ensemble", "fine", "explode", "also fine"), format="csv"
     )
 
     assert knap.calls == 2
     assert [row.status for row in preview.rows] == ["ok", "error", "ok"]
     assert _codes(preview, 2) == [("render_error", None)]
     assert [row.name for row in preview.rows if row.status == "ok"] == [
-        "S-261006-03",
-        "S-261006-04",
+        "INP-261006-01",
+        "INP-261006-02",
     ]
 
 
@@ -900,7 +918,9 @@ def test_batch_preview_more_than_ten_render_errors_raises(app_ctx: AppContext) -
     service = _service(app_ctx, store=store, knap=knap)
 
     with pytest.raises(TooManyRenderErrorsError) as caught:
-        service.preview("sample", _csv("material", *(["explode"] * 11)), format="csv")
+        service.preview(
+            "sim_input", _csv("ensemble", *(["explode"] * 11)), format="csv"
+        )
 
     assert caught.value.code == "too_many_render_errors"
     assert not store.root.exists() or not any(store.root.iterdir())

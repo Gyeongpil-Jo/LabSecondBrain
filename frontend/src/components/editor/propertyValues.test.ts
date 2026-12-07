@@ -43,11 +43,11 @@ describe('propertyValues', () => {
   })
 
   it('test_link_values_wrap_and_unwrap_brackets', () => {
-    expect(linkTarget('[[S-261006-01]]')).toBe('S-261006-01')
+    expect(linkTarget('[[SYS-001]]')).toBe('SYS-001')
     expect(linkTarget('[[folder/Note|alias]]')).toBe('folder/Note|alias')
     expect(linkTarget('plain')).toBe('plain')
     expect(linkTarget(null)).toBe('')
-    expect(toLinkValue(' S-1 ')).toBe('[[S-1]]')
+    expect(toLinkValue(' SYS-001 ')).toBe('[[SYS-001]]')
     expect(toLinkValue('')).toBeNull()
   })
 
@@ -83,16 +83,16 @@ describe('propertyValues', () => {
   })
 
   it('test_status_colors_read_from_profile_entities', () => {
-    const profile = { entities: { device: { status_colors: { fabricated: '5', dead: '1', bad: 'x' } } } }
-    expect(readStatusColors(profile, 'device')).toEqual({ fabricated: '5', dead: '1' })
-    expect(readStatusColors(profile, 'sample')).toEqual({})
-    expect(readStatusColors(null, 'device')).toEqual({})
+    const profile = { entities: { system: { status_colors: { prepared: '5', retired: '1', bad: 'x' } } } }
+    expect(readStatusColors(profile, 'system')).toEqual({ prepared: '5', retired: '1' })
+    expect(readStatusColors(profile, 'sim_input')).toEqual({})
+    expect(readStatusColors(null, 'system')).toEqual({})
     expect(STATUS_COLOR_CLASS['5']).toBe('bg-canvas-5')
   })
 
   it('test_key_line_offset_finds_key_inside_frontmatter_only', () => {
-    const text = '---\ntitle: x\nsample: [[S]]\n---\nsample: body\n'
-    expect(keyLineOffset(text, 'sample')).toBe('---\ntitle: x\n'.length)
+    const text = '---\ntitle: x\nsystem: [[S]]\n---\nsystem: body\n'
+    expect(keyLineOffset(text, 'system')).toBe('---\ntitle: x\n'.length)
     expect(keyLineOffset(text, 'missing')).toBeNull()
     expect(keyLineOffset('no frontmatter', 'title')).toBeNull()
   })

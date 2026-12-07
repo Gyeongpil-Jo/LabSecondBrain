@@ -1,8 +1,11 @@
 """Single-note creation from profile entities (docs 03 2.2, 01 3.2 and 4).
 
 Runs the real knap CLI on a vault seeded from ``sample_vault/`` (clock frozen at
-2026-10-06 09:00 KST). The active profile is switched through the registry and
-the index rebuilt, as the profile switch route does.
+2026-10-06 09:00 KST, ``computational-sim`` active). Form features the built-in
+profile does not use (quick actions, name tokens from link and enum fields, a
+folder token, ``id_field``, ``options_filter``, ``default_query``,
+``required_when``) run on a user clone of it that ``clone_with_form_features``
+edits through the registry, then activates as the profile switch route does.
 """
 
 from __future__ import annotations
@@ -12,6 +15,7 @@ import re
 import subprocess
 from collections.abc import Mapping
 from pathlib import Path
+from typing import Final
 
 import pytest
 
@@ -30,44 +34,160 @@ from backend.core.note_creation import (
     UnknownLinkTargetError,
 )
 from backend.core.note_file import parse_note
+from backend.core.profile_registry import BUILTIN_ORDER, ProfileRegistry
 from backend.core.vault_writer import NameConflictError
 from backend.plugin_api import JsonValue
+from backend.tests.conftest import (
+    BUILTIN_PROFILE_ID,
+    CLONE_PROFILE_ID,
+    clone_builtin_profile,
+)
 
-EVIDENCE_LAB = "evidence-lab"
-DEVICE_ELN = "device-lineage-eln"
-COMPUTATIONAL_SIM = "computational-sim"
 TODAY = "2026-10-06"
-LIVE_DEVICE = "G-SQ-001"
-DEAD_DEVICE = "G-JJ-003"
-ACTIVE_COOLDOWN = "CD-261101-01"
-MEASUREMENT_FORM = FormRef("entity", "measurement")
+LIVE_SYSTEM = "SYS-001"
+EMPTY_PATH_SYSTEM = "SYS-002"
+"""A seeded system whose ``structure_path`` is empty."""
+RETIRED_SYSTEM = "SYS-003"
+SYSTEM_INPUT = "INP-261110-01"
+"""The one seeded input of ``LIVE_SYSTEM``."""
+SIM_RUN_FORM = FormRef("entity", "sim_run")
+NEW_RUN = FormRef("action", "new_run")
+SET_SYSTEM_STATUS = FormRef("action", "set_system_status")
+
+# --- the form-feature clone ----------------------------------------------------------
+
+PROFILE_FILE: Final = "profile.yaml"
+SIM_RUN_TEMPLATE: Final = "templates/sim_run.knap.md"
+FEATURED_TEMPLATE: Final = "templates/sim_run_featured.knap.md"
+"""A new file, so the profile and its template change together (each save is
+validated against the other files on disk)."""
+PROFILE_EDITS: Final[tuple[tuple[str, str], ...]] = (
+    (
+        """    folder: 25_Sim_Runs
+    id_pattern: "^SIM-[0-9]{6}-[0-9]{2,}$"
+    id_example: SIM-261112-01
+    filename_template: "SIM-{date:YYMMDD}-{seq:02d}"
+    sequence: {scope: [date]}
+    template: sim_run.knap.md
+    required_fields: [input, date, kind, status]
+    status_enum: [raw, processed]
+    fields:
+      - {key: input, type: link, label: {ko: 입력, en: Input}, link_to: [sim_input]}
+      - {key: date, type: date, label: {ko: 실행일, en: Date}, default: "$today"}
+      - {key: kind, type: enum, label: {ko: 종류, en: Kind}, values: [md, mc, scf]}
+""",
+        """    folder: "25_Sim_Runs/{kind}"
+    id_pattern: "^SIM-[0-9]{6}-[0-9]{2,}( .+)?$"
+    id_example: SIM-261112-01
+    filename_template: "SIM-{date:YYMMDD}-{seq:02d} {system} {kind:label}"
+    sequence: {scope: [date]}
+    id_field: run_id
+    template: sim_run_featured.knap.md
+    required_fields: [run_id, input, date, kind, status]
+    status_enum: [raw, processed]
+    fields:
+      - {key: run_id, type: text, label: {ko: 런 ID, en: Run ID}, owner: system}
+      - {key: system, type: link, label: {ko: 계, en: System}, link_to: [system],
+         options_filter: "status != retired"}
+      - {key: input, type: link, label: {ko: 입력, en: Input}, link_to: [sim_input],
+         default_query: {entity: sim_input, where: "system == $system"}}
+      - {key: date, type: date, label: {ko: 실행일, en: Date}, default: "$today"}
+      - {key: kind, type: enum, label: {ko: 종류, en: Kind},
+         values: [{value: md, file_label: MD}, mc, scf]}
+      - {key: restarted, type: bool, label: {ko: 재시작 런, en: Restarted run}}
+""",
+    ),
+    (
+        "      - {key: structure_path, type: path, "
+        "label: {ko: 시작 구조 파일, en: Structure file}}\n",
+        "      - {key: structure_path, type: path, "
+        "label: {ko: 시작 구조 파일, en: Structure file},\n"
+        '         required_when: "status == retired"}\n',
+    ),
+    (
+        "lineage_chain:",
+        """quick_actions:
+  - id: new_run
+    title: {ko: 새 런, en: New run}
+    action: create
+    entity: sim_run
+    fields: [system, kind, date]
+  - id: set_system_status
+    title: {ko: 계 상태 변경, en: Set system status}
+    action: patch
+    entity: system
+    fields: [status, structure_path]
+
+lineage_chain:""",
+    ),
+)
+TEMPLATE_EDITS: Final[tuple[tuple[str, str], ...]] = (
+    (
+        "type: sim_run\n",
+        "type: sim_run\nrun_id: {{ run_id | yaml }}\n"
+        "system: {{ system | wikilink | yaml }}\n",
+    ),
+    (
+        "kind: {{ kind | yaml }}\n",
+        "kind: {{ kind | yaml }}\nrestarted: {{ restarted | yaml }}\n",
+    ),
+)
+
+
+def _edit_clone_file(
+    registry: ProfileRegistry,
+    profile_id: str,
+    path: str,
+    edits: tuple[tuple[str, str], ...],
+    *,
+    save_as: str | None = None,
+) -> None:
+    text, sha = registry.read_file(profile_id, path)
+    for old, new in edits:
+        assert text.count(old) == 1, (path, old)
+        text = text.replace(old, new)
+    if save_as is None:
+        registry.save_file(profile_id, path, text, if_match=sha)
+    else:
+        registry.save_file(profile_id, save_as, text, if_match=None)
+
+
+def clone_with_form_features(ctx: AppContext) -> str:
+    """Clone ``computational-sim`` and give its ``sim_run`` and ``system`` the
+    form features of 01 3 the built-in does not use; activate the clone.
+
+    ``sim_run``: folder token ``{kind}``, name tokens ``{system}`` and
+    ``{kind:label}``, ``id_field: run_id``, a ``system`` link with
+    ``options_filter``, an ``input`` ``default_query`` and a ``bool`` field.
+    ``system``: ``structure_path`` ``required_when`` it is retired. Quick actions
+    ``new_run`` (create) and ``set_system_status`` (patch).
+    """
+    registry = ctx.registry
+    profile_id = clone_builtin_profile(registry)
+    _edit_clone_file(
+        registry,
+        profile_id,
+        SIM_RUN_TEMPLATE,
+        TEMPLATE_EDITS,
+        save_as=FEATURED_TEMPLATE,
+    )
+    _edit_clone_file(registry, profile_id, PROFILE_FILE, PROFILE_EDITS)
+    _activate(ctx, profile_id)
+    return profile_id
+
+
+@pytest.fixture
+def featured_ctx(app_ctx: AppContext) -> AppContext:
+    """``app_ctx`` with the form-feature clone active."""
+    clone_with_form_features(app_ctx)
+    return app_ctx
+
 
 # One Quick-Capture submission per entity: (name for name-input forms, values).
 # Only name tokens and names are given; every other field stays empty.
 QUICK_CAPTURE_CASES: Mapping[str, Mapping[str, tuple[str | None, dict[str, JsonValue]]]]
 QUICK_CAPTURE_CASES = {
-    EVIDENCE_LAB: {
-        "sample": (None, {}),
-        "measurement": (None, {"technique": "Raman"}),
-        "analysis": (None, {}),
-        "instrument": ("Raman-Test-785", {}),
-        "idea": (None, {}),
-        "literature": (None, {"citekey": "test2026capture"}),
-        "concept": ("Test concept", {}),
-        "project": ("Test project", {}),
-    },
-    DEVICE_ELN: {
-        "protocol": ("PRT-test-v9", {}),
-        "flake": (None, {"material": "hBN"}),
-        "stack": ("STK-Z", {}),
-        "device": ("G-ZZ-999", {}),
-        "cooldown": (None, {}),
-        "run": (None, {"device": LIVE_DEVICE, "kind": "Shapiro"}),
-        "literature": (None, {"citekey": "test2026capture"}),
-        "concept": ("Test concept", {}),
-        "project": ("Test project", {}),
-    },
-    COMPUTATIONAL_SIM: {
+    BUILTIN_PROFILE_ID: {
         "codebase": ("CODE-test", {}),
         "sim_protocol": ("SPR-test-v1", {}),
         "system": (None, {}),
@@ -119,10 +239,29 @@ def _vault_files(vault: Path) -> list[str]:
     )
 
 
+def _put_retired_system(ctx: AppContext) -> None:
+    """A retired system, written as Obsidian would, and indexed."""
+    path = ctx.vault_state.vault_path / f"17_Systems/{RETIRED_SYSTEM}.md"
+    path.write_text('---\ntype: system\nstatus: "retired"\n---\n', encoding="utf-8")
+    assert ctx.indexer is not None
+    ctx.indexer.reconcile()
+
+
+def test_form_feature_clone_is_valid_and_active(featured_ctx: AppContext) -> None:
+    profile = featured_ctx.registry.active()
+
+    assert profile.id == CLONE_PROFILE_ID
+    assert [action.id for action in profile.quick_actions] == [
+        "new_run",
+        "set_system_status",
+    ]
+    assert profile.entities["sim_run"].id_field == "run_id"
+
+
 # --- every Quick-Capture entity of the built-in profiles ------------------------------
 
 
-@pytest.mark.parametrize("profile_id", [EVIDENCE_LAB, DEVICE_ELN, COMPUTATIONAL_SIM])
+@pytest.mark.parametrize("profile_id", BUILTIN_ORDER)
 def test_quick_capture_every_entity_of_builtin_profile_creates_one_note(
     app_ctx: AppContext, profile_id: str
 ) -> None:
@@ -155,90 +294,83 @@ def test_quick_capture_every_entity_of_builtin_profile_creates_one_note(
 def test_quick_capture_empty_required_writes_uncertain_marker(
     app_ctx: AppContext,
 ) -> None:
-    _activate(app_ctx, DEVICE_ELN)
+    result = _creator(app_ctx).render(_entity("sim_analysis", {}))
 
-    result = _creator(app_ctx).render(_entity("cooldown", {}))
-
-    assert result.name == "CD-261006-01"
-    assert set(result.filled_keys) == {"fridge", "devices"}
+    assert result.name == "SAN-261006-01"
+    assert set(result.filled_keys) == {"runs"}
     text = _read(app_ctx, result.path)
-    assert f'fridge: "{UNCERTAIN}"' in text
-    assert f'devices:\n  - "{UNCERTAIN}"' in text
-    assert f"date_start: {TODAY}" in text or f'date_start: "{TODAY}"' in text
-    assert "date_start" in result.auto_filled
+    assert f'runs:\n  - "{UNCERTAIN}"' in text
+    assert f"date: {TODAY}" in text or f'date: "{TODAY}"' in text
+    assert "date" in result.auto_filled
 
 
 def test_quick_capture_existing_name_returns_conflict_and_keeps_file(
     app_ctx: AppContext,
 ) -> None:
-    _activate(app_ctx, DEVICE_ELN)
-    before = _read(app_ctx, f"14_Devices/{DEAD_DEVICE}.md")
+    before = _read(app_ctx, "15_Codebases/CODE-gromacs.md")
 
     with pytest.raises(NameConflictError):
-        _creator(app_ctx).render(_entity("device", {}, name=DEAD_DEVICE))
+        _creator(app_ctx).render(_entity("codebase", {}, name="CODE-gromacs"))
 
-    assert _read(app_ctx, f"14_Devices/{DEAD_DEVICE}.md") == before
+    assert _read(app_ctx, "15_Codebases/CODE-gromacs.md") == before
 
 
 def test_quick_capture_name_used_in_other_folder_returns_conflict(
     app_ctx: AppContext,
 ) -> None:
-    _activate(app_ctx, DEVICE_ELN)
-
     with pytest.raises(NameConflictError) as caught:
-        _creator(app_ctx).render(_entity("concept", {}, name="STK-A"))
+        _creator(app_ctx).render(_entity("concept", {}, name=LIVE_SYSTEM))
 
-    assert caught.value.existing_path == "13_Stacks/STK-A.md"
-    assert not (app_ctx.vault_state.vault_path / "50_Concepts/STK-A.md").exists()
+    assert caught.value.existing_path == f"17_Systems/{LIVE_SYSTEM}.md"
+    assert not (
+        app_ctx.vault_state.vault_path / f"50_Concepts/{LIVE_SYSTEM}.md"
+    ).exists()
 
 
-def test_new_run_links_single_active_cooldown(app_ctx: AppContext) -> None:
-    _activate(app_ctx, DEVICE_ELN)
-    request = RenderRequest(
-        FormRef("action", "new_run"), {"device": LIVE_DEVICE, "kind": "IV-gate"}
-    )
+def test_new_run_links_single_input_of_system(featured_ctx: AppContext) -> None:
+    request = RenderRequest(NEW_RUN, {"system": LIVE_SYSTEM, "kind": "md"})
 
-    result = _creator(app_ctx).render(request)
+    result = _creator(featured_ctx).render(request)
 
-    assert result.name == f"{TODAY} R01 {LIVE_DEVICE} gate sweep"
-    assert result.path == f"22_Runs/{result.name}.md"
-    assert "cooldown" in result.auto_filled
+    assert result.name == f"SIM-261006-01 {LIVE_SYSTEM} MD"
+    assert result.path == f"25_Sim_Runs/md/{result.name}.md"
+    assert "input" in result.auto_filled
     assert result.filled_keys == ()
-    note = parse_note(_read(app_ctx, result.path))
-    assert note.get("cooldown").value == f"[[{ACTIVE_COOLDOWN}]]"  # type: ignore[union-attr]
-    assert note.get("device").value == f"[[{LIVE_DEVICE}]]"  # type: ignore[union-attr]
+    note = parse_note(_read(featured_ctx, result.path))
+    assert note.get("input").value == f"[[{SYSTEM_INPUT}]]"  # type: ignore[union-attr]
+    assert note.get("system").value == f"[[{LIVE_SYSTEM}]]"  # type: ignore[union-attr]
     assert note.get("status").value == "raw"  # type: ignore[union-attr]
 
 
-def test_new_run_without_device_is_name_token_missing(app_ctx: AppContext) -> None:
-    _activate(app_ctx, DEVICE_ELN)
-    request = RenderRequest(FormRef("action", "new_run"), {"kind": "Shapiro"})
+def test_new_run_without_system_is_name_token_missing(
+    featured_ctx: AppContext,
+) -> None:
+    request = RenderRequest(NEW_RUN, {"kind": "mc"})
 
     with pytest.raises(NameTokenMissingError) as caught:
-        _creator(app_ctx).render(request)
+        _creator(featured_ctx).render(request)
 
-    assert caught.value.field == "device"
+    assert caught.value.field == "system"
 
 
 def test_quick_action_patch_empty_required_field_gets_uncertain_marker(
-    app_ctx: AppContext,
+    featured_ctx: AppContext,
 ) -> None:
-    _activate(app_ctx, DEVICE_ELN)
-    path = f"14_Devices/{LIVE_DEVICE}.md"
-    before = (app_ctx.vault_state.vault_path / path).read_bytes()
+    path = f"17_Systems/{EMPTY_PATH_SYSTEM}.md"
+    before = (featured_ctx.vault_state.vault_path / path).read_bytes()
     request = RenderRequest(
-        FormRef("action", "set_device_status"), {"status": "dead"}, target=LIVE_DEVICE
+        SET_SYSTEM_STATUS, {"status": "retired"}, target=EMPTY_PATH_SYSTEM
     )
-    result = _creator(app_ctx).render(
+    result = _creator(featured_ctx).render(
         request, if_match=hashlib.sha256(before).hexdigest()
     )
 
     assert result.op == "patch"
     assert result.path == path
-    assert result.filled_keys == ("death_cause",)
-    after = _read(app_ctx, path)
-    assert 'status: "dead"' in after
-    assert f'death_cause: "{UNCERTAIN}"' in after
+    assert result.filled_keys == ("structure_path",)
+    after = _read(featured_ctx, path)
+    assert 'status: "retired"' in after
+    assert f'structure_path: "{UNCERTAIN}"' in after
     changed = [
         (old, new)
         for old, new in zip(
@@ -246,36 +378,36 @@ def test_quick_action_patch_empty_required_field_gets_uncertain_marker(
         )
         if old != new
     ]
-    assert [old.split(":")[0] for old, _ in changed] == ["status", "death_cause"]
+    assert [old.split(":")[0] for old, _ in changed] == ["structure_path", "status"]
 
 
-def test_patch_preview_reports_marker_and_writes_nothing(app_ctx: AppContext) -> None:
-    _activate(app_ctx, DEVICE_ELN)
-    path = f"14_Devices/{LIVE_DEVICE}.md"
-    before = _read(app_ctx, path)
+def test_patch_preview_reports_marker_and_writes_nothing(
+    featured_ctx: AppContext,
+) -> None:
+    path = f"17_Systems/{EMPTY_PATH_SYSTEM}.md"
+    before = _read(featured_ctx, path)
     request = RenderRequest(
-        FormRef("action", "set_device_status"),
-        {"status": "dead", "death_cause": ""},
-        target=f"14_Devices/{LIVE_DEVICE}.md",
+        SET_SYSTEM_STATUS,
+        {"status": "retired", "structure_path": ""},
+        target=path,
     )
 
-    preview = _creator(app_ctx).preview(request)
+    preview = _creator(featured_ctx).preview(request)
 
-    assert preview.filled_keys == ("death_cause",)
-    assert f'death_cause: "{UNCERTAIN}"' in preview.text
-    assert _read(app_ctx, path) == before
+    assert preview.filled_keys == ("structure_path",)
+    assert f'structure_path: "{UNCERTAIN}"' in preview.text
+    assert _read(featured_ctx, path) == before
 
 
 def test_patch_target_outside_target_entity_is_param_invalid(
-    app_ctx: AppContext,
+    featured_ctx: AppContext,
 ) -> None:
-    _activate(app_ctx, DEVICE_ELN)
     request = RenderRequest(
-        FormRef("action", "set_device_status"), {"status": "dead"}, target="STK-A"
+        SET_SYSTEM_STATUS, {"status": "retired"}, target="SIM-261112-01"
     )
 
     with pytest.raises(ParamInvalidError) as caught:
-        _creator(app_ctx).preview(request)
+        _creator(featured_ctx).preview(request)
 
     assert caught.value.field == "target"
 
@@ -288,29 +420,35 @@ def test_preview_writes_nothing_and_predicts_the_sequence(app_ctx: AppContext) -
     files, head = _vault_files(vault), _git_head(vault)
     creator = _creator(app_ctx)
 
-    preview = creator.preview(_entity("sample", {"material": "hBN"}))
+    preview = creator.preview(_entity("sim_input", {"ensemble": "NPT"}))
 
-    assert preview.name == "S-261006-03"
-    assert preview.path == "10_Samples/S-261006-03.md"
-    assert "material: " in preview.text
+    assert preview.name == "INP-261006-01"
+    assert preview.path == "18_Sim_Inputs/INP-261006-01.md"
+    assert "ensemble: " in preview.text
     assert _vault_files(vault) == files
     assert _git_head(vault) == head
-    assert creator.render(_entity("sample", {"material": "hBN"})).name == preview.name
-    assert creator.render(_entity("sample", {})).name == "S-261006-04"
+    assert creator.render(_entity("sim_input", {"ensemble": "NPT"})).name == (
+        preview.name
+    )
+    assert creator.render(_entity("sim_input", {})).name == "INP-261006-02"
 
 
-def test_measurement_folder_token_and_id_field_take_their_values(
-    app_ctx: AppContext,
+def test_run_folder_token_and_id_field_take_their_values(
+    featured_ctx: AppContext,
 ) -> None:
-    result = _creator(app_ctx).render(
-        _entity("measurement", {"technique": "PL", "sample": "S-261006-01"})
+    result = _creator(featured_ctx).render(
+        _entity(
+            "sim_run",
+            {"kind": "mc", "system": LIVE_SYSTEM, "input": SYSTEM_INPUT},
+        )
     )
 
-    assert result.path == "20_Measurements/PL/PL-261006-01.md"
-    note = parse_note(_read(app_ctx, result.path))
-    assert note.get("meas_id").value == "PL-261006-01"  # type: ignore[union-attr]
-    assert "raw_path" in result.filled_keys
-    assert "sample" not in result.filled_keys
+    name = f"SIM-261006-01 {LIVE_SYSTEM} mc"
+    assert result.path == f"25_Sim_Runs/mc/{name}.md"
+    note = parse_note(_read(featured_ctx, result.path))
+    assert note.get("run_id").value == name  # type: ignore[union-attr]
+    assert "input" not in result.filled_keys
+    assert "input" not in result.auto_filled
 
 
 # --- request checks -------------------------------------------------------------------
@@ -318,32 +456,32 @@ def test_measurement_folder_token_and_id_field_take_their_values(
 
 def test_system_owned_key_in_values_is_param_invalid(app_ctx: AppContext) -> None:
     with pytest.raises(ParamInvalidError) as caught:
-        _creator(app_ctx).preview(_entity("measurement", {"status": "processed"}))
+        _creator(app_ctx).preview(_entity("sim_run", {"status": "processed"}))
 
     assert caught.value.field == "status"
 
 
 def test_undeclared_key_in_values_is_param_invalid(app_ctx: AppContext) -> None:
     with pytest.raises(ParamInvalidError) as caught:
-        _creator(app_ctx).preview(_entity("sample", {"colour": "red"}))
+        _creator(app_ctx).preview(_entity("sim_input", {"colour": "red"}))
 
     assert caught.value.field == "colour"
 
 
 def test_enum_value_outside_values_is_param_invalid(app_ctx: AppContext) -> None:
     with pytest.raises(ParamInvalidError) as caught:
-        _creator(app_ctx).preview(_entity("measurement", {"technique": "SEM"}))
+        _creator(app_ctx).preview(_entity("sim_run", {"kind": "qm"}))
 
-    assert caught.value.field == "technique"
+    assert caught.value.field == "kind"
 
 
 def test_link_to_missing_note_is_unknown_link_target(app_ctx: AppContext) -> None:
     with pytest.raises(UnknownLinkTargetError) as caught:
         _creator(app_ctx).preview(
-            _entity("measurement", {"technique": "PL", "sample": "S-999999-99"})
+            _entity("sim_run", {"kind": "md", "input": "INP-999999-99"})
         )
 
-    assert caught.value.field == "sample"
+    assert caught.value.field == "input"
 
 
 def test_link_to_note_of_other_type_is_unknown_link_target(
@@ -351,24 +489,25 @@ def test_link_to_note_of_other_type_is_unknown_link_target(
 ) -> None:
     with pytest.raises(UnknownLinkTargetError):
         _creator(app_ctx).preview(
-            _entity("measurement", {"technique": "PL", "sample": "STK-A"})
+            _entity("sim_run", {"kind": "md", "input": LIVE_SYSTEM})
         )
 
 
 # --- lookups past the row limit (review queries-index-9) ------------------------------
 
 SMALL_ROW_LIMIT = 10
-EXTRA_SAMPLES = 20
+EXTRA_INPUTS = 20
 
 
-def _many_samples(ctx: AppContext) -> list[str]:
-    """Index ``EXTRA_SAMPLES`` sample notes with several properties each."""
+def _many_inputs(ctx: AppContext) -> list[str]:
+    """Index ``EXTRA_INPUTS`` input notes with several properties each."""
     vault = ctx.vault_state.vault_path
-    names = [f"S-261007-{number:02d}" for number in range(1, EXTRA_SAMPLES + 1)]
+    names = [f"INP-261007-{number:02d}" for number in range(1, EXTRA_INPUTS + 1)]
     for name in names:
-        (vault / "10_Samples" / f"{name}.md").write_text(
-            '---\ntype: sample\ndate: "2026-10-07"\nsubstrate: "SiO2"\n'
-            'projects:\n  - "[[P1]]"\n  - "[[P2]]"\n  - "[[P3]]"\n---\n',
+        (vault / "18_Sim_Inputs" / f"{name}.md").write_text(
+            f'---\ntype: sim_input\nsystem: "[[{LIVE_SYSTEM}]]"\n'
+            'date: "2026-10-07"\nensemble: "NPT"\ntemperature_K: 298\n'
+            "pressure_bar: 1\n---\n",
             encoding="utf-8",
         )
     assert ctx.indexer is not None
@@ -379,11 +518,11 @@ def _many_samples(ctx: AppContext) -> list[str]:
 def test_link_name_target_past_row_limit_is_accepted(
     app_ctx: AppContext, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    last = _many_samples(app_ctx)[-1]
+    last = _many_inputs(app_ctx)[-1]
     monkeypatch.setattr(note_creation, "NOTE_QUERY_MAX_ROWS", SMALL_ROW_LIMIT)
 
     preview = _creator(app_ctx).preview(
-        _entity("measurement", {"technique": "PL", "sample": last})
+        _entity("sim_run", {"kind": "md", "input": last})
     )
 
     assert f"[[{last}]]" in preview.text
@@ -392,14 +531,12 @@ def test_link_name_target_past_row_limit_is_accepted(
 def test_link_candidates_truncated_result_is_not_silent(
     app_ctx: AppContext, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    names = _many_samples(app_ctx)
+    names = _many_inputs(app_ctx)
     creator = _creator(app_ctx)
-    expected = {
-        o.name for o in creator.link_options(MEASUREMENT_FORM, "sample", {}).options
-    }
+    expected = {o.name for o in creator.link_options(SIM_RUN_FORM, "input", {}).options}
     monkeypatch.setattr(note_creation, "NOTE_QUERY_MAX_ROWS", SMALL_ROW_LIMIT)
 
-    options = creator.link_options(MEASUREMENT_FORM, "sample", {}).options
+    options = creator.link_options(SIM_RUN_FORM, "input", {}).options
 
     assert {option.name for option in options} == expected
     assert set(names) <= expected
@@ -408,10 +545,8 @@ def test_link_candidates_truncated_result_is_not_silent(
 def test_name_against_id_pattern_is_name_pattern_mismatch(
     app_ctx: AppContext,
 ) -> None:
-    _activate(app_ctx, DEVICE_ELN)
-
     with pytest.raises(NamePatternMismatchError) as caught:
-        _creator(app_ctx).preview(_entity("device", {}, name="not a device"))
+        _creator(app_ctx).preview(_entity("codebase", {}, name="not a codebase"))
 
     assert caught.value.code == "name_pattern_mismatch"
 
@@ -429,27 +564,28 @@ def test_unknown_form_is_form_not_found(app_ctx: AppContext) -> None:
     with pytest.raises(FormNotFoundError):
         creator.form(FormRef("entity", "literature_import"))
     with pytest.raises(FormNotFoundError):
-        creator.form(FormRef("action", "new_run"))
+        creator.form(NEW_RUN)
 
 
 # --- link options (01 3.3) ------------------------------------------------------------
 
 
 def test_link_options_apply_options_filter_and_default_query(
-    app_ctx: AppContext,
+    featured_ctx: AppContext,
 ) -> None:
-    _activate(app_ctx, DEVICE_ELN)
-    creator = _creator(app_ctx)
+    _put_retired_system(featured_ctx)
+    creator = _creator(featured_ctx)
 
-    devices = creator.link_options(FormRef("action", "new_run"), "device", {})
-    cooldowns = creator.link_options(
-        FormRef("entity", "run"), "cooldown", {"device": LIVE_DEVICE}
-    )
+    systems = creator.link_options(NEW_RUN, "system", {})
+    inputs = creator.link_options(SIM_RUN_FORM, "input", {"system": LIVE_SYSTEM})
 
-    assert [option.name for option in devices.options] == [LIVE_DEVICE]
-    assert cooldowns.default == ACTIVE_COOLDOWN
-    assert cooldowns.preferred == ()
-    assert {option.name for option in cooldowns.options} == {
-        "CD-261024-01",
-        ACTIVE_COOLDOWN,
+    assert [option.name for option in systems.options] == [
+        LIVE_SYSTEM,
+        EMPTY_PATH_SYSTEM,
+    ]
+    assert inputs.default == SYSTEM_INPUT
+    assert inputs.preferred == ()
+    assert {option.name for option in inputs.options} == {
+        SYSTEM_INPUT,
+        "INP-261110-02",
     }

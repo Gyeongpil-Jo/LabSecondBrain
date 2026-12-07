@@ -67,7 +67,7 @@ describe('blank values and links', () => {
   })
 
   it('test_link_targets_strip_brackets_alias_and_heading', () => {
-    expect(linkTargets('[[S-261006-01]]')).toEqual(['S-261006-01'])
+    expect(linkTargets('[[SYS-001]]')).toEqual(['SYS-001'])
     expect(linkTargets(['[[A|alias]]', '[[B#Heading]]'])).toEqual(['A', 'B'])
     expect(linkTargets('Plain name')).toEqual(['Plain name'])
     expect(linkTargets(UNCERTAIN)).toEqual([])
@@ -78,20 +78,24 @@ describe('blank values and links', () => {
 describe('filters', () => {
   it('test_table_number_range_and_enum_filters_combine_with_and', () => {
     const rows: Row[] = [
-      { name: 'a', values: { L: 300, status: 'measured' } },
-      { name: 'b', values: { L: 450, status: 'dead' } },
-      { name: 'c', values: { L: 800, status: 'dead' } },
-      { name: 'd', values: { L: null, status: 'dead' } },
-      { name: 'e', values: { L: 420, status: 'bonded' } },
+      { name: 'a', values: { walltime_h: 300, status: 'in_use' } },
+      { name: 'b', values: { walltime_h: 450, status: 'retired' } },
+      { name: 'c', values: { walltime_h: 800, status: 'retired' } },
+      { name: 'd', values: { walltime_h: null, status: 'retired' } },
+      { name: 'e', values: { walltime_h: 420, status: 'in_use' } },
     ]
     const filters: { id: string; value: FilterValue }[] = [
-      { id: 'L', value: { kind: 'number', range: [400, 500] } },
-      { id: 'status', value: { kind: 'enum', anyOf: ['dead', 'bonded'] } },
+      { id: 'walltime_h', value: { kind: 'number', range: [400, 500] } },
+      { id: 'status', value: { kind: 'enum', anyOf: ['retired', 'in_use'] } },
     ]
     expect(rows.filter((row) => matchesFilters(row.values, filters)).map((row) => row.name)).toEqual(['b', 'e'])
 
     const onlyMax: FilterValue = { kind: 'number', range: [null, 450] }
-    expect(rows.filter((row) => matchesFilter(row.values.L, onlyMax)).map((row) => row.name)).toEqual(['a', 'b', 'e'])
+    expect(rows.filter((row) => matchesFilter(row.values.walltime_h, onlyMax)).map((row) => row.name)).toEqual([
+      'a',
+      'b',
+      'e',
+    ])
   })
 
   it('test_filter_kinds_match_typed_values', () => {
@@ -99,10 +103,10 @@ describe('filters', () => {
     expect(matchesFilter(false, { kind: 'boolean', value: true })).toBe(false)
     expect(matchesFilter('2026-10-07T10:00:00', { kind: 'date', range: ['2026-10-07', '2026-10-07'] })).toBe(true)
     expect(matchesFilter('2026-10-08', { kind: 'date', range: [null, '2026-10-07'] })).toBe(false)
-    expect(matchesFilter(['[[STK-A]]', '[[STK-B]]'], { kind: 'link', target: 'stk-b' })).toBe(true)
-    expect(matchesFilter('[[STK-A]]', { kind: 'link', target: 'STK-B' })).toBe(false)
-    expect(matchesFilter(['raman', 'pl'], { kind: 'list', anyOf: ['pl'] })).toBe(true)
-    expect(matchesFilter('Graphene on SiO2', { kind: 'text', contains: 'sio2' })).toBe(true)
+    expect(matchesFilter(['[[SYS-001]]', '[[SYS-002]]'], { kind: 'link', target: 'sys-002' })).toBe(true)
+    expect(matchesFilter('[[SYS-001]]', { kind: 'link', target: 'SYS-002' })).toBe(false)
+    expect(matchesFilter(['md', 'mc'], { kind: 'list', anyOf: ['mc'] })).toBe(true)
+    expect(matchesFilter('Solvated in TIP3P', { kind: 'text', contains: 'tip3p' })).toBe(true)
     expect(matchesFilter(UNCERTAIN, { kind: 'text', contains: '?' })).toBe(false)
   })
 
@@ -133,38 +137,38 @@ describe('filters', () => {
 
   it('test_to_server_filters_keeps_only_exact_operators', () => {
     const specs = [
-      spec('L', 'number'),
+      spec('walltime_h', 'number'),
       spec('date', 'date', { type: 'date' }),
       spec('when', 'date', { type: 'datetime' }),
       spec('ok', 'boolean'),
       spec('status', 'enum'),
       spec('tags', 'list'),
       spec('note', 'text'),
-      spec('sample', 'link'),
-      spec('raw_path', 'text'),
+      spec('system', 'link'),
+      spec('data_path', 'text'),
     ]
     const server = toServerFilters(
       [
-        { id: 'L', value: { kind: 'number', range: [400, null] } },
+        { id: 'walltime_h', value: { kind: 'number', range: [400, null] } },
         { id: 'date', value: { kind: 'date', range: ['2026-01-01', '2026-01-31'] } },
         { id: 'when', value: { kind: 'date', range: ['2026-01-01', null] } },
         { id: 'ok', value: { kind: 'boolean', value: true } },
-        { id: 'status', value: { kind: 'enum', anyOf: ['dead'] } },
-        { id: 'tags', value: { kind: 'list', anyOf: ['raman'] } },
+        { id: 'status', value: { kind: 'enum', anyOf: ['retired'] } },
+        { id: 'tags', value: { kind: 'list', anyOf: ['apoe'] } },
         { id: 'note', value: { kind: 'text', contains: 'x' } },
-        { id: 'sample', value: { kind: 'link', target: 'S-1' } },
-        { id: 'raw_path', value: { kind: 'blank', only: true } },
+        { id: 'system', value: { kind: 'link', target: 'SYS-001' } },
+        { id: 'data_path', value: { kind: 'blank', only: true } },
       ],
       specs,
     )
     expect(server).toEqual([
-      { field: 'L', op: 'ge', value: 400 },
+      { field: 'walltime_h', op: 'ge', value: 400 },
       { field: 'date', op: 'ge', value: '2026-01-01' },
       { field: 'date', op: 'le', value: '2026-01-31' },
       { field: 'ok', op: 'eq', value: true },
-      { field: 'status', op: 'eq', value: 'dead' },
-      { field: 'tags', op: 'contains', value: 'raman' },
-      { field: 'raw_path', op: 'exists', value: false },
+      { field: 'status', op: 'eq', value: 'retired' },
+      { field: 'tags', op: 'contains', value: 'apoe' },
+      { field: 'data_path', op: 'exists', value: false },
     ])
     expect(toServerFilters([{ id: 'status', value: { kind: 'enum', anyOf: ['a', 'b'] } }], specs)).toEqual([])
   })
@@ -173,16 +177,16 @@ describe('filters', () => {
 describe('sorting', () => {
   it('test_table_blank_and_uncertain_values_sort_last_both_directions', () => {
     const rows: Row[] = [
-      { name: 'blank', values: { IcRn: null } },
-      { name: 'high', values: { IcRn: 0.61 } },
-      { name: 'uncertain', values: { IcRn: UNCERTAIN } },
-      { name: 'low', values: { IcRn: 0.3 } },
+      { name: 'blank', values: { rmsd_mean: null } },
+      { name: 'high', values: { rmsd_mean: 0.61 } },
+      { name: 'uncertain', values: { rmsd_mean: UNCERTAIN } },
+      { name: 'low', values: { rmsd_mean: 0.3 } },
       { name: 'missing', values: {} },
-      { name: 'empty', values: { IcRn: '' } },
+      { name: 'empty', values: { rmsd_mean: '' } },
     ]
-    const kinds = () => spec('IcRn', 'number')
-    const asc = sortRows(rows, [{ id: 'IcRn', desc: false }], valueOf, kinds).map((row) => row.name)
-    const desc = sortRows(rows, [{ id: 'IcRn', desc: true }], valueOf, kinds).map((row) => row.name)
+    const kinds = () => spec('rmsd_mean', 'number')
+    const asc = sortRows(rows, [{ id: 'rmsd_mean', desc: false }], valueOf, kinds).map((row) => row.name)
+    const desc = sortRows(rows, [{ id: 'rmsd_mean', desc: true }], valueOf, kinds).map((row) => row.name)
     expect(asc.slice(0, 2)).toEqual(['low', 'high'])
     expect(desc.slice(0, 2)).toEqual(['high', 'low'])
     // Blanks keep their input order after the values in both directions.
@@ -192,13 +196,13 @@ describe('sorting', () => {
 
   it('test_sort_uses_declared_enum_order_and_false_first_and_multi_keys', () => {
     const rows: Row[] = [
-      { name: 'a', values: { status: 'dead', ok: true } },
-      { name: 'b', values: { status: 'fabricated', ok: false } },
+      { name: 'a', values: { status: 'retired', ok: true } },
+      { name: 'b', values: { status: 'prepared', ok: false } },
       { name: 'c', values: { status: 'unknown_value', ok: true } },
-      { name: 'd', values: { status: 'dead', ok: false } },
+      { name: 'd', values: { status: 'retired', ok: false } },
     ]
     const specs: Record<string, ColumnSpec> = {
-      status: spec('status', 'enum', { enumOrder: ['fabricated', 'measured', 'dead'] }),
+      status: spec('status', 'enum', { enumOrder: ['prepared', 'in_use', 'retired'] }),
       ok: spec('ok', 'boolean'),
     }
     const kindOf = (id: string) => specs[id] ?? spec(id, 'text')
@@ -220,56 +224,56 @@ describe('sorting', () => {
 describe('profile and column specs', () => {
   const profile = {
     entities: {
-      measurement: {
+      sim_run: {
         status_enum: null,
         status_colors: { raw: '3', processed: '4' },
         fields: [
-          { key: 'technique', type: 'enum', values: ['Raman', { value: 'PL', label: null, file_label: null }] },
+          { key: 'kind', type: 'enum', values: ['md', { value: 'mc', label: null, file_label: null }] },
           { key: 'status', type: 'enum', values: ['raw', 'processed'] },
-          { key: 'peak_position', type: 'number', values: null },
+          { key: 'rmsd_mean', type: 'number', values: null },
         ],
       },
-      device: {
-        status_enum: ['fabricated', 'measured', 'dead'],
-        status_colors: { dead: '1' },
+      system: {
+        status_enum: ['prepared', 'in_use', 'retired'],
+        status_colors: { retired: '1' },
         fields: [{ key: 'status', type: 'enum', values: null }],
       },
     },
     analysis: {
-      entity: 'measurement',
-      selector_field: 'technique',
+      entity: 'sim_run',
+      selector_field: 'kind',
       state_field: 'status',
       pending_value: 'raw',
       done_value: 'processed',
       quality_field: 'quality',
-      data_path_field: 'raw_path',
+      data_path_field: 'data_path',
     },
   }
 
   it('test_column_specs_read_enum_order_status_colors_and_unit', () => {
-    const entity = readEntityProfile(profile, 'measurement')
+    const entity = readEntityProfile(profile, 'sim_run')
     const specs = buildColumnSpecs(
-      [column('technique', 'enum'), column('status', 'enum'), column('peak_position', 'number', { unit: 'cm^-1' })],
+      [column('kind', 'enum'), column('status', 'enum'), column('rmsd_mean', 'number', { unit: 'nm' })],
       entity,
     )
     expect(specs.map((s) => [s.key, s.kind, s.enumOrder])).toEqual([
-      ['technique', 'enum', ['Raman', 'PL']],
+      ['kind', 'enum', ['md', 'mc']],
       ['status', 'enum', ['raw', 'processed']],
-      ['peak_position', 'number', null],
+      ['rmsd_mean', 'number', null],
     ])
     expect(specs[1]?.statusColors).toEqual({ raw: '3', processed: '4' })
     expect(specs[0]?.statusColors).toBeNull()
-    expect(specs[2]?.unit).toBe('cm^-1')
+    expect(specs[2]?.unit).toBe('nm')
 
-    const device = buildColumnSpecs([column('status', 'enum')], readEntityProfile(profile, 'device'))
-    expect(device[0]?.enumOrder).toEqual(['fabricated', 'measured', 'dead'])
+    const system = buildColumnSpecs([column('status', 'enum')], readEntityProfile(profile, 'system'))
+    expect(system[0]?.enumOrder).toEqual(['prepared', 'in_use', 'retired'])
     expect(readEntityProfile(profile, 'ppt_import')).toBeNull()
-    expect(readEntityProfile(null, 'measurement')).toBeNull()
+    expect(readEntityProfile(null, 'sim_run')).toBeNull()
   })
 
   it('test_analysis_block_is_read_from_profile_snapshot', () => {
     expect(readAnalysisBlock(profile)).toEqual({
-      entity: 'measurement',
+      entity: 'sim_run',
       stateField: 'status',
       pendingValue: 'raw',
       doneValue: 'processed',
@@ -290,13 +294,13 @@ describe('profile and column specs', () => {
 
   it('test_distinct_values_and_groupable_kinds', () => {
     const rows: Record<string, Json>[] = [
-      { status: 'dead', tags: ['b', 'a'] },
+      { status: 'retired', tags: ['b', 'a'] },
       { status: 'new' },
       { status: null, tags: ['a'] },
     ]
-    expect(distinctValues(rows, spec('status', 'enum', { enumOrder: ['fabricated', 'dead'] }))).toEqual([
-      'fabricated',
-      'dead',
+    expect(distinctValues(rows, spec('status', 'enum', { enumOrder: ['prepared', 'retired'] }))).toEqual([
+      'prepared',
+      'retired',
       'new',
     ])
     expect(distinctValues(rows, spec('tags', 'list'))).toEqual(['a', 'b'])

@@ -49,12 +49,13 @@ from backend.core.vault_writer import (
     WriteConflictError,
 )
 from backend.plugin_api import JsonValue
+from backend.tests.conftest import BUILTIN_PROFILE_ID
 from backend.tests.test_vault_state import run_git
 
 REPO_ROOT: Final = Path(__file__).resolve().parents[2]
 SAMPLE_VAULT: Final = REPO_ROOT / "sample_vault"
 PROFILES_DIR: Final = REPO_ROOT / "profiles"
-ACTIVE_PROFILE: Final = "evidence-lab"
+ACTIVE_PROFILE: Final = BUILTIN_PROFILE_ID
 ATTACHMENTS: Final = "_attachments"
 NEW_ATTACHMENTS: Final = "_media"
 CLONE_ID: Final = "my-lab"
@@ -71,15 +72,18 @@ WORKER: Final = "worker:ppt_watcher"
 
 INBOX_NOTE: Final = "00_Inbox/idea.md"
 INBOX_TEXT: Final = '---\ntitle: "Idea"\n---\n# Idea\n\nFirst draft.\n'
-SAMPLE_NOTE: Final = "10_Samples/S-261006-01.md"
-MEASUREMENT: Final = "20_Measurements/Raman/Raman-261006-01.md"
-KNOWLEDGE: Final = "30_Analysis/PPT_Knowledge/LabMeeting-261006.md"
+SYSTEMS_FOLDER: Final = "17_Systems"
+SYSTEM_NOTE: Final = f"{SYSTEMS_FOLDER}/SYS-001.md"
+RUN_NOTE: Final = "25_Sim_Runs/SIM-261112-01.md"
+"""The processed seed run: its plugin-owned fields can be patched by the plugin."""
+PLUGIN_DETAIL: Final = "plugin:trajectory_summary"
+KNOWLEDGE: Final = "30_Analysis/PPT_Knowledge/LabMeeting-261118.md"
 KNOWLEDGE_TEXT: Final = (
     '---\ntype: ppt_knowledge\ntitle: "Lab meeting"\n---\n# Lab meeting\n\n'
-    "Slide 01 links [[S-261006-01]].\n"
+    "Slide 01 links [[SYS-001]].\n"
 )
 KNOWLEDGE_TEXT_V2: Final = KNOWLEDGE_TEXT.replace("Slide 01", "Slide 02")
-PLOT: Final = f"{ATTACHMENTS}/Analysis_Plots/Raman-261006-01.spectrum.png"
+PLOT: Final = f"{ATTACHMENTS}/Analysis_Plots/SIM-261112-01.quicklook.png"
 SLIDE: Final = f"{ATTACHMENTS}/PPT_Imports/LabMeeting/abc123/slide-01.png"
 CANVAS: Final = "90_Dashboards/board.canvas"
 CANVAS_TEXT: Final = '{"nodes": [], "edges": []}\n'
@@ -315,21 +319,21 @@ def test_new_file_gets_mode_0644_and_missing_folders(stack: WriterStack) -> None
 def test_create_existing_target_raises_note_exists_and_keeps_file(
     stack: WriterStack,
 ) -> None:
-    original = stack.read(SAMPLE_NOTE)
+    original = stack.read(SYSTEM_NOTE)
     with stack.writer.batch(HE, "api:notes.create", "create") as batch:
         with pytest.raises(NoteExistsError) as caught:
-            batch.create(SAMPLE_NOTE, "---\ntype: sample\n---\n")
-    assert caught.value.path == SAMPLE_NOTE
-    assert stack.read(SAMPLE_NOTE) == original
+            batch.create(SYSTEM_NOTE, "---\ntype: system\n---\n")
+    assert caught.value.path == SYSTEM_NOTE
+    assert stack.read(SYSTEM_NOTE) == original
 
 
 def test_create_name_used_elsewhere_raises_name_conflict(stack: WriterStack) -> None:
-    rel = "00_Inbox/S-261006-01.md"
+    rel = "00_Inbox/SYS-001.md"
     with stack.writer.batch(HE, "api:notes.create", "create") as batch:
         with pytest.raises(NameConflictError) as caught:
             batch.create(rel, INBOX_TEXT)
-    assert caught.value.name == "S-261006-01"
-    assert caught.value.existing_path == SAMPLE_NOTE
+    assert caught.value.name == "SYS-001"
+    assert caught.value.existing_path == SYSTEM_NOTE
     assert not (stack.vault / rel).exists()
 
 
@@ -355,13 +359,16 @@ def test_create_note_while_index_building_raises_index_not_ready(
 def test_create_fills_empty_required_keys_and_reports_them(
     stack: WriterStack,
 ) -> None:
-    text = '---\ntype: sample\ndate:\nmaterial: "hBN"\n---\n# S-261006-09\n'
+    text = (
+        '---\ntype: sim_input\nsystem: "[[SYS-001]]"\ndate:\nensemble: "NPT"\n---\n'
+        "# INP-261006-09\n"
+    )
     with stack.writer.batch(HE, "api:notes.create", "quick capture") as batch:
-        result = batch.create("10_Samples/S-261006-09.md", text)
+        result = batch.create("18_Sim_Inputs/INP-261006-09.md", text)
     assert result.filled_keys == ("date",)
-    written = stack.read("10_Samples/S-261006-09.md").decode()
+    written = stack.read("18_Sim_Inputs/INP-261006-09.md").decode()
     assert 'date: "⟦?⟧"' in written
-    assert 'material: "hBN"' in written
+    assert 'ensemble: "NPT"' in written
 
 
 def test_concurrent_creates_of_one_path_let_exactly_one_win(
@@ -395,45 +402,45 @@ def test_concurrent_creates_of_one_path_let_exactly_one_win(
 def test_overwrite_stale_if_match_raises_conflict_with_current_sha(
     stack: WriterStack,
 ) -> None:
-    original = stack.read(SAMPLE_NOTE)
+    original = stack.read(SYSTEM_NOTE)
     before = len(stack.records())
     with stack.writer.batch(HE, NOTES_SAVE, "save") as batch:
         with pytest.raises(WriteConflictError) as caught:
-            batch.overwrite(SAMPLE_NOTE, "changed\n", if_match="0" * 64)
+            batch.overwrite(SYSTEM_NOTE, "changed\n", if_match="0" * 64)
     error = caught.value
     assert (error.path, error.expected_sha256, error.actual_sha256) == (
-        SAMPLE_NOTE,
+        SYSTEM_NOTE,
         "0" * 64,
         sha(original),
     )
     assert error.actual_mtime is not None
-    assert stack.read(SAMPLE_NOTE) == original
+    assert stack.read(SYSTEM_NOTE) == original
     assert len(stack.records()) == before  # a conflict is not audited (02 5)
 
 
 def test_human_overwrite_without_if_match_is_refused(stack: WriterStack) -> None:
     with stack.writer.batch(HE, NOTES_SAVE, "save") as batch:
         with pytest.raises(IfMatchRequiredError):
-            batch.overwrite(SAMPLE_NOTE, "changed\n")
+            batch.overwrite(SYSTEM_NOTE, "changed\n")
 
 
 def test_overwrite_with_current_if_match_replaces_and_restarts_idle_timer(
     stack: WriterStack,
 ) -> None:
-    current = sha(stack.read(SAMPLE_NOTE))
+    current = sha(stack.read(SYSTEM_NOTE))
     with stack.writer.batch(HE, NOTES_SAVE, "save") as batch:
         result = batch.overwrite(
-            SAMPLE_NOTE, "---\ntype: sample\n---\nnew\n", if_match=current
+            SYSTEM_NOTE, "---\ntype: system\n---\nnew\n", if_match=current
         )
     assert result.changed and result.before_sha256 == current
     assert stack.git.human_edits_pending
 
 
 def test_overwrite_with_same_bytes_is_a_silent_no_op(stack: WriterStack) -> None:
-    data = stack.read(SAMPLE_NOTE)
+    data = stack.read(SYSTEM_NOTE)
     before = len(stack.records())
     with stack.writer.batch(HE, NOTES_SAVE, "save") as batch:
-        result = batch.overwrite(SAMPLE_NOTE, data.decode(), if_match=sha(data))
+        result = batch.overwrite(SYSTEM_NOTE, data.decode(), if_match=sha(data))
     assert not result.changed
     assert result.after_sha256 == result.before_sha256 == sha(data)
     assert len(stack.records()) == before
@@ -455,7 +462,7 @@ def test_overwrite_envelope_keep_restores_bom_and_crlf(stack: WriterStack) -> No
 def test_crash_between_temp_file_and_replace_leaves_old_file(
     stack: WriterStack, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    original = stack.read(SAMPLE_NOTE)
+    original = stack.read(SYSTEM_NOTE)
     before = len(stack.records())
 
     def crash(source: object, target: object) -> None:
@@ -464,18 +471,18 @@ def test_crash_between_temp_file_and_replace_leaves_old_file(
     monkeypatch.setattr(vault_writer.os, "replace", crash)
     with stack.writer.batch(HE, NOTES_SAVE, "save") as batch:
         with pytest.raises(OSError, match="simulated crash"):
-            batch.overwrite(SAMPLE_NOTE, "new body\n", if_match=sha(original))
-    assert stack.read(SAMPLE_NOTE) == original
-    assert list((stack.vault / "10_Samples").glob(TEMP_GLOB)) == []
+            batch.overwrite(SYSTEM_NOTE, "new body\n", if_match=sha(original))
+    assert stack.read(SYSTEM_NOTE) == original
+    assert list((stack.vault / SYSTEMS_FOLDER).glob(TEMP_GLOB)) == []
     assert len(stack.records()) == before
 
 
 def test_overwrite_keeps_the_existing_file_mode(stack: WriterStack) -> None:
-    os.chmod(stack.vault / SAMPLE_NOTE, 0o600)
-    current = sha(stack.read(SAMPLE_NOTE))
+    os.chmod(stack.vault / SYSTEM_NOTE, 0o600)
+    current = sha(stack.read(SYSTEM_NOTE))
     with stack.writer.batch(HE, NOTES_SAVE, "save") as batch:
-        batch.overwrite(SAMPLE_NOTE, "---\ntype: sample\n---\n", if_match=current)
-    assert stat.S_IMODE(os.stat(stack.vault / SAMPLE_NOTE).st_mode) == 0o600
+        batch.overwrite(SYSTEM_NOTE, "---\ntype: system\n---\n", if_match=current)
+    assert stat.S_IMODE(os.stat(stack.vault / SYSTEM_NOTE).st_mode) == 0o600
 
 
 def test_store_atomically_without_hard_links_creates_exclusively(
@@ -500,38 +507,38 @@ def test_store_atomically_without_hard_links_creates_exclusively(
 def test_agent_patch_of_declared_keys_changes_only_their_lines(
     stack: WriterStack,
 ) -> None:
-    original = stack.read(MEASUREMENT).decode()
-    with stack.writer.batch(AG, "plugin:raman_spectrum", "analyze") as batch:
+    original = stack.read(RUN_NOTE).decode()
+    with stack.writer.batch(AG, PLUGIN_DETAIL, "analyze") as batch:
         result = batch.patch_frontmatter(
-            MEASUREMENT, {"quality": "check", "peak_width": 41.5}
+            RUN_NOTE, {"quality": "check", "obs_std": 41.5}
         )
-    patched = stack.read(MEASUREMENT).decode()
+    patched = stack.read(RUN_NOTE).decode()
     changed = [
         (old, new)
         for old, new in zip(original.splitlines(), patched.splitlines(), strict=True)
         if old != new
     ]
     assert changed == [
+        ("obs_std: 1647.8084640790103", "obs_std: 41.5"),
         ('quality: "ok"', 'quality: "check"'),
-        ("peak_width: 39.31477505662231", "peak_width: 41.5"),
     ]
     allowed = [r for r in stack.records() if r.result == "allowed"][-1]
     assert allowed.op == "patch_frontmatter"
-    assert allowed.keys == ("quality", "peak_width")
+    assert allowed.keys == ("quality", "obs_std")
     assert result.changed
 
 
 def test_agent_patch_of_undeclared_key_is_denied_and_writes_nothing(
     stack: WriterStack,
 ) -> None:
-    original = stack.read(MEASUREMENT)
-    with stack.writer.batch(AG, "plugin:raman_spectrum", "analyze") as batch:
+    original = stack.read(RUN_NOTE)
+    with stack.writer.batch(AG, PLUGIN_DETAIL, "analyze") as batch:
         with pytest.raises(GuardrailViolationError) as caught:
-            batch.patch_frontmatter(MEASUREMENT, {"sample": "[[S-261006-02]]"})
+            batch.patch_frontmatter(RUN_NOTE, {"input": "[[INP-261110-02]]"})
     assert caught.value.code == "patch_key_not_allowed"
-    assert caught.value.details["keys"] == ["sample"]
-    assert stack.read(MEASUREMENT) == original
-    assert stack.records()[-1].keys == ("sample",)
+    assert caught.value.details["keys"] == ["input"]
+    assert stack.read(RUN_NOTE) == original
+    assert stack.records()[-1].keys == ("input",)
 
 
 # --- trash (D-30) --------------------------------------------------------------------
@@ -694,7 +701,7 @@ def test_agent_candidate_with_decision_approved_is_forged(stack: WriterStack) ->
 def test_write_attachment_replaces_plot_and_creates_slide_exclusively(
     stack: WriterStack,
 ) -> None:
-    with stack.writer.batch(AG, "plugin:raman_spectrum", "plot") as batch:
+    with stack.writer.batch(AG, PLUGIN_DETAIL, "plot") as batch:
         batch.write_attachment(PLOT, PNG_BYTES)
         assert batch.write_attachment(PLOT, PNG_BYTES + b"v2").changed
         assert not batch.write_attachment(PLOT, PNG_BYTES + b"v2").changed
@@ -845,7 +852,7 @@ def test_batch_commit_leaves_out_git_excluded_attachments(stack: WriterStack) ->
 
 def test_batch_with_only_excluded_paths_makes_no_commit(stack: WriterStack) -> None:
     head = run_git(stack.vault, "rev-parse", "HEAD")
-    with stack.writer.batch(AG, "plugin:raman_spectrum", "plot") as batch:
+    with stack.writer.batch(AG, PLUGIN_DETAIL, "plot") as batch:
         batch.write_attachment(PLOT, PNG_BYTES)
     assert run_git(stack.vault, "rev-parse", "HEAD") == head
     record = stack.records()[-1]
@@ -857,10 +864,10 @@ def test_path_saved_by_human_after_batch_write_is_left_out_of_commit(
 ) -> None:
     with stack.writer.batch(AG, WORKER, "sync knowledge") as batch:
         batch.write_generated(KNOWLEDGE, KNOWLEDGE_TEXT)
-        batch.write_generated(KNOWLEDGE.replace("261006", "261007"), KNOWLEDGE_TEXT)
+        batch.write_generated(KNOWLEDGE.replace("261118", "261119"), KNOWLEDGE_TEXT)
         stack.write_raw(KNOWLEDGE, "human saved in between\n")
     files = run_git(stack.vault, "show", "--name-only", "--format=", "HEAD").split()
-    assert files == [KNOWLEDGE.replace("261006", "261007")]
+    assert files == [KNOWLEDGE.replace("261118", "261119")]
     assert "Lsb-Excluded: 1" in run_git(stack.vault, "log", "-1", "--format=%b")
     assert stack.records()[-1].details["excluded"] == 1  # type: ignore[index]
 
@@ -1013,7 +1020,7 @@ def test_batch_commit_after_a_failed_one_resolves_batch_commit_failed(
 def test_batch_without_a_commit_leaves_batch_commit_failed_open(
     stack: WriterStack,
 ) -> None:
-    with stack.writer.batch(AG, "plugin:raman_spectrum", "plot") as batch:
+    with stack.writer.batch(AG, PLUGIN_DETAIL, "plot") as batch:
         batch.write_attachment(PLOT, PNG_BYTES)
 
     assert "batch_commit_failed" not in stack.notifier.resolved_kinds()
@@ -1084,41 +1091,44 @@ def test_commit_human_edits_with_wait_limit_gives_up_while_batch_mutex_is_held(
 # --- sequences (02 10.3) --------------------------------------------------------------
 
 
-SAMPLE_SCOPE: Final = SequenceScope(r"S-261006-(?P<seq>[0-9]+)")
+RUNS_FOLDER: Final = "25_Sim_Runs"
+RUN_SCOPE: Final = SequenceScope(r"SIM-261112-(?P<seq>[0-9]+)")
+"""The seed has SIM-261112-01 and -02, so the next number is 3."""
 
 
-def render_sample(seq: int) -> tuple[str, str]:
-    name = f"S-261006-{seq:02d}"
+def render_run(seq: int) -> tuple[str, str]:
+    name = f"SIM-261112-{seq:02d}"
     return (
-        f"10_Samples/{name}.md",
-        f'---\ntype: sample\ndate: "2026-10-06"\n---\n# {name}\n',
+        f"{RUNS_FOLDER}/{name}.md",
+        f'---\ntype: sim_run\ninput: "[[INP-261110-01]]"\ndate: "2026-11-12"\n'
+        f'kind: "md"\nstatus: "raw"\n---\n# {name}\n',
     )
 
 
 def test_peek_sequence_counts_index_and_trash(stack: WriterStack) -> None:
-    assert stack.writer.peek_sequence(SAMPLE_SCOPE) == 3
+    assert stack.writer.peek_sequence(RUN_SCOPE) == 3
     (stack.vault / ".trash").mkdir()
-    (stack.vault / ".trash" / "S-261006-07.md").write_text("old\n")
-    assert stack.writer.peek_sequence(SAMPLE_SCOPE) == 8
+    (stack.vault / ".trash" / "SIM-261112-07.md").write_text("old\n")
+    assert stack.writer.peek_sequence(RUN_SCOPE) == 8
     assert stack.writer.peek_sequence(SequenceScope(r"X-(?P<seq>\d+)", start=5)) == 5
 
 
 def test_create_with_sequence_takes_the_peeked_number(stack: WriterStack) -> None:
-    expected = stack.writer.peek_sequence(SAMPLE_SCOPE)
+    expected = stack.writer.peek_sequence(RUN_SCOPE)
     with stack.writer.batch(HE, "api:templates.render", "capture") as batch:
-        result = batch.create_with_sequence(SAMPLE_SCOPE, render_sample)
-        second = batch.create_with_sequence(SAMPLE_SCOPE, render_sample)
-    assert result.path == f"10_Samples/S-261006-{expected:02d}.md"
-    assert second.path == f"10_Samples/S-261006-{expected + 1:02d}.md"
+        result = batch.create_with_sequence(RUN_SCOPE, render_run)
+        second = batch.create_with_sequence(RUN_SCOPE, render_run)
+    assert result.path == f"{RUNS_FOLDER}/SIM-261112-{expected:02d}.md"
+    assert second.path == f"{RUNS_FOLDER}/SIM-261112-{expected + 1:02d}.md"
 
 
 def test_create_with_sequence_skips_a_name_taken_outside_the_index(
     stack: WriterStack,
 ) -> None:
-    stack.write_raw("10_Samples/S-261006-03.md", "not indexed yet\n")
+    stack.write_raw(f"{RUNS_FOLDER}/SIM-261112-03.md", "not indexed yet\n")
     with stack.writer.batch(HE, "api:templates.render", "capture") as batch:
-        result = batch.create_with_sequence(SAMPLE_SCOPE, render_sample)
-    assert result.path == "10_Samples/S-261006-04.md"
+        result = batch.create_with_sequence(RUN_SCOPE, render_run)
+    assert result.path == f"{RUNS_FOLDER}/SIM-261112-04.md"
 
 
 def test_create_with_sequence_render_outside_scope_is_a_value_error(
@@ -1127,7 +1137,7 @@ def test_create_with_sequence_render_outside_scope_is_a_value_error(
     with stack.writer.batch(HE, "api:templates.render", "capture") as batch:
         with pytest.raises(ValueError, match="does not match"):
             batch.create_with_sequence(
-                SAMPLE_SCOPE, lambda seq: ("10_Samples/other.md", "x\n")
+                RUN_SCOPE, lambda seq: (f"{RUNS_FOLDER}/other.md", "x\n")
             )
 
 
@@ -1135,10 +1145,10 @@ def test_create_with_sequence_gives_up_after_five_taken_numbers(
     stack: WriterStack,
 ) -> None:
     for seq in range(3, 8):  # on disk but not yet indexed
-        stack.write_raw(f"10_Samples/S-261006-{seq:02d}.md", "taken\n")
+        stack.write_raw(f"{RUNS_FOLDER}/SIM-261112-{seq:02d}.md", "taken\n")
     with stack.writer.batch(HE, "api:templates.render", "capture") as batch:
         with pytest.raises(SequenceExhaustedError):
-            batch.create_with_sequence(SAMPLE_SCOPE, render_sample)
+            batch.create_with_sequence(RUN_SCOPE, render_run)
 
 
 def test_sequence_scope_without_seq_group_is_rejected() -> None:

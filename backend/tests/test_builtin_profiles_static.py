@@ -1,4 +1,4 @@
-"""Static checks of the three built-in profile packs (docs 01 1.2, 2, 8.4; 07 5.2).
+"""Static checks of the built-in profile pack (docs 01 1.2, 2, 8.4; 07 5.2).
 
 These tests read ``profiles/<id>/profile.yaml`` as plain YAML. They do not use the
 profile loader (Step 2); they pin the contract the loader will enforce so the
@@ -25,7 +25,7 @@ PROFILE_FILE: Final = "profile.yaml"
 TEMPLATES_DIRNAME: Final = "templates"
 PLUGINS_DIRNAME: Final = "plugins"
 
-BUILTIN_IDS: Final = ("evidence-lab", "device-lineage-eln", "computational-sim")
+BUILTIN_IDS: Final = ("computational-sim",)
 MAX_PROFILE_BYTES: Final = 256 * 1024
 SCHEMA_VERSION: Final = 1
 PROFILE_ID_PATTERN: Final = re.compile(r"^[a-z][a-z0-9-]{1,39}$")
@@ -48,7 +48,7 @@ OPTIONAL_TOP_LEVEL_KEYS: Final = frozenset(
     }
 )
 
-# 01 2.2: the eleven common roles and the values all three built-ins share.
+# 01 2.2: the eleven common roles and their values in the built-in profile.
 COMMON_ROLE_FOLDERS: Final[Mapping[str, str]] = {
     "inbox": "00_Inbox",
     "ppt_review": "00_Inbox/PPT_연결검토",
@@ -64,7 +64,7 @@ COMMON_ROLE_FOLDERS: Final[Mapping[str, str]] = {
 }
 ROLE_NAME_PATTERN: Final = re.compile(r"^[a-z][a-z0-9_]*$")
 
-# 01 8.4: the entities every built-in declares with the same definition.
+# 01 8.4: the common entities every profile declares.
 COMMON_ENTITY_TYPES: Final = frozenset(
     {"literature_import", "literature", "concept", "project"}
 )
@@ -167,15 +167,6 @@ def template_bytes(profile_id: str, template_name: str) -> bytes:
     return (PROFILES_DIR / profile_id / TEMPLATES_DIRNAME / template_name).read_bytes()
 
 
-def declaring_profiles() -> dict[str, list[str]]:
-    """Entity type -> built-in profiles that declare it."""
-    declared: dict[str, list[str]] = {}
-    for profile_id in BUILTIN_IDS:
-        for entity_type in entities_of(profile_id):
-            declared.setdefault(entity_type, []).append(profile_id)
-    return declared
-
-
 def is_valid_relative_folder(value: object) -> bool:
     """01 2.2: ``/``-separated, no empty, ``.``-prefixed or ``..`` segments."""
     if not isinstance(value, str) or not value:
@@ -204,7 +195,7 @@ def missing_items(required: Iterable[str], present: Iterable[str]) -> list[str]:
 # --- discovery and parsing ------------------------------------------------------------
 
 
-def test_builtin_profile_directories_are_the_three_designed_ids() -> None:
+def test_builtin_profile_directory_is_computational_sim_only() -> None:
     assert discovered_profile_ids() == set(BUILTIN_IDS)
 
 
@@ -254,14 +245,6 @@ def test_builtin_profile_declares_common_role_folders_with_shared_values(
     assert common == dict(COMMON_ROLE_FOLDERS)
 
 
-def test_builtin_profiles_share_identical_common_role_folders() -> None:
-    shared = [
-        {role: load_profile(pid)["folders"].get(role) for role in COMMON_ROLE_FOLDERS}
-        for pid in BUILTIN_IDS
-    ]
-    assert all(values == shared[0] for values in shared)
-
-
 @pytest.mark.parametrize("profile_id", BUILTIN_IDS)
 def test_builtin_profile_folder_values_are_unique_relative_paths(
     profile_id: str,
@@ -278,45 +261,40 @@ def test_builtin_profile_folder_values_are_unique_relative_paths(
     assert len(values) == len(set(values)), "two roles share one folder"
 
 
-# --- shared entities (01 1.2, 8.4) ----------------------------------------------------
+# --- common entities (01 1.2, 8.4) ----------------------------------------------------
 
 
-def test_builtin_profiles_share_only_common_entities() -> None:
-    declared = declaring_profiles()
-    shared_types = {t for t, owners in declared.items() if len(owners) > 1}
-    assert shared_types == set(COMMON_ENTITY_TYPES)
-    for entity_type in COMMON_ENTITY_TYPES:
-        assert declared[entity_type] == list(BUILTIN_IDS), entity_type
-
-    reference_id = BUILTIN_IDS[0]
-    for entity_type in sorted(shared_types):
-        reference = entities_of(reference_id)[entity_type]
-        reference_template = template_bytes(reference_id, reference["template"])
-        for profile_id in declared[entity_type][1:]:
-            entity = entities_of(profile_id)[entity_type]
-            assert entity == reference, f"{entity_type}: {profile_id} differs"
-            assert (
-                template_bytes(profile_id, entity["template"]) == reference_template
-            ), f"{entity_type}: template of {profile_id} differs"
-
-    folders = {pid: entity_folders_by_type(pid) for pid in BUILTIN_IDS}
-    for profile_id in BUILTIN_IDS:
-        own = {
-            folder
-            for entity_type, folder in folders[profile_id].items()
-            if entity_type not in shared_types
-        }
-        for other_id in BUILTIN_IDS:
-            if other_id == profile_id:
-                continue
-            clash = own & set(folders[other_id].values())
-            assert clash == set(), f"{profile_id} and {other_id} share {clash}"
+@pytest.mark.parametrize("profile_id", BUILTIN_IDS)
+def test_builtin_profile_declares_every_common_entity_with_a_template(
+    profile_id: str,
+) -> None:
+    entities = entities_of(profile_id)
+    assert missing_items(COMMON_ENTITY_TYPES, entities) == []
+    for entity_type in sorted(COMMON_ENTITY_TYPES):
+        assert template_bytes(profile_id, entities[entity_type]["template"])
 
 
-def test_builtin_profiles_share_identical_literature_block() -> None:
-    blocks = [load_profile(pid).get("literature") for pid in BUILTIN_IDS]
-    assert blocks[0] is not None
-    assert all(block == blocks[0] for block in blocks)
+@pytest.mark.parametrize("profile_id", BUILTIN_IDS)
+def test_builtin_profile_own_entity_folders_are_distinct(profile_id: str) -> None:
+    own = [
+        folder
+        for entity_type, folder in entity_folders_by_type(profile_id).items()
+        if entity_type not in COMMON_ENTITY_TYPES
+    ]
+    assert len(own) == len(set(own)), own
+    assert set(own).isdisjoint(COMMON_ROLE_FOLDERS.values())
+
+
+@pytest.mark.parametrize("profile_id", BUILTIN_IDS)
+def test_builtin_profile_literature_block_names_common_entities(
+    profile_id: str,
+) -> None:
+    block = load_profile(profile_id).get("literature")
+    assert block is not None
+    assert (block["import_entity"], block["note_entity"]) == (
+        "literature_import",
+        "literature",
+    )
 
 
 # --- names and patterns ---------------------------------------------------------------
@@ -336,7 +314,7 @@ def test_builtin_entity_id_example_matches_id_pattern(profile_id: str) -> None:
     assert mismatched == []
 
 
-# Names of the default sample set ``md`` (overview D-33, 01 8.4 and 10).
+# Names of the bundled MD sample (overview D-33, 01 8.4 and 10).
 MD_COMMON_ID_EXAMPLES: Final[Mapping[str, str]] = {
     "literature_import": "@chernyaeva2023apoe.import",
     "literature": "@chernyaeva2023apoe",

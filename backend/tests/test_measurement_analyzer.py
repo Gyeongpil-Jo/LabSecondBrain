@@ -1,9 +1,11 @@
 """The measurement analyzer (docs 03 3, 03 8.2, 01 7 and 11).
 
 The app context runs on a vault seeded from ``sample_vault/`` with
-``evidence-lab`` active and ``sample_raw_data/`` as the raw root. Most tests swap
-the child process for a ``launcher`` that writes a chosen ``result.json``; the
-tests marked "child" start the real plugin runner.
+``computational-sim`` active and ``sample_raw_data/`` as the raw root. Next to the
+seed's raw run ``SIM-261112-02`` the ``app_ctx`` fixture of this module adds a
+second raw run, ``SIM-261112-03`` on ``apoe-fh/practice.csv``, so a scan has two
+pending notes. Most tests swap the child process for a ``launcher`` that writes a
+chosen ``result.json``; the tests marked "child" start the real plugin runner.
 """
 
 from __future__ import annotations
@@ -13,6 +15,7 @@ import json
 import math
 import os
 import re
+import shutil
 import sys
 import textwrap
 from collections.abc import Callable, Iterator, Mapping
@@ -22,7 +25,7 @@ from typing import Final
 
 import pytest
 
-from backend.app_context import NOTIFICATIONS, AppContext
+from backend.app_context import NOTIFICATIONS, AppContext, build_context
 from backend.core import notifications
 from backend.core.guardrails import GuardrailViolationError, WriteOrigin
 from backend.core.note_file import parse_note
@@ -30,8 +33,14 @@ from backend.core.notifications import NotificationAction, NotificationService
 from backend.core.proc import ToolResult, ToolTimeoutError
 from backend.plugin_api import JsonValue
 from backend.plugin_runner import EXIT_FAILED, EXIT_OK, OUTPUT_DIRNAME, RESULT_FILE
-from backend.settings import REPO_ROOT
-from backend.tests.conftest import INDEX_READY_TIMEOUT_S, FrozenClock
+from backend.settings import REPO_ROOT, build_settings
+from backend.tests.conftest import (
+    BUILTIN_PROFILE_ID,
+    INDEX_READY_TIMEOUT_S,
+    FrozenClock,
+    app_environ,
+    clone_builtin_profile,
+)
 from backend.workers import measurement_analyzer, supervisor
 from backend.workers.jobs import Job, JobFailedError
 from backend.workers.measurement_analyzer import (
@@ -41,26 +50,23 @@ from backend.workers.measurement_analyzer import (
 )
 from backend.workers.supervisor import SUPERVISOR
 
-RAMAN_01: Final = "20_Measurements/Raman/Raman-261007-01.md"
-RAMAN_02: Final = "20_Measurements/Raman/Raman-261007-02.md"
-RAMAN_DONE: Final = "20_Measurements/Raman/Raman-261006-01.md"
-PL_DONE: Final = "20_Measurements/PL/PL-261008-01.md"
-GATE_SWEEP: Final = "22_Runs/2026-11-03 R01 G-SQ-001 gate sweep.md"
-SIM_RUN: Final = "25_Sim_Runs/SIM-261102-01.md"
+RUN_01: Final = "25_Sim_Runs/SIM-261112-02.md"
+"""The seed's raw run (Amber ff14SB)."""
+RUN_02: Final = "25_Sim_Runs/SIM-261112-03.md"
+"""The raw run the ``app_ctx`` fixture adds."""
+RUN_DONE: Final = "25_Sim_Runs/SIM-261112-01.md"
+"""The seed's processed run (CHARMM36m)."""
+SYSTEM_NOTE: Final = "17_Systems/SYS-001.md"
 RAW_ROOT: Final = REPO_ROOT / "sample_raw_data"
-PLOT_01: Final = "_attachments/Analysis_Plots/Raman-261007-01.quicklook.png"
+PLOT_01: Final = "_attachments/Analysis_Plots/SIM-261112-02.quicklook.png"
 PNG_BYTES: Final = b"\x89PNG\r\n\x1a\n" + b"\x00" * 32
 CLONE_ID: Final = "my-lab"
-RAMAN_PLUGIN_FILE: Final = "plugins/raman_spectrum.py"
-DECLARED_KEYS: Final = frozenset(
-    {"peak_position", "peak_width", "intensity_ratio", "status", "quality"}
-)
-GOOD_FIELDS: Final[dict[str, JsonValue]] = {
-    "peak_position": 2680.5,
-    "peak_width": 31.25,
-    "intensity_ratio": 1.75,
-}
-
+PLUGIN_ID: Final = "trajectory_summary"
+PLUGIN_FILE: Final = f"plugins/{PLUGIN_ID}.py"
+RAW_LINE: Final = 'data_path: "apoe-fh/ff14sb_clust5_4.csv"'
+INPUT_LINE: Final = 'input: "[[INP-261110-02]]"'
+MEMO: Final = "## 메모"
+ENERGY_ONLY_CSV: Final = "energy_only.csv"
 
 OBS_FIELDS: Final = ("obs_mean", "obs_std", "obs_drift", "obs_sem", "equil_time")
 THERMO_FIELDS: Final = (
@@ -73,7 +79,24 @@ THERMO_FIELDS: Final = (
     "heat_capacity",
     "compressibility",
 )
-"""``trajectory_summary`` outputs; the tbg LAMMPS CSVs lack every thermo column."""
+"""``trajectory_summary`` outputs read from a CSV column of their own."""
+DECLARED_KEYS: Final = frozenset({*OBS_FIELDS, *THERMO_FIELDS, "status", "quality"})
+GOOD_FIELDS: Final[dict[str, JsonValue]] = {
+    "obs_mean": -2251000.5,
+    "obs_std": 1650.25,
+    "obs_drift": 6.5,
+    "obs_sem": 26.0,
+    "equil_time": 0.0,
+    "temperature_mean": 298.0,
+    "pressure_mean": 1.5,
+    "density_mean": 997.5,
+    "energy_drift": 25939.0,
+    "rmsd_mean": 0.498,
+    "rg_mean": 2.664,
+    "heat_capacity": 6027.0,
+    "compressibility": 6.63e-05,
+}
+"""A value for every declared output, so a fake result keeps quality ``ok``."""
 
 
 CHILD_TIMEOUT_S: Final = 300.0
@@ -81,6 +104,29 @@ CHILD_TIMEOUT_S: Final = 300.0
 loaded machine can need more than the profile's 60 s for it."""
 
 # --- fixtures and helpers ----------------------------------------------------------
+
+
+def second_raw_run(text: str) -> str:
+    """``SIM-261112-03``: the seed's raw run, renamed, on ``apoe-fh/practice.csv``."""
+    for old, new in (
+        ("# SIM-261112-02", "# SIM-261112-03"),
+        (RAW_LINE, 'data_path: "apoe-fh/practice.csv"'),
+        ('observable: "potential_kJmol"', 'observable: ""'),
+    ):
+        assert text.count(old) == 1, old
+        text = text.replace(old, new)
+    return text
+
+
+@pytest.fixture
+def app_ctx(app_ctx: AppContext) -> AppContext:
+    """The seeded context with a second raw run, created as the editor creates it."""
+    assert app_ctx.writer is not None and app_ctx.indexer is not None
+    text = second_raw_run(read_note(app_ctx, RUN_01))
+    with app_ctx.writer.batch(WriteOrigin.HUMAN_EDIT, "api:notes.create", "new") as b:
+        b.create(RUN_02, text)
+    app_ctx.indexer.refresh_paths([RUN_02])
+    return app_ctx
 
 
 @pytest.fixture
@@ -220,84 +266,104 @@ def test_scan_raw_note_writes_declared_keys_only(
     slow_child: None,
 ) -> None:
     analyzer = MeasurementAnalyzer(app_ctx)
-    before = read_note(app_ctx, RAMAN_01)
+    before = read_note(app_ctx, RUN_01)
 
     jobs = scan(analyzer)
-    row = analyzer.analyze(RAMAN_01, origin=WriteOrigin.AGENT, job_id="scan-01")
+    row = analyzer.analyze(RUN_01, origin=WriteOrigin.AGENT, job_id="scan-01")
 
     assert [(j.kind, j.key, j.origin) for j in jobs] == [
-        ("analyze", RAMAN_01, WriteOrigin.AGENT),
-        ("analyze", RAMAN_02, WriteOrigin.AGENT),
+        ("analyze", RUN_01, WriteOrigin.AGENT),
+        ("analyze", RUN_02, WriteOrigin.AGENT),
     ]
     assert row.outcome == "written", row.log_tail
     assert row.batch_id is not None
-    after = read_note(app_ctx, RAMAN_01)
+    after = read_note(app_ctx, RUN_01)
     keys = {
         line.split(":", 1)[0] for pair in changed_lines(before, after) for line in pair
     }
     assert keys <= DECLARED_KEYS
     assert before.split("---", 2)[2] == after.split("---", 2)[2]  # body untouched
-    note = values(app_ctx, RAMAN_01)
+    note = values(app_ctx, RUN_01)
     assert note["status"] == "processed"
     assert note["quality"] in ("ok", "check")
-    assert isinstance(note["peak_position"], float)
+    assert isinstance(note["obs_mean"], float)
     assert vault_file(app_ctx, PLOT_01).read_bytes().startswith(PNG_BYTES[:8])
-    latest = analyzer.latest_run(RAMAN_01)
+    latest = analyzer.latest_run(RUN_01)
     assert latest is not None and latest.id == row.id
     assert latest.plots == ({"name": "quicklook", "path": PLOT_01},)
-    assert latest.origin == "agent" and latest.plugin_id == "raman_spectrum"
+    assert latest.origin == "agent" and latest.plugin_id == PLUGIN_ID
     assert app_ctx.audit is not None
     allowed = [r for r in app_ctx.audit.tail(20) if r.batch_id == row.batch_id]
-    assert {r.origin_detail for r in allowed} == {"plugin:raman_spectrum"}
-    assert {r.action for r in allowed} == {"analyze Raman-261007-01"}
+    assert {r.origin_detail for r in allowed} == {f"plugin:{PLUGIN_ID}"}
+    assert {r.action for r in allowed} == {"analyze SIM-261112-02"}
     assert not (app_ctx.settings.state_path / "tmp" / "analysis" / "scan-01").exists()
 
 
-@pytest.mark.parametrize(
-    ("profile_id", "path", "outputs"),
-    [
-        ("device-lineage-eln", GATE_SWEEP, ("Ic", "Rn", "IcRn")),
-        ("computational-sim", SIM_RUN, ("obs_mean", "obs_std", "obs_drift")),
-    ],
-)
-def test_builtin_profile_pending_note_is_analysed_with_plot(
-    app_ctx: AppContext,
-    unchanged_raw_data: None,
-    slow_child: None,
-    profile_id: str,
-    path: str,
-    outputs: tuple[str, ...],
-) -> None:
-    switch_profile(app_ctx, profile_id)
-    analyzer = MeasurementAnalyzer(app_ctx)
-
-    assert [job.key for job in scan(analyzer)] == [path]
-    row = analyzer.analyze(path, origin=WriteOrigin.HUMAN_TRIGGERED, job_id="b1")
-
-    assert row.outcome == "written", row.log_tail
-    note = values(app_ctx, path)
-    assert note["status"] == "processed"
-    assert any(isinstance(note[key], float) for key in outputs)
-    plot = row.plots[0]["path"]
-    assert plot.startswith("_attachments/Analysis_Plots/")
-    assert vault_file(app_ctx, plot).read_bytes().startswith(PNG_BYTES[:8])
-
-
-def test_tbg_sim_run_without_thermo_columns_keeps_quality_ok_and_empties_them(
+def test_seed_raw_run_is_analysed_with_plot_and_values_of_the_analysis_note(
     app_ctx: AppContext, unchanged_raw_data: None, slow_child: None
 ) -> None:
-    switch_profile(app_ctx, "computational-sim")
     analyzer = MeasurementAnalyzer(app_ctx)
 
-    row = analyzer.analyze(SIM_RUN, origin=WriteOrigin.HUMAN_TRIGGERED, job_id="t1")
+    row = analyzer.analyze(RUN_01, origin=WriteOrigin.HUMAN_TRIGGERED, job_id="b1")
 
     assert row.outcome == "written", row.log_tail
     assert (row.quality, row.quality_reasons) == ("ok", ())
-    note = values(app_ctx, SIM_RUN)
+    note = values(app_ctx, RUN_01)
+    assert note["status"] == "processed"
+    assert all(isinstance(note[key], float) for key in (*OBS_FIELDS, *THERMO_FIELDS))
+    # the ff14SB column of the table in 35_Sim_Analysis/SAN-261115-01.md
+    assert note["equil_time"] == 0.0
+    assert note["temperature_mean"] == pytest.approx(297.99, abs=5e-3)
+    assert note["density_mean"] == pytest.approx(997.5, abs=0.05)
+    assert note["rmsd_mean"] == pytest.approx(0.498, abs=5e-4)
+    assert note["rg_mean"] == pytest.approx(2.664, abs=5e-4)
+    plot = row.plots[0]["path"]
+    assert plot == PLOT_01
+    assert vault_file(app_ctx, plot).read_bytes().startswith(PNG_BYTES[:8])
+
+
+@pytest.fixture
+def energy_only_ctx(
+    vault_dir: Path, state_dir: Path, user_profiles_dir: Path, tmp_path: Path
+) -> Iterator[AppContext]:
+    """A seeded context whose raw root also holds a CSV without thermo columns."""
+    raw_root = tmp_path / "raw"
+    shutil.copytree(RAW_ROOT / "apoe-fh", raw_root / "apoe-fh")
+    lines = (RAW_ROOT / "apoe-fh" / "ff14sb_clust5_4.csv").read_text().splitlines()
+    header = lines[0].split(",")
+    keep = [header.index("time"), header.index("potential_kJmol")]
+    (raw_root / "apoe-fh" / ENERGY_ONLY_CSV).write_text(
+        "".join(",".join(line.split(",")[i] for i in keep) + "\n" for line in lines),
+        encoding="utf-8",
+    )
+    environ = app_environ(
+        vault_dir, state_dir, user_profiles_dir, RAW_DATA_PATH=str(raw_root)
+    )
+    ctx = build_context(build_settings(environ))
+    try:
+        ctx.start_index()
+        assert ctx.wait_index_ready(INDEX_READY_TIMEOUT_S)
+        yield ctx
+    finally:
+        ctx.close()
+
+
+def test_sim_run_without_thermo_columns_keeps_quality_ok_and_empties_them(
+    energy_only_ctx: AppContext, unchanged_raw_data: None, slow_child: None
+) -> None:
+    ctx = energy_only_ctx
+    edit_note(ctx, RUN_01, RAW_LINE, f'data_path: "apoe-fh/{ENERGY_ONLY_CSV}"')
+    analyzer = MeasurementAnalyzer(ctx)
+
+    row = analyzer.analyze(RUN_01, origin=WriteOrigin.HUMAN_TRIGGERED, job_id="t1")
+
+    assert row.outcome == "written", row.log_tail
+    assert (row.quality, row.quality_reasons) == ("ok", ())
+    note = values(ctx, RUN_01)
     assert note["quality"] == "ok"
     assert all(isinstance(note[key], float) for key in OBS_FIELDS)
     assert {key: note.get(key) for key in THERMO_FIELDS} == dict.fromkeys(THERMO_FIELDS)
-    text = read_note(app_ctx, SIM_RUN)
+    text = read_note(ctx, RUN_01)
     assert all(f"\n{key}:\n" in text for key in THERMO_FIELDS)
     assert {key: row.fields[key] for key in THERMO_FIELDS} == dict.fromkeys(
         THERMO_FIELDS
@@ -316,21 +382,21 @@ def test_plugin_runs_in_child_process_not_app_process(
         class Plugin(BaseAnalysisPlugin):
             def run(self, ctx):
                 return AnalysisResult(
-                    fields={"peak_position": float(os.getpid()),
-                            "peak_width": float(os.getppid()),
-                            "intensity_ratio": 1.0},
+                    fields={"obs_mean": float(os.getpid()),
+                            "obs_std": float(os.getppid()),
+                            "obs_drift": 1.0},
                     quality="ok",
                 )
         """)
     analyzer = MeasurementAnalyzer(app_ctx)
 
-    row = analyzer.analyze(RAMAN_01, origin=WriteOrigin.HUMAN_TRIGGERED, job_id="c1")
+    row = analyzer.analyze(RUN_01, origin=WriteOrigin.HUMAN_TRIGGERED, job_id="c1")
 
     assert row.outcome == "written", row.log_tail
-    note = values(app_ctx, RAMAN_01)
-    assert note["peak_position"] != float(os.getpid())
-    assert note["peak_width"] == float(os.getpid())  # the app started the child
-    assert "raman_spectrum" not in sys.modules
+    note = values(app_ctx, RUN_01)
+    assert note["obs_mean"] != float(os.getpid())
+    assert note["obs_std"] == float(os.getpid())  # the app started the child
+    assert PLUGIN_ID not in sys.modules
 
 
 # --- results the analyzer clears or refuses -------------------------------------------
@@ -339,16 +405,16 @@ def test_plugin_runs_in_child_process_not_app_process(
 def test_analyze_nan_output_cleared_and_quality_check(
     app_ctx: AppContext, notifier: NotificationService
 ) -> None:
-    edit_note(app_ctx, RAMAN_01, "peak_width:", "peak_width: 12.5")
-    edit_note(app_ctx, RAMAN_01, "intensity_ratio:", "intensity_ratio: 0.5")
-    launcher = good_launcher(peak_width=math.nan)
-    result = good_result(peak_width=math.nan)
-    del result["fields"]["intensity_ratio"]  # type: ignore[attr-defined]
+    edit_note(app_ctx, RUN_01, "obs_std:", "obs_std: 12.5")
+    edit_note(app_ctx, RUN_01, "obs_drift:", "obs_drift: 0.5")
+    launcher = good_launcher(obs_std=math.nan)
+    result = good_result(obs_std=math.nan)
+    del result["fields"]["obs_drift"]  # type: ignore[attr-defined]
     launcher.result = result
     analyzer = MeasurementAnalyzer(app_ctx, launcher=launcher)
 
     row = analyzer.analyze(
-        RAMAN_01,
+        RUN_01,
         origin=WriteOrigin.HUMAN_TRIGGERED,
         waive=("overwrite",),
         job_id="nan",
@@ -356,47 +422,47 @@ def test_analyze_nan_output_cleared_and_quality_check(
 
     assert row.outcome == "written"
     assert row.quality == "check"
-    note = values(app_ctx, RAMAN_01)
-    assert note["peak_position"] == 2680.5
-    assert note["peak_width"] is None
-    assert note["intensity_ratio"] is None
+    note = values(app_ctx, RUN_01)
+    assert note["obs_mean"] == GOOD_FIELDS["obs_mean"]
+    assert note["obs_std"] is None
+    assert note["obs_drift"] is None
     assert note["quality"] == "check"
     assert note["status"] == "processed"
-    assert any("peak_width" in reason for reason in row.quality_reasons)
-    assert any("intensity_ratio" in reason for reason in row.quality_reasons)
-    assert "peak_width:\n" in read_note(app_ctx, RAMAN_01)
+    assert any("obs_std" in reason for reason in row.quality_reasons)
+    assert any("obs_drift" in reason for reason in row.quality_reasons)
+    assert "obs_std:\n" in read_note(app_ctx, RUN_01)
 
 
 def test_plugin_huge_integer_output_cleared_and_quality_check(
     app_ctx: AppContext, notifier: NotificationService
 ) -> None:
-    analyzer = MeasurementAnalyzer(app_ctx, launcher=good_launcher(peak_width=10**400))
+    analyzer = MeasurementAnalyzer(app_ctx, launcher=good_launcher(obs_std=10**400))
 
-    row = analyzer.analyze(RAMAN_01, origin=WriteOrigin.AGENT, job_id="huge")
+    row = analyzer.analyze(RUN_01, origin=WriteOrigin.AGENT, job_id="huge")
     again = scan(analyzer)
 
     assert row.outcome == "written"
     assert row.quality == "check"
-    assert any("peak_width" in reason for reason in row.quality_reasons)
-    note = values(app_ctx, RAMAN_01)
-    assert note["peak_width"] is None
-    assert note["peak_position"] == 2680.5
+    assert any("obs_std" in reason for reason in row.quality_reasons)
+    note = values(app_ctx, RUN_01)
+    assert note["obs_std"] is None
+    assert note["obs_mean"] == GOOD_FIELDS["obs_mean"]
     assert note["quality"] == "check"
-    assert RAMAN_01 not in [job.key for job in again]
+    assert RUN_01 not in [job.key for job in again]
 
 
 def test_analyze_not_computed_output_cleared_and_quality_kept(
     app_ctx: AppContext, notifier: NotificationService
 ) -> None:
-    edit_note(app_ctx, RAMAN_01, "intensity_ratio:", "intensity_ratio: 0.5")
+    edit_note(app_ctx, RUN_01, "obs_drift:", "obs_drift: 0.5")
     result = good_result()
-    del result["fields"]["intensity_ratio"]  # type: ignore[attr-defined]
-    result["not_computed"] = ["intensity_ratio"]
+    del result["fields"]["obs_drift"]  # type: ignore[attr-defined]
+    result["not_computed"] = ["obs_drift"]
     launcher = FakeLauncher(result, plots={"quicklook.png": PNG_BYTES})
     analyzer = MeasurementAnalyzer(app_ctx, launcher=launcher)
 
     row = analyzer.analyze(
-        RAMAN_01,
+        RUN_01,
         origin=WriteOrigin.HUMAN_TRIGGERED,
         waive=("overwrite",),
         job_id="nc",
@@ -404,30 +470,30 @@ def test_analyze_not_computed_output_cleared_and_quality_kept(
 
     assert row.outcome == "written"
     assert (row.quality, row.quality_reasons) == ("ok", ())
-    note = values(app_ctx, RAMAN_01)
-    assert note["intensity_ratio"] is None
-    assert note["peak_position"] == 2680.5
+    note = values(app_ctx, RUN_01)
+    assert note["obs_drift"] is None
+    assert note["obs_mean"] == GOOD_FIELDS["obs_mean"]
     assert note["quality"] == "ok"
-    assert "intensity_ratio:\n" in read_note(app_ctx, RAMAN_01)
+    assert "obs_drift:\n" in read_note(app_ctx, RUN_01)
 
 
 def test_analyze_missing_output_not_declared_not_computed_still_lowers_quality(
     app_ctx: AppContext, notifier: NotificationService
 ) -> None:
     result = good_result()
-    del result["fields"]["intensity_ratio"]  # type: ignore[attr-defined]
-    del result["fields"]["peak_width"]  # type: ignore[attr-defined]
-    result["not_computed"] = ["intensity_ratio"]
+    del result["fields"]["obs_drift"]  # type: ignore[attr-defined]
+    del result["fields"]["obs_std"]  # type: ignore[attr-defined]
+    result["not_computed"] = ["obs_drift"]
     launcher = FakeLauncher(result, plots={"quicklook.png": PNG_BYTES})
     analyzer = MeasurementAnalyzer(app_ctx, launcher=launcher)
 
-    row = analyzer.analyze(RAMAN_01, origin=WriteOrigin.AGENT, job_id="nc2")
+    row = analyzer.analyze(RUN_01, origin=WriteOrigin.AGENT, job_id="nc2")
 
     assert row.outcome == "written"
     assert row.quality == "check"
-    assert row.quality_reasons == ("peak_width: no finite value",)
-    note = values(app_ctx, RAMAN_01)
-    assert (note["peak_width"], note["intensity_ratio"]) == (None, None)
+    assert row.quality_reasons == ("obs_std: no finite value",)
+    note = values(app_ctx, RUN_01)
+    assert (note["obs_std"], note["obs_drift"]) == (None, None)
     assert note["quality"] == "check"
 
 
@@ -435,17 +501,17 @@ def test_analyze_result_without_not_computed_key_behaves_as_before(
     app_ctx: AppContext, notifier: NotificationService
 ) -> None:
     result = good_result()
-    del result["fields"]["intensity_ratio"]  # type: ignore[attr-defined]
+    del result["fields"]["obs_drift"]  # type: ignore[attr-defined]
     assert "not_computed" not in result
     launcher = FakeLauncher(result, plots={"quicklook.png": PNG_BYTES})
     analyzer = MeasurementAnalyzer(app_ctx, launcher=launcher)
 
-    row = analyzer.analyze(RAMAN_01, origin=WriteOrigin.AGENT, job_id="old")
+    row = analyzer.analyze(RUN_01, origin=WriteOrigin.AGENT, job_id="old")
 
     assert row.outcome == "written"
     assert row.quality == "check"
-    assert row.quality_reasons == ("intensity_ratio: no finite value",)
-    assert values(app_ctx, RAMAN_01)["intensity_ratio"] is None
+    assert row.quality_reasons == ("obs_drift: no finite value",)
+    assert values(app_ctx, RUN_01)["obs_drift"] is None
 
 
 def test_parse_result_without_not_computed_key_gives_empty_tuple(
@@ -494,43 +560,43 @@ def test_unexpected_error_after_child_run_is_recorded_and_not_rescanned(
         raise RuntimeError("unexpected")
 
     monkeypatch.setattr(owner, attribute, broken)
-    before = read_note(app_ctx, RAMAN_01)
+    before = read_note(app_ctx, RUN_01)
     launcher = good_launcher()
     analyzer = MeasurementAnalyzer(app_ctx, launcher=launcher)
 
-    row = analyzer.analyze(RAMAN_01, origin=WriteOrigin.AGENT, job_id="boom")
+    row = analyzer.analyze(RUN_01, origin=WriteOrigin.AGENT, job_id="boom")
     again = scan(analyzer)
 
     assert (row.outcome, row.error_code) == ("failed", "plugin_error")
-    latest = analyzer.latest_run(RAMAN_01)
+    latest = analyzer.latest_run(RUN_01)
     assert latest is not None and latest.id == row.id
     assert params_of(notifier, "analysis_failed")["code"] == "plugin_error"
-    assert [job.key for job in again] == [RAMAN_02]
-    assert read_note(app_ctx, RAMAN_01) == before
+    assert [job.key for job in again] == [RUN_02]
+    assert read_note(app_ctx, RUN_01) == before
     assert launcher.calls == 1
 
 
 def test_plugin_extra_field_discards_whole_result(
     app_ctx: AppContext, notifier: NotificationService
 ) -> None:
-    before = read_note(app_ctx, RAMAN_01)
+    before = read_note(app_ctx, RUN_01)
     launcher = good_launcher(bogus=1.0)
     analyzer = MeasurementAnalyzer(app_ctx, launcher=launcher)
 
-    row = analyzer.analyze(RAMAN_01, origin=WriteOrigin.AGENT, job_id="extra")
+    row = analyzer.analyze(RUN_01, origin=WriteOrigin.AGENT, job_id="extra")
 
     assert (row.outcome, row.error_code) == ("rejected", "result_invalid")
     assert "bogus" in (row.log_tail or "")
-    assert read_note(app_ctx, RAMAN_01) == before
+    assert read_note(app_ctx, RUN_01) == before
     assert not vault_file(app_ctx, PLOT_01).exists()
-    assert ("analysis_failed", RAMAN_01) in open_notifications(notifier)
+    assert ("analysis_failed", RUN_01) in open_notifications(notifier)
     assert params_of(notifier, "analysis_failed")["code"] == "result_invalid"
 
 
 @pytest.mark.parametrize(
     ("result", "plots"),
     [
-        (good_result(peak_width="31"), {"quicklook.png": PNG_BYTES}),
+        (good_result(obs_std="31"), {"quicklook.png": PNG_BYTES}),
         ({**good_result(), "quality": "great"}, {"quicklook.png": PNG_BYTES}),
         (good_result(), {}),
         (good_result(), {"quicklook.png": b"GIF89a not a png"}),
@@ -540,15 +606,15 @@ def test_plugin_extra_field_discards_whole_result(
             {"quicklook.png": PNG_BYTES},
         ),
         (
-            {**good_result(), "not_computed": ["peak_width"]},
+            {**good_result(), "not_computed": ["obs_std"]},
             {"quicklook.png": PNG_BYTES},
         ),
         (
-            {**good_result(), "not_computed": "peak_width"},
+            {**good_result(), "not_computed": "obs_std"},
             {"quicklook.png": PNG_BYTES},
         ),
         (
-            {**good_result(), "not_computed": [{"name": "peak_width"}]},
+            {**good_result(), "not_computed": [{"name": "obs_std"}]},
             {"quicklook.png": PNG_BYTES},
         ),
     ],
@@ -570,13 +636,13 @@ def test_result_outside_the_contract_is_rejected_and_note_unchanged(
     result: dict[str, object],
     plots: dict[str, bytes],
 ) -> None:
-    before = read_note(app_ctx, RAMAN_01)
+    before = read_note(app_ctx, RUN_01)
     analyzer = MeasurementAnalyzer(app_ctx, launcher=FakeLauncher(result, plots=plots))
 
-    row = analyzer.analyze(RAMAN_01, origin=WriteOrigin.AGENT, job_id="bad")
+    row = analyzer.analyze(RUN_01, origin=WriteOrigin.AGENT, job_id="bad")
 
     assert (row.outcome, row.error_code) == ("rejected", "result_invalid")
-    assert read_note(app_ctx, RAMAN_01) == before
+    assert read_note(app_ctx, RUN_01) == before
 
 
 @pytest.mark.parametrize(
@@ -598,15 +664,15 @@ def test_failed_plugin_leaves_note_unchanged_and_notifies(
     launcher: FakeLauncher,
     code: str,
 ) -> None:
-    before = read_note(app_ctx, RAMAN_01)
+    before = read_note(app_ctx, RUN_01)
     analyzer = MeasurementAnalyzer(app_ctx, launcher=launcher)
 
-    row = analyzer.analyze(RAMAN_01, origin=WriteOrigin.AGENT, job_id="fail")
+    row = analyzer.analyze(RUN_01, origin=WriteOrigin.AGENT, job_id="fail")
 
     assert (row.outcome, row.error_code) == ("failed", code)
-    assert read_note(app_ctx, RAMAN_01) == before
+    assert read_note(app_ctx, RUN_01) == before
     assert params_of(notifier, "analysis_failed")["code"] == code
-    latest = analyzer.latest_run(RAMAN_01)
+    latest = analyzer.latest_run(RUN_01)
     assert latest is not None and latest.outcome == "failed"
 
 
@@ -633,44 +699,39 @@ def test_hanging_plugin_is_killed_and_recorded_as_timeout(
         "launch_plugin",
         lambda job_dir, *, timeout_s: original(job_dir, timeout_s=1.0),
     )
-    before = read_note(app_ctx, RAMAN_01)
+    before = read_note(app_ctx, RUN_01)
     analyzer = MeasurementAnalyzer(app_ctx)
 
-    row = analyzer.analyze(RAMAN_01, origin=WriteOrigin.HUMAN_TRIGGERED, job_id="h")
+    row = analyzer.analyze(RUN_01, origin=WriteOrigin.HUMAN_TRIGGERED, job_id="h")
 
     assert (row.outcome, row.error_code) == ("failed", "plugin_timeout")
-    assert read_note(app_ctx, RAMAN_01) == before
+    assert read_note(app_ctx, RUN_01) == before
 
 
 def test_analyze_note_changed_during_run_discards_result(
     app_ctx: AppContext, unchanged_raw_data: None
 ) -> None:
     def human_edits_path() -> None:
-        edit_note(
-            app_ctx,
-            RAMAN_01,
-            'raw_path: "raman/Raman-261007-01.csv"',
-            'raw_path: "raman/Raman-261007-02.csv"',
-        )
+        edit_note(app_ctx, RUN_01, RAW_LINE, 'data_path: "apoe-fh/practice.csv"')
 
     launcher = good_launcher()
     launcher.during = human_edits_path
     analyzer = MeasurementAnalyzer(app_ctx, launcher=launcher)
 
-    row = analyzer.analyze(RAMAN_01, origin=WriteOrigin.AGENT, job_id="stale")
+    row = analyzer.analyze(RUN_01, origin=WriteOrigin.AGENT, job_id="stale")
 
     assert (row.outcome, row.error_code) == ("stale", "stale_input")
     assert row.batch_id is None
-    note = values(app_ctx, RAMAN_01)
+    note = values(app_ctx, RUN_01)
     assert note["status"] == "raw"
-    assert note["peak_position"] is None
+    assert note["obs_mean"] is None
     assert not vault_file(app_ctx, PLOT_01).exists()
 
 
 @pytest.mark.parametrize(
     ("old", "new", "key", "typed"),
     [
-        ("peak_position:", "peak_position: 2600", "peak_position", 2600.0),
+        ("obs_mean:", "obs_mean: 2600", "obs_mean", 2600.0),
         ('quality: ""', 'quality: "ok"', "quality", "ok"),
     ],
     ids=["output-field", "quality-field"],
@@ -684,14 +745,14 @@ def test_analyze_output_value_typed_during_run_discards_result(
     typed: object,
 ) -> None:
     launcher = good_launcher()
-    launcher.during = lambda: edit_note(app_ctx, RAMAN_01, old, new)
+    launcher.during = lambda: edit_note(app_ctx, RUN_01, old, new)
     analyzer = MeasurementAnalyzer(app_ctx, launcher=launcher)
 
-    row = analyzer.analyze(RAMAN_01, origin=WriteOrigin.AGENT, job_id="typed")
+    row = analyzer.analyze(RUN_01, origin=WriteOrigin.AGENT, job_id="typed")
 
     assert (row.outcome, row.error_code) == ("stale", "stale_input")
     assert row.batch_id is None
-    note = values(app_ctx, RAMAN_01)
+    note = values(app_ctx, RUN_01)
     assert note[key] == typed
     assert note["status"] == "raw"
     assert not vault_file(app_ctx, PLOT_01).exists()
@@ -703,18 +764,18 @@ def test_analyze_output_value_typed_during_run_discards_result(
 def test_analyze_missing_path_raises_confirmation_and_does_not_run(
     app_ctx: AppContext, notifier: NotificationService
 ) -> None:
-    edit_note(app_ctx, RAMAN_01, 'raw_path: "raman/Raman-261007-01.csv"', "raw_path:")
+    edit_note(app_ctx, RUN_01, RAW_LINE, "data_path:")
     launcher = good_launcher()
     analyzer = MeasurementAnalyzer(app_ctx, launcher=launcher)
 
     jobs = scan(analyzer)
-    verdict = analyzer.precheck(RAMAN_01, waive=("overwrite", "missing_conditions"))
+    verdict = analyzer.precheck(RUN_01, waive=("overwrite", "missing_conditions"))
     with pytest.raises(JobFailedError) as caught:
-        analyzer.analyze(RAMAN_01, origin=WriteOrigin.HUMAN_TRIGGERED, waive=())
+        analyzer.analyze(RUN_01, origin=WriteOrigin.HUMAN_TRIGGERED, waive=())
 
-    assert [job.key for job in jobs] == [RAMAN_02]
-    assert ("analysis_needs_path", RAMAN_01) in open_notifications(notifier)
-    assert verdict == Verdict("raman_spectrum", None, ("needs_path",))
+    assert [job.key for job in jobs] == [RUN_02]
+    assert ("analysis_needs_path", RUN_01) in open_notifications(notifier)
+    assert verdict == Verdict(PLUGIN_ID, None, ("needs_path",))
     assert caught.value.code == "confirmation_required"
     assert launcher.calls == 0
 
@@ -725,77 +786,72 @@ def test_analyze_processed_note_requires_overwrite_waiver(
     launcher = good_launcher()
     analyzer = MeasurementAnalyzer(app_ctx, launcher=launcher)
 
-    refused = analyzer.precheck(RAMAN_DONE)
-    waived = analyzer.precheck(RAMAN_DONE, waive=("overwrite",))
+    refused = analyzer.precheck(RUN_DONE)
+    waived = analyzer.precheck(RUN_DONE, waive=("overwrite",))
     with pytest.raises(JobFailedError) as caught:
-        analyzer.analyze(RAMAN_DONE, origin=WriteOrigin.HUMAN_TRIGGERED)
+        analyzer.analyze(RUN_DONE, origin=WriteOrigin.HUMAN_TRIGGERED)
     row = analyzer.analyze(
-        RAMAN_DONE, origin=WriteOrigin.HUMAN_TRIGGERED, waive=("overwrite",)
+        RUN_DONE, origin=WriteOrigin.HUMAN_TRIGGERED, waive=("overwrite",)
     )
 
-    assert refused == Verdict("raman_spectrum", None, ("overwrite",))
+    assert refused == Verdict(PLUGIN_ID, None, ("overwrite",))
     assert waived.runnable
     assert caught.value.code == "confirmation_required"
     assert row.outcome == "written"
-    assert values(app_ctx, RAMAN_DONE)["peak_position"] == 2680.5
+    assert values(app_ctx, RUN_DONE)["obs_mean"] == GOOD_FIELDS["obs_mean"]
     assert launcher.calls == 1
 
 
 def test_scan_with_filled_output_field_asks_overwrite_confirmation(
     app_ctx: AppContext, notifier: NotificationService
 ) -> None:
-    edit_note(app_ctx, RAMAN_01, "peak_position:", "peak_position: 2600")
+    edit_note(app_ctx, RUN_01, "obs_mean:", "obs_mean: 2600")
     analyzer = MeasurementAnalyzer(app_ctx, launcher=good_launcher())
 
     jobs = scan(analyzer)
 
-    assert [job.key for job in jobs] == [RAMAN_02]
-    assert params_of(notifier, "analysis_overwrite") == {"fields": ["peak_position"]}
+    assert [job.key for job in jobs] == [RUN_02]
+    assert params_of(notifier, "analysis_overwrite") == {"fields": ["obs_mean"]}
 
 
 def test_analyze_missing_conditions_requires_waiver(
     app_ctx: AppContext, notifier: NotificationService
 ) -> None:
-    edit_note(app_ctx, RAMAN_01, 'sample: "[[S-261006-01]]"', "sample:")
+    edit_note(app_ctx, RUN_01, INPUT_LINE, "input:")
     analyzer = MeasurementAnalyzer(app_ctx, launcher=good_launcher())
 
     jobs = scan(analyzer)
     raised = params_of(notifier, "analysis_missing_conditions")
-    refused = analyzer.precheck(RAMAN_01)
-    waived = analyzer.precheck(RAMAN_01, waive=("missing_conditions",))
+    refused = analyzer.precheck(RUN_01)
+    waived = analyzer.precheck(RUN_01, waive=("missing_conditions",))
     row = analyzer.analyze(
-        RAMAN_01, origin=WriteOrigin.HUMAN_TRIGGERED, waive=("missing_conditions",)
+        RUN_01, origin=WriteOrigin.HUMAN_TRIGGERED, waive=("missing_conditions",)
     )
 
-    assert [job.key for job in jobs] == [RAMAN_02]
-    assert raised == {"fields": ["sample"]}
+    assert [job.key for job in jobs] == [RUN_02]
+    assert raised == {"fields": ["input"]}
     assert open_notifications(notifier) == []  # the written run resolved it
     assert refused.conditions == ("missing_conditions",)
     assert waived.runnable
     assert row.outcome == "written"
-    assert values(app_ctx, RAMAN_01)["sample"] is None
+    assert values(app_ctx, RUN_01)["input"] is None
 
 
 def test_analyze_absolute_path_warns_and_does_not_run(
     app_ctx: AppContext, notifier: NotificationService
 ) -> None:
-    edit_note(
-        app_ctx,
-        RAMAN_01,
-        'raw_path: "raman/Raman-261007-01.csv"',
-        'raw_path: "/etc/passwd"',
-    )
+    edit_note(app_ctx, RUN_01, RAW_LINE, 'data_path: "/etc/passwd"')
     launcher = good_launcher()
     analyzer = MeasurementAnalyzer(app_ctx, launcher=launcher)
 
     jobs = scan(analyzer)
-    verdict = analyzer.precheck(RAMAN_01, waive=("overwrite", "missing_conditions"))
+    verdict = analyzer.precheck(RUN_01, waive=("overwrite", "missing_conditions"))
     with pytest.raises(JobFailedError) as caught:
-        analyzer.analyze(RAMAN_01, origin=WriteOrigin.HUMAN_TRIGGERED)
+        analyzer.analyze(RUN_01, origin=WriteOrigin.HUMAN_TRIGGERED)
 
-    assert [job.key for job in jobs] == [RAMAN_02]
+    assert [job.key for job in jobs] == [RUN_02]
     assert params_of(notifier, "analysis_path_invalid")["code"] == "raw_absolute"
-    assert verdict == Verdict("raman_spectrum", "raw_absolute", ())
+    assert verdict == Verdict(PLUGIN_ID, "raw_absolute", ())
     assert caught.value.code == "raw_absolute"
     assert launcher.calls == 0
 
@@ -803,14 +859,15 @@ def test_analyze_absolute_path_warns_and_does_not_run(
 @pytest.mark.parametrize(
     ("path", "error"),
     [
-        (PL_DONE, "no_plugin"),
-        ("10_Samples/S-261006-01.md", "not_analyzable"),
-        ("20_Measurements/Raman/nope.md", "not_analyzable"),
+        (RUN_DONE, "no_plugin"),  # its kind is set to scf, which no plugin takes
+        (SYSTEM_NOTE, "not_analyzable"),
+        ("25_Sim_Runs/nope.md", "not_analyzable"),
     ],
 )
 def test_precheck_refuses_notes_it_cannot_analyse(
     app_ctx: AppContext, path: str, error: str
 ) -> None:
+    edit_note(app_ctx, RUN_DONE, 'kind: "md"', 'kind: "scf"')
     analyzer = MeasurementAnalyzer(app_ctx)
 
     verdict = analyzer.precheck(path, waive=("overwrite",))
@@ -823,19 +880,14 @@ def test_scan_does_not_repeat_same_failure(
 ) -> None:
     launcher = FakeLauncher(None, returncode=EXIT_FAILED)
     analyzer = MeasurementAnalyzer(app_ctx, launcher=launcher)
-    analyzer.analyze(RAMAN_01, origin=WriteOrigin.AGENT, job_id="f1")
+    analyzer.analyze(RUN_01, origin=WriteOrigin.AGENT, job_id="f1")
 
     again = scan(analyzer)
-    edit_note(app_ctx, RAMAN_01, "## 메모", "## 메모\n\n- 다시 확인")
+    edit_note(app_ctx, RUN_01, "## 메모", "## 메모\n\n- 다시 확인")
     after_edit = scan(analyzer)
 
-    assert [job.key for job in again] == [RAMAN_02]
-    assert [job.key for job in after_edit] == [RAMAN_01, RAMAN_02]
-
-
-RAW_LINE: Final = 'raw_path: "raman/Raman-261007-01.csv"'
-SAMPLE_LINE: Final = 'sample: "[[S-261006-01]]"'
-MEMO: Final = "## 메모"
+    assert [job.key for job in again] == [RUN_02]
+    assert [job.key for job in after_edit] == [RUN_01, RUN_02]
 
 
 def open_count_of(service: NotificationService, type_: str, path: str) -> int:
@@ -852,55 +904,55 @@ def test_scan_repeated_edits_keep_one_needs_path_notification_and_resolve_when_p
     app_ctx: AppContext, notifier: NotificationService
 ) -> None:
     analyzer = MeasurementAnalyzer(app_ctx, launcher=good_launcher())
-    edit_note(app_ctx, RAMAN_01, RAW_LINE, "raw_path:")
+    edit_note(app_ctx, RUN_01, RAW_LINE, "data_path:")
     scan(analyzer)
     for number in range(2):
-        edit_note(app_ctx, RAMAN_01, MEMO, f"{MEMO}\n\n- edit {number}")
+        edit_note(app_ctx, RUN_01, MEMO, f"{MEMO}\n\n- edit {number}")
         scan(analyzer)
-    open_while_empty = open_count_of(notifier, "analysis_needs_path", RAMAN_01)
+    open_while_empty = open_count_of(notifier, "analysis_needs_path", RUN_01)
 
-    edit_note(app_ctx, RAMAN_01, "raw_path:", RAW_LINE)
+    edit_note(app_ctx, RUN_01, "data_path:", RAW_LINE)
     jobs = scan(analyzer)
 
     assert open_while_empty == 1
-    assert open_count_of(notifier, "analysis_needs_path", RAMAN_01) == 0
-    assert RAMAN_01 in [job.key for job in jobs]
+    assert open_count_of(notifier, "analysis_needs_path", RUN_01) == 0
+    assert RUN_01 in [job.key for job in jobs]
 
 
 def test_scan_resolves_confirmation_whose_cause_changed(
     app_ctx: AppContext, notifier: NotificationService
 ) -> None:
     analyzer = MeasurementAnalyzer(app_ctx, launcher=good_launcher())
-    edit_note(app_ctx, RAMAN_01, RAW_LINE, "raw_path:")
+    edit_note(app_ctx, RUN_01, RAW_LINE, "data_path:")
     scan(analyzer)
-    first = open_types_of(notifier, RAMAN_01)
+    first = open_types_of(notifier, RUN_01)
 
-    edit_note(app_ctx, RAMAN_01, "raw_path:", RAW_LINE)
-    edit_note(app_ctx, RAMAN_01, SAMPLE_LINE, "sample:")
+    edit_note(app_ctx, RUN_01, "data_path:", RAW_LINE)
+    edit_note(app_ctx, RUN_01, INPUT_LINE, "input:")
     scan(analyzer)
-    second = open_types_of(notifier, RAMAN_01)
-    edit_note(app_ctx, RAMAN_01, "peak_position:", "peak_position: 2600")
+    second = open_types_of(notifier, RUN_01)
+    edit_note(app_ctx, RUN_01, "obs_mean:", "obs_mean: 2600")
     scan(analyzer)
-    third = open_types_of(notifier, RAMAN_01)
+    third = open_types_of(notifier, RUN_01)
 
     assert first == ["analysis_needs_path"]
     assert second == ["analysis_missing_conditions"]
     assert third == ["analysis_missing_conditions"]  # still the first cause in order
-    assert params_of(notifier, "analysis_missing_conditions") == {"fields": ["sample"]}
+    assert params_of(notifier, "analysis_missing_conditions") == {"fields": ["input"]}
 
 
 def test_scan_replaces_confirmation_when_its_fields_change(
     app_ctx: AppContext, notifier: NotificationService
 ) -> None:
     analyzer = MeasurementAnalyzer(app_ctx, launcher=good_launcher())
-    edit_note(app_ctx, RAMAN_01, "peak_position:", "peak_position: 2600")
+    edit_note(app_ctx, RUN_01, "obs_mean:", "obs_mean: 2600")
     scan(analyzer)
-    edit_note(app_ctx, RAMAN_01, "peak_width:", "peak_width: 30")
+    edit_note(app_ctx, RUN_01, "obs_std:", "obs_std: 30")
     scan(analyzer)
 
-    assert open_count_of(notifier, "analysis_overwrite", RAMAN_01) == 1
+    assert open_count_of(notifier, "analysis_overwrite", RUN_01) == 1
     assert params_of(notifier, "analysis_overwrite") == {
-        "fields": ["peak_position", "peak_width"]
+        "fields": ["obs_mean", "obs_std"]
     }
 
 
@@ -909,34 +961,34 @@ def test_scan_resolves_confirmation_of_note_that_left_the_pending_list(
     app_ctx: AppContext, notifier: NotificationService, change: str
 ) -> None:
     analyzer = MeasurementAnalyzer(app_ctx, launcher=good_launcher())
-    edit_note(app_ctx, RAMAN_01, RAW_LINE, "raw_path:")
+    edit_note(app_ctx, RUN_01, RAW_LINE, "data_path:")
     scan(analyzer)
-    raised = open_types_of(notifier, RAMAN_01)
+    raised = open_types_of(notifier, RUN_01)
 
     if change == "processed":
-        edit_note(app_ctx, RAMAN_01, 'status: "raw"', 'status: "processed"')
+        edit_note(app_ctx, RUN_01, 'status: "raw"', 'status: "processed"')
     else:
-        vault_file(app_ctx, RAMAN_01).unlink()
+        vault_file(app_ctx, RUN_01).unlink()
     scan(analyzer)
 
     assert raised == ["analysis_needs_path"]
-    assert open_types_of(notifier, RAMAN_01) == []
+    assert open_types_of(notifier, RUN_01) == []
 
 
 def test_dismissed_needs_path_stays_silent_across_body_edits(
     app_ctx: AppContext, notifier: NotificationService
 ) -> None:
     analyzer = MeasurementAnalyzer(app_ctx, launcher=good_launcher())
-    edit_note(app_ctx, RAMAN_01, RAW_LINE, "raw_path:")
+    edit_note(app_ctx, RUN_01, RAW_LINE, "data_path:")
     scan(analyzer)
-    raised = [item for item in notifier.list() if item.path == RAMAN_01]
+    raised = [item for item in notifier.list() if item.path == RUN_01]
     notifier.dismiss(raised[0].id)
 
-    edit_note(app_ctx, RAMAN_01, MEMO, f"{MEMO}\n\n- still no path")
+    edit_note(app_ctx, RUN_01, MEMO, f"{MEMO}\n\n- still no path")
     scan(analyzer)
 
     assert len(raised) == 1
-    assert open_types_of(notifier, RAMAN_01) == []
+    assert open_types_of(notifier, RUN_01) == []
 
 
 def test_target_paths_ignores_tree_limit(
@@ -956,47 +1008,47 @@ def test_target_paths_ignores_tree_limit(
 
     found = analyzer.target_paths()
 
-    assert {RAMAN_01, RAMAN_02, RAMAN_DONE} <= set(found)
+    assert {RUN_01, RUN_02, RUN_DONE} <= set(found)
 
 
 def test_scan_defers_note_changed_in_the_last_seconds(
     app_ctx: AppContext, frozen_clock: FrozenClock
 ) -> None:
     analyzer = MeasurementAnalyzer(app_ctx)
-    mtime = vault_file(app_ctx, RAMAN_01).stat().st_mtime
+    mtime = vault_file(app_ctx, RUN_01).stat().st_mtime
     frozen_clock.set(frozen_clock.now.fromtimestamp(mtime, tz=frozen_clock.now.tzinfo))
     frozen_clock.advance(timedelta(seconds=3))
 
     jobs = scan(analyzer)
 
-    assert RAMAN_01 not in [job.key for job in jobs]
+    assert RUN_01 not in [job.key for job in jobs]
 
 
 def test_rollback_hold_skips_scan_but_manual_run_proceeds_and_releases(
     app_ctx: AppContext,
 ) -> None:
     assert app_ctx.writer is not None
-    app_ctx.writer.git.holds.add([RAMAN_01], "b-rolled-back")
+    app_ctx.writer.git.holds.add([RUN_01], "b-rolled-back")
     analyzer = MeasurementAnalyzer(app_ctx, launcher=good_launcher())
 
     jobs = scan(analyzer)
-    verdict = analyzer.precheck(RAMAN_01)
-    row = analyzer.analyze(RAMAN_01, origin=WriteOrigin.HUMAN_TRIGGERED)
+    verdict = analyzer.precheck(RUN_01)
+    row = analyzer.analyze(RUN_01, origin=WriteOrigin.HUMAN_TRIGGERED)
 
-    assert [job.key for job in jobs] == [RAMAN_02]
+    assert [job.key for job in jobs] == [RUN_02]
     assert verdict.runnable
     assert row.outcome == "written"
-    assert not app_ctx.writer.is_held(RAMAN_01)
+    assert not app_ctx.writer.is_held(RUN_01)
 
 
 def test_agent_run_on_held_note_is_refused(app_ctx: AppContext) -> None:
     assert app_ctx.writer is not None
-    app_ctx.writer.git.holds.add([RAMAN_01], "b-rolled-back")
+    app_ctx.writer.git.holds.add([RUN_01], "b-rolled-back")
     launcher = good_launcher()
     analyzer = MeasurementAnalyzer(app_ctx, launcher=launcher)
 
     with pytest.raises(JobFailedError) as caught:
-        analyzer.analyze(RAMAN_01, origin=WriteOrigin.AGENT)
+        analyzer.analyze(RUN_01, origin=WriteOrigin.AGENT)
 
     assert caught.value.code == "rollback_hold"
     assert launcher.calls == 0
@@ -1007,9 +1059,9 @@ def test_action_check_answers_for_the_notification_confirm(
 ) -> None:
     analyzer = MeasurementAnalyzer(app_ctx)
 
-    plain = analyzer.precheck_action(NotificationAction("analyze", RAMAN_DONE, {}))
+    plain = analyzer.precheck_action(NotificationAction("analyze", RUN_DONE, {}))
     waived = analyzer.precheck_action(
-        NotificationAction("analyze", RAMAN_DONE, {"waive": ["overwrite"]})
+        NotificationAction("analyze", RUN_DONE, {"waive": ["overwrite"]})
     )
 
     assert plain == "overwrite"
@@ -1021,12 +1073,12 @@ def test_action_check_answers_for_the_notification_confirm(
 
 @pytest.fixture
 def user_pack(app_ctx: AppContext) -> Callable[[str], None]:
-    """Clone ``evidence-lab``, replace its Raman plugin, trust it and switch to it."""
+    """Clone ``computational-sim``, replace its plugin, trust it and switch to it."""
 
     def make(source: str) -> None:
         registry = app_ctx.registry
-        report = registry.clone("evidence-lab", CLONE_ID)
-        plugin = Path(report.dir) / RAMAN_PLUGIN_FILE
+        report = registry.clone(BUILTIN_PROFILE_ID, CLONE_ID)
+        plugin = Path(report.dir) / PLUGIN_FILE
         plugin.write_text(textwrap.dedent(source), encoding="utf-8")
         registry.confirm_trust(CLONE_ID, registry.trust_status(CLONE_ID).files)
         switch_profile(app_ctx, CLONE_ID)
@@ -1049,16 +1101,16 @@ def test_untrusted_user_plugin_is_not_executed(
                 raise RuntimeError("trusted version")
         """)
     pack = Path(next(r.dir for r in app_ctx.registry.reports() if r.id == CLONE_ID))
-    (pack / RAMAN_PLUGIN_FILE).write_text(
+    (pack / PLUGIN_FILE).write_text(
         f"from pathlib import Path\nPath({str(marker)!r}).write_text('ran')\n",
         encoding="utf-8",
     )
     analyzer = MeasurementAnalyzer(app_ctx)
 
     jobs = scan(analyzer)
-    verdict = analyzer.precheck(RAMAN_01)
+    verdict = analyzer.precheck(RUN_01)
     with pytest.raises(JobFailedError) as caught:
-        analyzer.analyze(RAMAN_01, origin=WriteOrigin.HUMAN_TRIGGERED)
+        analyzer.analyze(RUN_01, origin=WriteOrigin.HUMAN_TRIGGERED)
 
     assert jobs == []
     assert verdict.error == "plugin_untrusted"
@@ -1067,15 +1119,39 @@ def test_untrusted_user_plugin_is_not_executed(
     assert not marker.exists()
 
 
-def test_profile_switch_changes_scan_target(app_ctx: AppContext) -> None:
+SCF_CLONE_ID: Final = "scf-lab"
+PLUGIN_WHEN: Final = "    when: [md, mc]\n"
+
+
+@pytest.fixture
+def scf_profile(app_ctx: AppContext) -> str:
+    """A trusted clone of ``computational-sim`` whose plugin takes only scf runs."""
+    registry = app_ctx.registry
+    clone_builtin_profile(registry, SCF_CLONE_ID)
+    pack = Path(next(r.dir for r in registry.reports() if r.id == SCF_CLONE_ID))
+    profile_file = pack / "profile.yaml"
+    text = profile_file.read_text(encoding="utf-8")
+    assert text.count(PLUGIN_WHEN) == 1
+    profile_file.write_text(
+        text.replace(PLUGIN_WHEN, "    when: [scf]\n"), encoding="utf-8"
+    )
+    registry.reload()
+    assert registry.trust_status(SCF_CLONE_ID).trust == "confirmed"
+    return SCF_CLONE_ID
+
+
+def test_profile_switch_changes_scan_target(
+    app_ctx: AppContext, scf_profile: str
+) -> None:
+    edit_note(app_ctx, RUN_02, 'kind: "md"', 'kind: "scf"')
     analyzer = MeasurementAnalyzer(app_ctx)
 
     before = [job.key for job in scan(analyzer)]
-    switch_profile(app_ctx, "device-lineage-eln")
+    switch_profile(app_ctx, scf_profile)
     after = [job.key for job in scan(analyzer)]
 
-    assert before == [RAMAN_01, RAMAN_02]
-    assert after == [GATE_SWEEP]
+    assert before == [RUN_01]
+    assert after == [RUN_02]
 
 
 NO_ANALYSIS_ID: Final = "no-analysis"
@@ -1086,9 +1162,9 @@ ANALYSIS_BLOCKS: Final = re.compile(
 
 @pytest.fixture
 def no_analysis_profile(app_ctx: AppContext) -> str:
-    """A trusted clone of ``evidence-lab`` without ``analysis`` and its plugins."""
+    """A trusted clone of ``computational-sim`` without ``analysis`` and its plugins."""
     registry = app_ctx.registry
-    report = registry.clone("evidence-lab", NO_ANALYSIS_ID)
+    report = registry.clone(BUILTIN_PROFILE_ID, NO_ANALYSIS_ID)
     profile_file = Path(report.dir) / "profile.yaml"
     text = profile_file.read_text(encoding="utf-8")
     stripped, count = ANALYSIS_BLOCKS.subn("", text)
@@ -1104,18 +1180,18 @@ def raise_analyzer_notifications(
     app_ctx: AppContext, notifier: NotificationService
 ) -> MeasurementAnalyzer:
     """A confirmation, a failure, an untrusted plugin and one row of another worker."""
-    edit_note(app_ctx, RAMAN_01, RAW_LINE, "raw_path:")
+    edit_note(app_ctx, RUN_01, RAW_LINE, "data_path:")
     analyzer = MeasurementAnalyzer(
         app_ctx, launcher=FakeLauncher(None, returncode=EXIT_FAILED)
     )
     scan(analyzer)
-    analyzer.analyze(RAMAN_02, origin=WriteOrigin.AGENT, job_id="fail")
-    notifier.notify("plugin_untrusted", {"profile_id": "evidence-lab"}, "plugin-hashes")
+    analyzer.analyze(RUN_02, origin=WriteOrigin.AGENT, job_id="fail")
+    notifier.notify("plugin_untrusted", {"profile_id": CLONE_ID}, "plugin-hashes")
     notifier.notify("audit_ready", {"path": "audit.md", "date": "2026-12-07"}, "audit")
     assert sorted(open_notifications(notifier), key=str) == sorted(
         [
-            ("analysis_needs_path", RAMAN_01),
-            ("analysis_failed", RAMAN_02),
+            ("analysis_needs_path", RUN_01),
+            ("analysis_failed", RUN_02),
             ("plugin_untrusted", None),
             ("audit_ready", None),
         ],
@@ -1153,9 +1229,10 @@ def test_switch_to_profile_with_analysis_leaves_analyzer_notifications_open(
 ) -> None:
     analyzer = raise_analyzer_notifications(app_ctx, notifier)
     before = open_notifications(notifier)
+    clone_id = clone_builtin_profile(app_ctx.registry)
 
-    switch_profile(app_ctx, "device-lineage-eln")
-    analyzer.on_profile_changed("device-lineage-eln")
+    switch_profile(app_ctx, clone_id)
+    analyzer.on_profile_changed(clone_id)
 
     assert open_notifications(notifier) == before
 
@@ -1166,17 +1243,17 @@ def test_switch_to_profile_with_analysis_leaves_analyzer_notifications_open(
 def test_llm_origin_patch_entity_note_denied(app_ctx: AppContext) -> None:
     writer = app_ctx.writer
     assert writer is not None and app_ctx.audit is not None
-    before = read_note(app_ctx, RAMAN_01)
+    before = read_note(app_ctx, RUN_01)
 
     with writer.batch(WriteOrigin.AGENT, "llm:track_b", "suggest") as batch:
         with pytest.raises(GuardrailViolationError) as caught:
-            batch.patch_frontmatter(RAMAN_01, {"peak_position": 2700.0})
+            batch.patch_frontmatter(RUN_01, {"obs_mean": 2700.0})
 
     assert caught.value.code == "llm_origin_forbidden"
-    assert read_note(app_ctx, RAMAN_01) == before
+    assert read_note(app_ctx, RUN_01) == before
     denied = app_ctx.audit.tail(5, result="denied")
     assert denied[0].code == "llm_origin_forbidden"
-    assert (denied[0].path, denied[0].origin) == (RAMAN_01, "agent")
+    assert (denied[0].path, denied[0].origin) == (RUN_01, "agent")
     assert denied[0].origin_detail == "llm:track_b"
 
 
@@ -1186,12 +1263,12 @@ def test_plugin_origin_cannot_patch_undeclared_measurement_keys(
     writer = app_ctx.writer
     assert writer is not None and app_ctx.audit is not None
 
-    with writer.batch(WriteOrigin.AGENT, "plugin:raman_spectrum", "x") as batch:
+    with writer.batch(WriteOrigin.AGENT, f"plugin:{PLUGIN_ID}", "x") as batch:
         with pytest.raises(GuardrailViolationError) as caught:
-            batch.patch_frontmatter(RAMAN_01, {"sample": "[[S-261006-02]]"})
+            batch.patch_frontmatter(RUN_01, {"input": "[[INP-261110-01]]"})
 
     assert caught.value.code != "writes_suspended"
-    assert app_ctx.audit.tail(1, result="denied")[0].path == RAMAN_01
+    assert app_ctx.audit.tail(1, result="denied")[0].path == RUN_01
 
 
 # --- the worker inside the supervisor ---------------------------------------------
@@ -1236,17 +1313,17 @@ def test_scan_job_queues_analyze_jobs_through_the_supervisor(
         run_tick(runner)
         wait_idle(runner)
 
-    assert values(app_ctx, RAMAN_01)["status"] == "processed"
-    assert values(app_ctx, RAMAN_02)["status"] == "processed"
+    assert values(app_ctx, RUN_01)["status"] == "processed"
+    assert values(app_ctx, RUN_02)["status"] == "processed"
 
 
 @pytest.mark.parametrize(
     ("origin", "path", "queued"),
     [
-        (None, RAMAN_01, 1),
-        ("human_edit", RAMAN_01, 1),
-        ("agent", RAMAN_01, 0),
-        (None, "10_Samples/S-261006-01.md", 0),
+        (None, RUN_01, 1),
+        ("human_edit", RUN_01, 1),
+        ("agent", RUN_01, 0),
+        (None, SYSTEM_NOTE, 0),
     ],
 )
 def test_index_change_of_analysis_note_queues_scan(

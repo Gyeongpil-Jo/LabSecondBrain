@@ -43,6 +43,7 @@ from backend.mcp_server import mount
 from backend.mcp_server.mount import MCP_HTTP, McpHttpService, mount_mcp
 from backend.settings import Settings, build_settings
 from backend.tests.conftest import (
+    BUILTIN_PROFILE_ID,
     INDEX_READY_TIMEOUT_S,
     ApiTestClient,
     app_environ,
@@ -108,10 +109,10 @@ HUMAN_COMMIT_PREFIX: Final = "[human] edits"
 POLL_INTERVAL_S: Final = 0.05
 
 CONFIRMED_TYPE: Final = "analysis_missing_conditions"
-CONFIRMED_NOTE: Final = "20_Measurements/Raman/Raman-261007-01.md"
+CONFIRMED_NOTE: Final = "25_Sim_Runs/SIM-261112-02.md"
 CONFIRMED_WAIVE: Final = ["missing_conditions"]
 PPT_FAILED: Final = "ppt_failed"
-DECK_SOURCE: Final = "TBG/LabMeeting-261006.pptx"
+DECK_SOURCE: Final = "apoE-FH/LabMeeting-261118.pptx"
 FAKE_ANALYZER: Final = "fake_analyzer"
 
 CLONE_ID: Final = "my-lab"
@@ -326,7 +327,7 @@ def test_confirm_queues_stored_action_through_supervisor_and_resolves_on_success
         assert client.ctx.wait_index_ready(INDEX_READY_TIMEOUT_S)
         service = _notification_service(client)
         notification = service.notify(
-            CONFIRMED_TYPE, {"field": "sample"}, "note-sha", path=CONFIRMED_NOTE
+            CONFIRMED_TYPE, {"field": "input"}, "note-sha", path=CONFIRMED_NOTE
         )
         assert notification is not None
 
@@ -393,7 +394,7 @@ def test_confirm_after_supervisor_stopped_answers_workers_unavailable(
         service = _notification_service(client)
         running = client.ctx.services.get(SUPERVISOR)
         notification = service.notify(
-            CONFIRMED_TYPE, {"field": "sample"}, "note-sha", path=CONFIRMED_NOTE
+            CONFIRMED_TYPE, {"field": "input"}, "note-sha", path=CONFIRMED_NOTE
         )
         assert notification is not None
         assert running.stop_runner(WAIT_TIMEOUT_S)
@@ -408,8 +409,8 @@ def test_confirm_after_supervisor_stopped_answers_workers_unavailable(
 
 
 def _clone_with_attachments(ctx: AppContext, folder: str) -> None:
-    """A user clone of ``evidence-lab`` whose ``attachments`` role is ``folder``."""
-    ctx.registry.clone("evidence-lab", CLONE_ID)
+    """A user clone of the built-in profile whose ``attachments`` role is ``folder``."""
+    ctx.registry.clone(BUILTIN_PROFILE_ID, CLONE_ID)
     profile_yaml = ctx.settings.user_profiles_path / CLONE_ID / "profile.yaml"
     text = profile_yaml.read_text(encoding="utf-8")
     profile_yaml.write_text(

@@ -1,7 +1,8 @@
-"""Scenario 4: analysis of a ``status: raw`` measurement (docs 07 6.1, API column).
+"""Scenario 4: analysis of a ``status: raw`` simulation run (docs 07 6.1, API column).
 
-The seed's raw Raman notes are analysed automatically during the settle wait, so the
-manual run is checked on a new note; the automatic results are checked last.
+The seed's raw run ``SIM-261112-02`` is analysed automatically during the settle
+wait, so the manual run is checked on a new note; the automatic result is checked
+last.
 """
 
 from __future__ import annotations
@@ -22,18 +23,35 @@ from e2e.conftest import (
 
 pytestmark = pytest.mark.e2e
 
-PROFILE = "evidence-lab"
+PROFILE = "computational-sim"
 RAW_ROOT = REPO_ROOT / COMPOSE_VALUES.get("RAW_DATA_PATH", "./sample_raw_data")
-RAW_PATH = "raman/practice.csv"
-MEASUREMENT_FORM = {"kind": "entity", "id": "measurement"}
-NEW_NOTE_VALUES = {"technique": "Raman", "sample": "S-261006-01", "raw_path": RAW_PATH}
-OUTPUT_FIELDS = ("peak_position", "peak_width", "intensity_ratio")
-PATCHED_KEYS = {*OUTPUT_FIELDS, "status", "quality"}
-PLUGIN_DETAIL = "plugin:raman_spectrum"
-SEED_RAW_NOTES = (
-    "20_Measurements/Raman/Raman-261007-01.md",
-    "20_Measurements/Raman/Raman-261007-02.md",
+RAW_PATH = "apoe-fh/practice.csv"
+RUN_FORM = {"kind": "entity", "id": "sim_run"}
+NEW_NOTE_VALUES = {
+    "input": "INP-261110-01",
+    "kind": "md",
+    "data_path": RAW_PATH,
+    "observable": "potential_kJmol",
+}
+# 01 10: every output of trajectory_summary; the sample CSVs have every column.
+OUTPUT_FIELDS = (
+    "obs_mean",
+    "obs_std",
+    "obs_drift",
+    "obs_sem",
+    "equil_time",
+    "temperature_mean",
+    "pressure_mean",
+    "density_mean",
+    "energy_drift",
+    "rmsd_mean",
+    "rg_mean",
+    "heat_capacity",
+    "compressibility",
 )
+PATCHED_KEYS = {*OUTPUT_FIELDS, "status", "quality"}
+PLUGIN_DETAIL = "plugin:trajectory_summary"
+SEED_RAW_NOTES = ("25_Sim_Runs/SIM-261112-02.md",)
 
 
 def is_finite_number(value: object) -> bool:
@@ -52,6 +70,7 @@ def changed_keys(before: dict[str, object], after: dict[str, object]) -> set[str
 
 def assert_processed_fields(data: dict[str, object]) -> None:
     assert data["status"] == "processed", data
+    assert data["quality"] == "ok", data  # 07 6.3: the sample CSVs pass every check
     for key in OUTPUT_FIELDS:
         assert is_finite_number(data[key]), (key, data[key])
 
@@ -63,15 +82,16 @@ def analyze_commit(app: App, name: str) -> Commit:
     return found[0]
 
 
-def test_scenario4_render_then_run_processes_the_new_raman_note(settled: App) -> None:
-    """Scenario 4: a Raman note made by ``POST /api/templates/render`` with
-    ``raw_path: raman/practice.csv`` and run at once by ``POST /api/measurements/run``
-    ends ``processed`` with three finite output numbers (01 8.3)."""
+def test_scenario4_render_then_run_processes_the_new_sim_run(settled: App) -> None:
+    """Scenario 4: an MD run note made by ``POST /api/templates/render`` with
+    ``data_path: apoe-fh/practice.csv`` and run at once by ``POST
+    /api/measurements/run`` ends ``processed`` with every output a finite number
+    (01 10)."""
     settled.memo.put("raw_csv_sha256", sha256_file(RAW_ROOT / RAW_PATH))
     created = expect(
         settled.api.post(
             "/api/templates/render",
-            json_body={"form": MEASUREMENT_FORM, "values": NEW_NOTE_VALUES},
+            json_body={"form": RUN_FORM, "values": NEW_NOTE_VALUES},
         ),
         201,
     )
@@ -97,7 +117,7 @@ def test_scenario4_render_then_run_processes_the_new_raman_note(settled: App) ->
 def test_scenario4_only_output_status_quality_keys_change_and_body_is_kept(
     settled: App,
 ) -> None:
-    """Scenario 4: the changed frontmatter keys are the three outputs, ``status`` and
+    """Scenario 4: the changed frontmatter keys are the outputs, ``status`` and
     ``quality`` (no provenance in the note, D-18); the body bytes are unchanged."""
     path = settled.memo.get("measurement_path", str)
     before_data, before_body = split_frontmatter(
@@ -130,7 +150,7 @@ def test_scenario4_snapshot_and_agent_commits_carry_human_triggered_trailers(
     """Scenario 4: ``[agent-snapshot] analyze <note>`` and ``[agent] analyze <note>
     (batch <id>)`` exist; the second holds only the note (no plot PNG) and its
     trailers are ``Lsb-Origin: human_triggered``, ``Lsb-Origin-Detail:
-    plugin:raman_spectrum``."""
+    plugin:trajectory_summary``."""
     path = settled.memo.get("measurement_path", str)
     name = settled.memo.get("measurement_name", str)
     batch = settled.memo.get("measurement_batch", str)
@@ -160,10 +180,8 @@ def test_scenario4_raw_csv_is_unchanged_by_the_run(settled: App) -> None:
 
 
 @pytest.mark.parametrize("path", SEED_RAW_NOTES)
-def test_scenario4_seed_raw_raman_note_was_analyzed_by_agent(
-    settled: App, path: str
-) -> None:
-    """Scenario 4: each seed Raman note analysed during the settle wait meets the same
+def test_scenario4_seed_raw_run_was_analyzed_by_agent(settled: App, path: str) -> None:
+    """Scenario 4: the seed's raw run analysed during the settle wait meets the same
     field conditions, and its commit's ``Lsb-Origin`` is ``agent``."""
     data = settled.vault.frontmatter(path)
     assert_processed_fields(data)
