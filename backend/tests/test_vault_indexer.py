@@ -127,7 +127,9 @@ def sample_markdown_count() -> int:
     return sum(
         1
         for path in SAMPLE_VAULT.rglob("*.md")
-        if not any(part.startswith(".") for part in path.parts)
+        if not any(
+            part.startswith(".") for part in path.relative_to(SAMPLE_VAULT).parts
+        )
     )
 
 

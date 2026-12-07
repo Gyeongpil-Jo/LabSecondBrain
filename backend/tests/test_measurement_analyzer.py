@@ -62,8 +62,8 @@ GOOD_FIELDS: Final[dict[str, JsonValue]] = {
 
 
 CHILD_TIMEOUT_S: Final = 300.0
-"""Real child runs compile numpy, scipy and matplotlib from source (scratch
-byte-code prefix); a loaded machine needs more than the profile's 60 s."""
+"""The first real child run on a new tool home builds matplotlib's font cache; a
+loaded machine can need more than the profile's 60 s for it."""
 
 # --- fixtures and helpers ----------------------------------------------------------
 
@@ -331,6 +331,56 @@ def test_analyze_nan_output_cleared_and_quality_check(
     assert "peak_width:\n" in read_note(app_ctx, RAMAN_01)
 
 
+def test_plugin_huge_integer_output_cleared_and_quality_check(
+    app_ctx: AppContext, notifier: NotificationService
+) -> None:
+    analyzer = MeasurementAnalyzer(app_ctx, launcher=good_launcher(peak_width=10**400))
+
+    row = analyzer.analyze(RAMAN_01, origin=WriteOrigin.AGENT, job_id="huge")
+    again = scan(analyzer)
+
+    assert row.outcome == "written"
+    assert row.quality == "check"
+    assert any("peak_width" in reason for reason in row.quality_reasons)
+    note = values(app_ctx, RAMAN_01)
+    assert note["peak_width"] is None
+    assert note["peak_position"] == 2680.5
+    assert note["quality"] == "check"
+    assert RAMAN_01 not in [job.key for job in again]
+
+
+@pytest.mark.parametrize(
+    ("owner", "attribute"),
+    [(measurement_analyzer, "build_patch"), (MeasurementAnalyzer, "_write_plots")],
+    ids=["before-the-batch", "inside-the-batch"],
+)
+def test_unexpected_error_after_child_run_is_recorded_and_not_rescanned(
+    app_ctx: AppContext,
+    notifier: NotificationService,
+    monkeypatch: pytest.MonkeyPatch,
+    owner: object,
+    attribute: str,
+) -> None:
+    def broken(*args: object, **kwargs: object) -> None:
+        raise RuntimeError("unexpected")
+
+    monkeypatch.setattr(owner, attribute, broken)
+    before = read_note(app_ctx, RAMAN_01)
+    launcher = good_launcher()
+    analyzer = MeasurementAnalyzer(app_ctx, launcher=launcher)
+
+    row = analyzer.analyze(RAMAN_01, origin=WriteOrigin.AGENT, job_id="boom")
+    again = scan(analyzer)
+
+    assert (row.outcome, row.error_code) == ("failed", "plugin_error")
+    latest = analyzer.latest_run(RAMAN_01)
+    assert latest is not None and latest.id == row.id
+    assert params_of(notifier, "analysis_failed")["code"] == "plugin_error"
+    assert [job.key for job in again] == [RAMAN_02]
+    assert read_note(app_ctx, RAMAN_01) == before
+    assert launcher.calls == 1
+
+
 def test_plugin_extra_field_discards_whole_result(
     app_ctx: AppContext, notifier: NotificationService
 ) -> None:
@@ -459,6 +509,36 @@ def test_analyze_note_changed_during_run_discards_result(
     note = values(app_ctx, RAMAN_01)
     assert note["status"] == "raw"
     assert note["peak_position"] is None
+    assert not vault_file(app_ctx, PLOT_01).exists()
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "key", "typed"),
+    [
+        ("peak_position:", "peak_position: 2600", "peak_position", 2600.0),
+        ('quality: ""', 'quality: "ok"', "quality", "ok"),
+    ],
+    ids=["output-field", "quality-field"],
+)
+def test_analyze_output_value_typed_during_run_discards_result(
+    app_ctx: AppContext,
+    unchanged_raw_data: None,
+    old: str,
+    new: str,
+    key: str,
+    typed: object,
+) -> None:
+    launcher = good_launcher()
+    launcher.during = lambda: edit_note(app_ctx, RAMAN_01, old, new)
+    analyzer = MeasurementAnalyzer(app_ctx, launcher=launcher)
+
+    row = analyzer.analyze(RAMAN_01, origin=WriteOrigin.AGENT, job_id="typed")
+
+    assert (row.outcome, row.error_code) == ("stale", "stale_input")
+    assert row.batch_id is None
+    note = values(app_ctx, RAMAN_01)
+    assert note[key] == typed
+    assert note["status"] == "raw"
     assert not vault_file(app_ctx, PLOT_01).exists()
 
 
@@ -596,6 +676,132 @@ def test_scan_does_not_repeat_same_failure(
 
     assert [job.key for job in again] == [RAMAN_02]
     assert [job.key for job in after_edit] == [RAMAN_01, RAMAN_02]
+
+
+RAW_LINE: Final = 'raw_path: "raman/Raman-261007-01.csv"'
+SAMPLE_LINE: Final = 'sample: "[[S-261006-01]]"'
+MEMO: Final = "## 메모"
+
+
+def open_count_of(service: NotificationService, type_: str, path: str) -> int:
+    return open_notifications(service).count((type_, path))
+
+
+def open_types_of(service: NotificationService, path: str) -> list[str]:
+    return sorted(
+        type_ for type_, found in open_notifications(service) if found == path
+    )
+
+
+def test_scan_repeated_edits_keep_one_needs_path_notification_and_resolve_when_path_filled(  # noqa: E501 - name from review-step3
+    app_ctx: AppContext, notifier: NotificationService
+) -> None:
+    analyzer = MeasurementAnalyzer(app_ctx, launcher=good_launcher())
+    edit_note(app_ctx, RAMAN_01, RAW_LINE, "raw_path:")
+    scan(analyzer)
+    for number in range(2):
+        edit_note(app_ctx, RAMAN_01, MEMO, f"{MEMO}\n\n- edit {number}")
+        scan(analyzer)
+    open_while_empty = open_count_of(notifier, "analysis_needs_path", RAMAN_01)
+
+    edit_note(app_ctx, RAMAN_01, "raw_path:", RAW_LINE)
+    jobs = scan(analyzer)
+
+    assert open_while_empty == 1
+    assert open_count_of(notifier, "analysis_needs_path", RAMAN_01) == 0
+    assert RAMAN_01 in [job.key for job in jobs]
+
+
+def test_scan_resolves_confirmation_whose_cause_changed(
+    app_ctx: AppContext, notifier: NotificationService
+) -> None:
+    analyzer = MeasurementAnalyzer(app_ctx, launcher=good_launcher())
+    edit_note(app_ctx, RAMAN_01, RAW_LINE, "raw_path:")
+    scan(analyzer)
+    first = open_types_of(notifier, RAMAN_01)
+
+    edit_note(app_ctx, RAMAN_01, "raw_path:", RAW_LINE)
+    edit_note(app_ctx, RAMAN_01, SAMPLE_LINE, "sample:")
+    scan(analyzer)
+    second = open_types_of(notifier, RAMAN_01)
+    edit_note(app_ctx, RAMAN_01, "peak_position:", "peak_position: 2600")
+    scan(analyzer)
+    third = open_types_of(notifier, RAMAN_01)
+
+    assert first == ["analysis_needs_path"]
+    assert second == ["analysis_missing_conditions"]
+    assert third == ["analysis_missing_conditions"]  # still the first cause in order
+    assert params_of(notifier, "analysis_missing_conditions") == {"fields": ["sample"]}
+
+
+def test_scan_replaces_confirmation_when_its_fields_change(
+    app_ctx: AppContext, notifier: NotificationService
+) -> None:
+    analyzer = MeasurementAnalyzer(app_ctx, launcher=good_launcher())
+    edit_note(app_ctx, RAMAN_01, "peak_position:", "peak_position: 2600")
+    scan(analyzer)
+    edit_note(app_ctx, RAMAN_01, "peak_width:", "peak_width: 30")
+    scan(analyzer)
+
+    assert open_count_of(notifier, "analysis_overwrite", RAMAN_01) == 1
+    assert params_of(notifier, "analysis_overwrite") == {
+        "fields": ["peak_position", "peak_width"]
+    }
+
+
+@pytest.mark.parametrize("change", ["processed", "deleted"])
+def test_scan_resolves_confirmation_of_note_that_left_the_pending_list(
+    app_ctx: AppContext, notifier: NotificationService, change: str
+) -> None:
+    analyzer = MeasurementAnalyzer(app_ctx, launcher=good_launcher())
+    edit_note(app_ctx, RAMAN_01, RAW_LINE, "raw_path:")
+    scan(analyzer)
+    raised = open_types_of(notifier, RAMAN_01)
+
+    if change == "processed":
+        edit_note(app_ctx, RAMAN_01, 'status: "raw"', 'status: "processed"')
+    else:
+        vault_file(app_ctx, RAMAN_01).unlink()
+    scan(analyzer)
+
+    assert raised == ["analysis_needs_path"]
+    assert open_types_of(notifier, RAMAN_01) == []
+
+
+def test_dismissed_needs_path_stays_silent_across_body_edits(
+    app_ctx: AppContext, notifier: NotificationService
+) -> None:
+    analyzer = MeasurementAnalyzer(app_ctx, launcher=good_launcher())
+    edit_note(app_ctx, RAMAN_01, RAW_LINE, "raw_path:")
+    scan(analyzer)
+    raised = [item for item in notifier.list() if item.path == RAMAN_01]
+    notifier.dismiss(raised[0].id)
+
+    edit_note(app_ctx, RAMAN_01, MEMO, f"{MEMO}\n\n- still no path")
+    scan(analyzer)
+
+    assert len(raised) == 1
+    assert open_types_of(notifier, RAMAN_01) == []
+
+
+def test_target_paths_ignores_tree_limit(
+    app_ctx: AppContext, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    indexer = app_ctx.indexer
+    assert indexer is not None
+    original = indexer.tree
+
+    def tree_with_default_limit_one(
+        *, kinds: tuple[str, ...] = ("md",), limit: int = 1
+    ) -> object:
+        return original(kinds=kinds, limit=limit)
+
+    monkeypatch.setattr(indexer, "tree", tree_with_default_limit_one)
+    analyzer = MeasurementAnalyzer(app_ctx)
+
+    found = analyzer.target_paths()
+
+    assert {RAMAN_01, RAMAN_02, RAMAN_DONE} <= set(found)
 
 
 def test_scan_defers_note_changed_in_the_last_seconds(

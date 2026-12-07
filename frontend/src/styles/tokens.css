@@ -1,0 +1,93 @@
+/* Design tokens (06 2.5). Components never write colour values: they use the
+   Tailwind names below (bg-surface, text-muted, border-border, ...), which
+   resolve to these variables at the point of use and so follow .dark. */
+
+:root {
+  --surface: #ffffff;
+  --surface-alt: #f5f5f6;
+  --fg: #1d1d20;
+  --muted: #6a6a73;
+  --border: #e2e2e6;
+  --accent: #2f5bd3;
+  --accent-fg: #ffffff;
+  --critical: #c0352b;
+  --warning: #a35f00;
+  --success: #2c7a3f;
+  --mark: #fdf1a8;
+  /* JSON Canvas preset colours: 1 red, 2 orange, 3 yellow, 4 green, 5 cyan, 6 purple. */
+  --canvas-color-1: #d64545;
+  --canvas-color-2: #d9822b;
+  --canvas-color-3: #c9a227;
+  --canvas-color-4: #3f9a4f;
+  --canvas-color-5: #2a9aa8;
+  --canvas-color-6: #8457c7;
+  color-scheme: light;
+}
+
+.dark {
+  --surface: #17171a;
+  --surface-alt: #202024;
+  --fg: #e9e9ec;
+  --muted: #9a9aa4;
+  --border: #33333a;
+  --accent: #7c9ef0;
+  --accent-fg: #101014;
+  --critical: #f0766c;
+  --warning: #e0a458;
+  --success: #74c387;
+  --mark: #5a4b13;
+  --canvas-color-1: #ec6b6b;
+  --canvas-color-2: #eb9a50;
+  --canvas-color-3: #dcc057;
+  --canvas-color-4: #66bb75;
+  --canvas-color-5: #55bccb;
+  --canvas-color-6: #a786e0;
+  color-scheme: dark;
+}
+
+@theme inline {
+  --color-surface: var(--surface);
+  --color-surface-alt: var(--surface-alt);
+  --color-fg: var(--fg);
+  --color-muted: var(--muted);
+  --color-border: var(--border);
+  --color-accent: var(--accent);
+  --color-accent-fg: var(--accent-fg);
+  --color-critical: var(--critical);
+  --color-warning: var(--warning);
+  --color-success: var(--success);
+  --color-mark: var(--mark);
+  --color-canvas-1: var(--canvas-color-1);
+  --color-canvas-2: var(--canvas-color-2);
+  --color-canvas-3: var(--canvas-color-3);
+  --color-canvas-4: var(--canvas-color-4);
+  --color-canvas-5: var(--canvas-color-5);
+  --color-canvas-6: var(--canvas-color-6);
+}
+
+@layer components {
+  /* pele reads --pele-* from the diagram's ancestors; bridge them once so a
+     theme switch recolours diagrams without re-rendering (06 2.5). --pele-bg
+     paints behind edge labels and must equal the block's background. */
+  .mermaid-block {
+    background: var(--surface);
+    max-height: 80vh;
+    overflow: auto;
+    --pele-bg: var(--surface);
+    --pele-fg: var(--fg);
+    --pele-muted: var(--muted);
+    --pele-line: var(--fg);
+    --pele-surface: var(--surface-alt);
+    --pele-surface-alt: var(--surface);
+    --pele-border: var(--border);
+    --pele-accent: var(--accent);
+    --pele-critical: var(--critical);
+    --pele-error: var(--critical);
+    --pele-font: inherit;
+  }
+
+  .mermaid-block .pele-host a {
+    font-weight: inherit;
+    text-decoration: none;
+  }
+}

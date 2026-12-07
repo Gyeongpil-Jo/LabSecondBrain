@@ -7,8 +7,10 @@ the real knap CLI and written through ``VaultWriter`` into a seeded vault.
 
 from __future__ import annotations
 
+import shutil
 import subprocess
 import sys
+import unicodedata
 from collections.abc import Iterator, Mapping
 from dataclasses import replace
 from datetime import timedelta
@@ -16,7 +18,7 @@ from pathlib import Path
 
 import pytest
 
-from backend.app_context import AppContext
+from backend.app_context import DEFUDDLE_PACKAGE_DIR, NODE_EXECUTABLE, AppContext
 from backend.core.guardrails import GuardrailViolationError
 from backend.core.note_creation import InvalidNameError, NamePatternMismatchError
 from backend.core.note_file import parse_note
@@ -26,6 +28,12 @@ from backend.core.vault_writer import NameConflictError
 from backend.tests.conftest import FrozenClock
 from backend.tests.test_safe_fetch import Route, StubServer
 from backend.workers.web_clipper import (
+    MAX_AUTHOR_CHARS,
+    MAX_AUTHORS,
+    MAX_DESCRIPTION_CHARS,
+    MAX_DOI_CHARS,
+    MAX_SITE_CHARS,
+    MAX_TITLE_CHARS,
     WEB_CLIPPER,
     BridgePage,
     ClipBridge,
@@ -294,6 +302,76 @@ def test_normalise_counts_inline_and_display_math() -> None:
     assert _normalise(_page(content_markdown=markdown)).math_count == 3
 
 
+HOSTILE_CHARS = "\x00\x07\x1b\x7f\x9b  \u0085\r\n\t"
+"""Control characters and every kind of line break a page could carry."""
+LONG_TEXT = "graphene raman peak " * 2250
+
+
+def _has_no_break_or_control(text: str) -> bool:
+    """No line break, no control character (tab included), no lone surrogate."""
+    return not any(
+        unicodedata.category(char) in ("Cc", "Cs", "Zl", "Zp") for char in text
+    )
+
+
+def _is_clean_line(text: str) -> bool:
+    return text == text.strip() and _has_no_break_or_control(text)
+
+
+def test_normalise_page_metadata_capped_and_single_line() -> None:
+    tags = (
+        _meta("citation_author", f"Kim,{HOSTILE_CHARS} Minsu"),
+        _meta("citation_author", "Lee, " + LONG_TEXT),
+        _meta("citation_journal_title", f"Journal{HOSTILE_CHARS}{LONG_TEXT}"),
+    )
+    page = _page(
+        title=f"Ions{HOSTILE_CHARS}Junctions {LONG_TEXT}",
+        site=f"Lab{HOSTILE_CHARS}{LONG_TEXT}",
+        description=f"{HOSTILE_CHARS}About{HOSTILE_CHARS}{LONG_TEXT}",
+        meta_tags=tags,
+    )
+
+    result = _normalise(page)
+
+    assert result.title.startswith("Ions Junctions graphene")
+    assert result.title.endswith("…") and len(result.title) <= MAX_TITLE_CHARS
+    assert result.site.startswith("Lab graphene") and len(result.site) <= MAX_SITE_CHARS
+    assert result.venue.startswith("Journal graphene")
+    assert len(result.venue) <= MAX_SITE_CHARS
+    assert result.description.startswith("About graphene")
+    assert len(result.description) <= MAX_DESCRIPTION_CHARS
+    assert result.authors[0] == "Minsu Kim"
+    assert len(result.authors[1]) <= MAX_AUTHOR_CHARS
+    texts = [result.title, result.site, result.venue, result.description]
+    assert all(_is_clean_line(text) for text in [*texts, *result.authors])
+
+
+def test_normalise_author_list_capped() -> None:
+    names = ", ".join(f"Author {number}" for number in range(MAX_AUTHORS + 20))
+    result = _normalise(_page(author=names))
+    assert len(result.authors) == MAX_AUTHORS
+    assert result.authors[-1] == f"Author {MAX_AUTHORS - 1}"
+
+
+def test_normalise_identifiers_lose_control_characters() -> None:
+    tags = (
+        _meta("citation_doi", "10.1234/ab\x07c"),
+        _meta("citation_arxiv_id", "2401.\x0012345"),
+    )
+    result = _normalise(_page(meta_tags=tags))
+    assert (result.doi, result.arxiv_id) == ("10.1234/abc", "2401.12345")
+
+
+def test_normalise_overlong_doi_dropped() -> None:
+    tags = (_meta("citation_doi", "10.1234/" + "x" * MAX_DOI_CHARS),)
+    assert _normalise(_page(meta_tags=tags)).doi is None
+
+
+def test_normalise_malformed_pdf_url_dropped() -> None:
+    tags = (_meta("citation_pdf_url", "http://[evil/paper.pdf"),)
+    assert _normalise(_page(meta_tags=tags)).pdf_url is None
+
+
 def test_normalise_warnings_for_missing_fields() -> None:
     result = _normalise(_page(word_count=40))
     assert result.warnings == ["no_authors", "no_date", "no_doi", "short_content"]
@@ -396,6 +474,51 @@ def test_bridge_missing_executable_returns_bridge_unavailable(tmp_path: Path) ->
     with pytest.raises(ClipError) as caught:
         bridge.parse(PAGE)
     assert caught.value.code == "bridge_unavailable"
+
+
+UNICODE_LINE_BREAKS = "\u2028\u2029\u0085"
+"""Line breaks for ``str.splitlines`` but not for the bridge's one-line JSON."""
+
+UNESCAPED_SEPARATOR_PAYLOAD = (
+    "import json, sys\n"
+    "payload = {'ok': True, 'url': 'https://example.org/', 'title': 'T\\u2029x',\n"
+    "    'author': '', 'published': '', 'description': 'd\\u0085e', 'site': '',\n"
+    "    'domain': 'example.org', 'language': 'en', 'wordCount': 3,\n"
+    "    'contentMarkdown': 'a\\u2028b\\u2029c\\u0085d',\n"
+    "    'metaTags': [{'name': 'x', 'property': '', 'content': 'p\\u2028q'}]}\n"
+    "text = json.dumps(payload, ensure_ascii=False) + '\\n'\n"
+    "sys.stdout.buffer.write(text.encode('utf-8'))\n"
+)
+
+
+def test_bridge_output_with_unicode_line_breaks_parses() -> None:
+    page = _script_bridge(UNESCAPED_SEPARATOR_PAYLOAD).parse(PAGE)
+
+    assert page.content_markdown == "a\u2028b\u2029c\u0085d"
+    assert page.title == "T\u2029x"
+    assert page.meta_tags[0].content == "p\u2028q"
+
+
+def _node_tools_installed() -> bool:
+    return shutil.which(NODE_EXECUTABLE) is not None and DEFUDDLE_PACKAGE_DIR.is_dir()
+
+
+@pytest.mark.skipif(not _node_tools_installed(), reason="node tools not installed")
+def test_bridge_line_separator_in_text_still_parses() -> None:
+    html = article_html(paragraph=f"Line\u2028separated {FILLER} next\u0085line")
+    html = html.replace(
+        "Critical current of graphene junctions.",
+        "Critical\u0085current\u2028of graphene\u2029junctions.",
+    )
+    page = FetchedPage("https://example.org/a", HTML_TYPE, html.encode("utf-8"), ())
+
+    parsed = ClipBridge().parse(page)
+
+    descriptions = [
+        tag.content for tag in parsed.meta_tags if tag.name == "description"
+    ]
+    assert "\u2028" in parsed.content_markdown
+    assert descriptions == ["Critical\u0085current\u2028of graphene\u2029junctions."]
 
 
 # --- preview (7.5 step 1) -------------------------------------------------------------
@@ -715,6 +838,71 @@ def test_save_inbox_unsafe_name_returns_invalid_name(
     request = ClipSaveRequest(target="inbox", overrides=ClipOverrides(name="../x"))
     with pytest.raises(InvalidNameError):
         clipper.save(preview.clip_id, request)
+
+
+class FixedBridge:
+    """Answers every page with the same parse result."""
+
+    def __init__(self, page: BridgePage) -> None:
+        self._page = page
+
+    def parse(self, page: FetchedPage) -> BridgePage:
+        return self._page
+
+
+def _frontmatter_lines(text: str) -> list[str]:
+    return text.split("---\n", 2)[1].splitlines()
+
+
+def test_save_inbox_hostile_page_metadata_written_capped_on_one_line(
+    app_ctx: AppContext, vault: Path
+) -> None:
+    url = "https://pages.example.org/hostile"
+    hostile = _page(
+        title=f"Ions{HOSTILE_CHARS}{LONG_TEXT}",
+        site=f"Lab{HOSTILE_CHARS}{LONG_TEXT}",
+        author=f"Minsu{HOSTILE_CHARS}Kim, {LONG_TEXT}",
+        description=f"About{HOSTILE_CHARS}{LONG_TEXT}",
+    )
+    clipper = WebClipper(
+        registry=app_ctx.registry,
+        knap=app_ctx.knap,
+        writer_source=lambda: app_ctx.writer,
+        fetcher=FakeFetcher({url: b"<html></html>"}),
+        bridge=FixedBridge(hostile),  # type: ignore[arg-type]
+    )
+    preview = clipper.preview(url)
+
+    saved = clipper.save(preview.clip_id, ClipSaveRequest(target="inbox"))
+
+    text = (vault / saved.path).read_text(encoding="utf-8")
+    lines = _frontmatter_lines(text)
+    assert all(_has_no_break_or_control(line) for line in lines)
+    title_line = next(line for line in lines if line.startswith("title: "))
+    assert len(title_line) <= len('title: ""') + MAX_TITLE_CHARS
+    values = _values(vault / saved.path)
+    assert str(values["title"]).startswith("Ions graphene")
+    assert len(str(values["site"])) <= MAX_SITE_CHARS
+    authors = values["authors"]
+    assert isinstance(authors, list) and authors[0] == "Minsu Kim"
+    assert all(len(str(author)) <= MAX_AUTHOR_CHARS for author in authors)
+
+
+def test_preview_existing_note_with_malformed_url_counts_as_other_source(
+    vault: Path, clipper: WebClipper, stub: StubServer
+) -> None:
+    url = _article(stub, doi=None)
+    saved = clipper.save(clipper.preview(url).clip_id, _literature())
+    note = vault / saved.path
+    note.write_text(
+        note.read_text(encoding="utf-8").replace(f'url: "{url}"', 'url: "http://[x"'),
+        encoding="utf-8",
+    )
+    assert _values(note)["url"] == "http://[x"
+
+    again = clipper.preview(url)
+
+    assert (again.citekey, again.citekey_conflict) == (f"{ARTICLE_KEY}a", False)
 
 
 def test_clip_body_braces_are_not_rendered_again(

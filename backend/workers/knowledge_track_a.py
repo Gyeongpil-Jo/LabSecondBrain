@@ -17,7 +17,9 @@ time (03 5.2). One slide links a target at most once.
 
 from __future__ import annotations
 
+import bisect
 import re
+from collections import Counter
 from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass
 from typing import Final
@@ -45,6 +47,8 @@ TITLE_KEY: Final = "title"
 DOI_KEY: Final = "doi"
 CITEKEY_PREFIX: Final = "@"
 IMPORT_NAME_SUFFIX: Final = ".import"
+FOLDED_SEPARATOR: Final = " "
+"""What a line break between two non-blank lines normalises to."""
 
 NoteNameResolver = Callable[[str], str | None]
 """Maps a link target to the name of the one note it reaches, or ``None``."""
@@ -162,29 +166,61 @@ def _doi_links(
                 yield found[0].target_name, line
 
 
-def _title_start_line(lines: Sequence[str], key: str) -> str | None:
-    """The last line from which the remaining text still holds ``key``."""
-    start: str | None = None
-    for index, line in enumerate(lines):
-        rest = SLIDE_PARTS_SEPARATOR.join(lines[index:])
-        if key not in normalize_evidence(rest).casefold():
-            break
-        if line:
-            start = line
-    return start
+@dataclass(frozen=True)
+class _FoldedSlide:
+    """A slide's normalised, case-folded text and where each line starts in it.
+
+    ``text`` equals ``normalize_evidence(<lines joined by "\\n">).casefold()``,
+    built from each line normalised once. ``lines[i]`` starts at ``starts[i]``;
+    a line that normalises to nothing is left out.
+    """
+
+    text: str
+    starts: tuple[int, ...]
+    lines: tuple[str, ...]
+
+
+def _fold_slide(lines: Sequence[str]) -> _FoldedSlide:
+    parts: list[str] = []
+    starts: list[int] = []
+    kept: list[str] = []
+    position = 0
+    for line in lines:
+        part = normalize_evidence(line).casefold()
+        if not part:
+            continue
+        if parts:
+            position += len(FOLDED_SEPARATOR)
+        parts.append(part)
+        starts.append(position)
+        kept.append(line)
+        position += len(part)
+    return _FoldedSlide(FOLDED_SEPARATOR.join(parts), tuple(starts), tuple(kept))
+
+
+def _title_start_line(slide: _FoldedSlide, key: str) -> str | None:
+    """The last line from which the remaining text still holds ``key``.
+
+    That line is the one where the last occurrence of ``key`` starts, so one
+    ``rfind`` and a binary search over the line starts find it.
+    """
+    found = slide.text.rfind(key)
+    if found < 0:
+        return None
+    index = bisect.bisect_right(slide.starts, found) - 1
+    return slide.lines[index] if index >= 0 else None
 
 
 def _title_links(
     lines: Sequence[str], literature: Sequence[LiteratureEntry]
 ) -> Iterator[tuple[str, str]]:
-    slide_key = normalize_evidence(SLIDE_PARTS_SEPARATOR.join(lines)).casefold()
+    slide = _fold_slide(lines)
+    title_counts = Counter(entry.title_key for entry in literature)
     for entry in literature:
         key = entry.title_key
-        if len(key) < MIN_TITLE_CHARS or key not in slide_key:
+        if len(key) < MIN_TITLE_CHARS or title_counts[key] != 1:
             continue
-        if sum(1 for other in literature if other.title_key == key) != 1:
-            continue
-        line = _title_start_line(lines, key)
+        line = _title_start_line(slide, key)
         if line is not None:
             yield entry.target_name, line
 

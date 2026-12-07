@@ -30,7 +30,7 @@ import unicodedata
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Final
+from typing import Final, TypeVar
 
 import yaml
 from watchdog.events import FileSystemEvent, FileSystemEventHandler
@@ -39,7 +39,12 @@ from watchdog.observers.api import BaseObserver
 from watchdog.observers.polling import PollingObserver
 
 from backend.app_context import NOTIFICATIONS, AppContext, ServiceKey
-from backend.core.guardrails import GuardrailViolationError, WriteOrigin
+from backend.core.guardrails import (
+    GuardrailViolationError,
+    PathClass,
+    PolicyLoadError,
+    WriteOrigin,
+)
 from backend.core.knap_runner import (
     KnapError,
     KnapRunner,
@@ -68,7 +73,12 @@ from backend.core.profile_model import ProfileSnapshot
 from backend.core.profile_registry import ProfileRegistry
 from backend.core.vault_indexer import Indexer
 from backend.core.vault_state import StateLayout
-from backend.core.vault_writer import NameConflictError, VaultWriter, WriteBatch
+from backend.core.vault_writer import (
+    ALL_NOTES_LIMIT,
+    NameConflictError,
+    VaultWriter,
+    WriteBatch,
+)
 from backend.settings import Settings
 from backend.workers.jobs import (
     PRIORITY_HUMAN,
@@ -89,8 +99,10 @@ from backend.workers.ppt_assign import (
     project_of,
 )
 from backend.workers.ppt_deck import (
+    CODE_UNREADABLE,
     DeckError,
     SlideContent,
+    check_file_size,
     check_limits,
     content_hash,
     copy_with_hash,
@@ -146,13 +158,14 @@ GENERATED_EDITED_CODE: Final = "generated_file_edited"
 WRITES_SUSPENDED_CODE: Final = "writes_suspended"
 
 NOTIFY_FAILED: Final = "ppt_failed"
+SOURCE_PATH_PARAM: Final = "source_path"
 NOTIFY_RENDER_FAILED: Final = "ppt_render_failed"
 NOTIFY_WATCH_UNAVAILABLE: Final = "ppt_watch_unavailable"
 CODE_INCOMPLETE: Final = "incomplete_or_corrupt"
 CODE_SOURCE_CHANGED: Final = "source_changed"
 CODE_VAULT_NOT_READY: Final = "vault_not_ready"
 CODE_NO_ACTIVE_PROFILE: Final = "no_active_profile"
-CODE_NO_FOLDER: Final = "folder_role_missing"
+CODE_NO_FOLDER: Final = "role_folder_missing"
 CODE_WATCH_UNAVAILABLE: Final = "ppt_watch_unavailable"
 
 SEEN_CACHE_NAME: Final = "ppt_seen.json"
@@ -165,6 +178,8 @@ WATCH_MODE_POLL: Final = "poll"
 LINK_OPEN: Final = "[["
 LINK_CLOSE: Final = "]]"
 NOTE_EXT: Final = ".md"
+
+_Read = TypeVar("_Read")
 
 Submit = Callable[[Job], JobHandle]
 WriterSource = Callable[[], VaultWriter | None]
@@ -234,7 +249,7 @@ def imported_decks(indexer: Indexer) -> list[ImportedDeck]:
     """Every ``type: ppt_import`` note, wherever a person moved it."""
     paths = [
         item.path
-        for item in indexer.tree(kinds=("md",)).items
+        for item in indexer.tree(kinds=("md",), limit=ALL_NOTES_LIMIT).items
         if item.type == IMPORT_NOTE_TYPE
     ]
     found: list[ImportedDeck] = []
@@ -246,8 +261,38 @@ def imported_decks(indexer: Indexer) -> list[ImportedDeck]:
     return sorted(found, key=lambda deck: deck.path)
 
 
+def machine_placed(writer: VaultWriter, path: str) -> bool:
+    """``path`` lies where the watcher may write an import note (its class)."""
+    try:
+        return writer.policy.classify(path) is PathClass.PPT_IMPORT
+    except PolicyLoadError:
+        return False
+
+
 def _note_name(path: str) -> str:
     return path.rsplit(SEPARATOR, 1)[-1].removesuffix(NOTE_EXT)
+
+
+def _read_step(step: Callable[[Path], _Read], copy: Path, source_path: str) -> _Read:
+    """One step that reads the copied deck; any failure is a ``DeckError``.
+
+    A broken archive can raise far more than python-pptx and ``zipfile``
+    document, and every such failure must become a remembered ``ppt_failed``
+    (03 4.6), never an exception that is retried on every tick.
+    """
+    try:
+        return step(copy)
+    except DeckError:
+        raise
+    except Exception:
+        logger.exception("PPT deck %s could not be read", source_path)
+        raise DeckError(CODE_UNREADABLE) from None
+
+
+def _limited_content_hash(copy: Path) -> str:
+    """03 4.2 steps 3 and 4: the limits, then the content version."""
+    check_limits(copy)
+    return content_hash(copy)
 
 
 # --- job results ------------------------------------------------------------------
@@ -477,6 +522,7 @@ class PptWatcher(BaseWorker):
             (deck.path, deck.source_path not in present)
             for deck in imported_decks(indexer)
             if deck.source_missing != (deck.source_path not in present)
+            and machine_placed(writer, deck.path)
         ]
         if origin is not WriteOrigin.HUMAN_TRIGGERED:
             changes = [item for item in changes if not writer.is_held(item[0])]
@@ -552,7 +598,7 @@ class PptWatcher(BaseWorker):
         fingerprint = source_sha256 or f"{signature.size}:{signature.mtime_ns}"
         self._notify(
             NOTIFY_FAILED,
-            {"code": code, "source_path": deck.source_path},
+            {"code": code, SOURCE_PATH_PARAM: deck.source_path},
             f"{deck.source_path}\n{fingerprint}",
             action=NotificationAction(KIND_IMPORT, deck.source_path),
         )
@@ -596,6 +642,16 @@ class PptWatcher(BaseWorker):
             notifier.resolve(type, path)
         except Exception:
             logger.exception("notification %s could not be resolved", type)
+
+    def _resolve_failed(self, source_path: str) -> None:
+        """Close this deck's ``ppt_failed`` rows (pathless, keyed by source_path)."""
+        notifier = self._notifier_source()
+        if notifier is None:
+            return
+        try:
+            notifier.resolve_param(NOTIFY_FAILED, SOURCE_PATH_PARAM, source_path)
+        except Exception:
+            logger.exception("notification %s could not be resolved", NOTIFY_FAILED)
 
     # --- lifecycle: observer and gate thread ---------------------------------------
 
@@ -708,11 +764,27 @@ class _ImportRun:
     # --- steps 1 and 2 --------------------------------------------------------------
 
     def run(self) -> dict[str, object]:
+        """Step 1: refuse an oversize deck before copying it, then copy it."""
+        try:
+            check_file_size(self.deck.signature.size)
+        except DeckError as error:
+            return self.w._fail(self.deck, "", error.code)
         copy = self.job_dir / INPUT_DECK
-        source_sha256 = copy_with_hash(self.deck.path, copy)
-        after = deck_file(self.w._root, self.deck.source_path)
+        try:
+            source_sha256 = copy_with_hash(self.deck.path, copy)
+        except OSError:
+            logger.warning(
+                "PPT deck %s could not be copied", self.deck.source_path, exc_info=True
+            )
+            return self.w._fail(self.deck, "", CODE_UNREADABLE)
+        return self._import_copy(copy, source_sha256)
+
+    def _import_copy(self, copy: Path, source_sha256: str) -> dict[str, object]:
+        """Steps 1 (the copy race) to 10 on the copied deck."""
+        source_path = self.deck.source_path
+        after = deck_file(self.w._root, source_path)
         if after is None or after.signature != self.deck.signature:
-            self.w.gate.poke(self.deck.source_path, self.origin)
+            self.w.gate.poke(source_path, self.origin)
             return import_result(OUTCOME_UNCHANGED, error_code=CODE_SOURCE_CHANGED)
         existing = self._existing()
         if existing is not None:
@@ -720,8 +792,7 @@ class _ImportRun:
             if early is not None:
                 return early
         try:
-            check_limits(copy)
-            content = content_hash(copy)
+            content = _read_step(_limited_content_hash, copy, source_path)
         except DeckError as error:
             return self.w._fail(self.deck, source_sha256, error.code)
         if existing is not None and existing.content_hash == content:
@@ -733,7 +804,7 @@ class _ImportRun:
                     slides_rendered=existing.slides_rendered,
                 )
         try:
-            slides = extract_slides(copy)
+            slides = _read_step(extract_slides, copy, source_path)
         except DeckError as error:
             return self.w._fail(self.deck, source_sha256, error.code)
         render = self.w.renderer.render(self.job_dir, len(slides))
@@ -741,11 +812,17 @@ class _ImportRun:
         return self._write(prepared, existing)
 
     def _existing(self) -> ImportedDeck | None:
+        """The deck's note; a note the watcher may write wins over a copy."""
         source_path = self.deck.source_path
-        for deck in imported_decks(self.indexer):
-            if deck.source_path == source_path:
-                return deck
-        return None
+        matches = [
+            deck
+            for deck in imported_decks(self.indexer)
+            if deck.source_path == source_path
+        ]
+        return min(matches, key=self._placement_rank, default=None)
+
+    def _placement_rank(self, deck: ImportedDeck) -> tuple[bool, str]:
+        return (not machine_placed(self.writer, deck.path), deck.path)
 
     def _should_rerender(self, existing: ImportedDeck) -> bool:
         return not existing.slides_rendered and self.w.renderer.available
@@ -802,7 +879,7 @@ class _ImportRun:
         ]
         wanted = {entity for entity, _ in entities}
         names: dict[str, list[tuple[str, str]]] = {}
-        for item in indexer.tree(kinds=("md",)).items:
+        for item in indexer.tree(kinds=("md",), limit=ALL_NOTES_LIMIT).items:
             if item.type in wanted:
                 names.setdefault(item.type, []).append((item.name, item.path))
 
@@ -874,9 +951,9 @@ class _ImportRun:
         path, deck, project, target = self._placement(prepared, existing)
         note = self._note(prepared, deck, project, target)
         text = self._rendered_text(note)
-        written, blocked = self._write_batch(note, path, text, prepared)
+        written, refusal = self._write_batch(note, path, text, prepared)
         render = prepared.render
-        if blocked:
+        if refusal == GENERATED_EDITED_CODE:
             self.w._remember(
                 self.deck, prepared.source_sha256, prepared.content_hash, OUTCOME_FAILED
             )
@@ -886,6 +963,8 @@ class _ImportRun:
                 slides_rendered=render.rendered,
                 error_code=GENERATED_EDITED_CODE,
             )
+        if refusal is not None:
+            return self.w._fail(self.deck, prepared.source_sha256, refusal)
         self._after_write(prepared, existing, path, written)
         return import_result(
             OUTCOME_IMPORTED if written else OUTCOME_UNCHANGED,
@@ -896,32 +975,34 @@ class _ImportRun:
 
     def _write_batch(
         self, note: ImportNote, path: str, text: str, prepared: _Prepared
-    ) -> tuple[bool, bool]:
+    ) -> tuple[bool, str | None]:
         """PNGs first, then the note, in one batch (03 4.2 step 9).
 
-        Returns ``(note changed, overwrite blocked)``. A blocked overwrite keeps
-        the person's note; the writer stores the new text as pending and raises
-        ``generated_blocked`` (02 chapter 4). The PNGs are written regardless.
+        Returns ``(note changed, refusal code)``. A blocked overwrite
+        (``generated_file_edited``) keeps the person's note; the writer stores
+        the new text as pending and raises ``generated_blocked`` (02 chapter 4).
+        Any other refusal but ``writes_suspended`` becomes the deck's failure.
         """
         writer = self.writer
         action = IMPORT_ACTION.format(deck=note.deck_name)
         with writer.batch(self.origin, ORIGIN_DETAIL, action) as batch:
-            self._write_images(batch, note, prepared.render.images)
             try:
+                self._write_images(batch, note, prepared.render.images)
                 result = batch.write_generated(path, text)
             except GuardrailViolationError as error:
-                if error.code != GENERATED_EDITED_CODE:
+                if error.code == WRITES_SUSPENDED_CODE:
                     raise
-                changed, blocked = False, True
+                logger.info("import note %s refused: %s", path, error.code)
+                changed, refusal = False, error.code
             except NameConflictError:
                 raise JobFailedError(
                     "name_conflict", "The note name is taken."
                 ) from None
             else:
-                changed, blocked = result.changed, False
+                changed, refusal = result.changed, None
         if batch.changed:
             self.batch_ids.append(batch.id)
-        return changed, blocked
+        return changed, refusal
 
     def _write_images(
         self, batch: WriteBatch, note: ImportNote, images: Sequence[bytes]
@@ -945,11 +1026,12 @@ class _ImportRun:
         self.w._remember(
             self.deck, prepared.source_sha256, prepared.content_hash, outcome
         )
+        self.w._resolve_failed(prepared.deck.source_path)
         render = prepared.render
         if render.failed:
             self.w._notify(
                 NOTIFY_RENDER_FAILED,
-                {"code": render.error, "source_path": prepared.deck.source_path},
+                {"code": render.error, SOURCE_PATH_PARAM: prepared.deck.source_path},
                 prepared.content_hash,
                 path=path,
                 action=NotificationAction(KIND_IMPORT, prepared.deck.source_path),
@@ -1041,4 +1123,5 @@ __all__ = [
     "import_result",
     "imported_decks",
     "install",
+    "machine_placed",
 ]

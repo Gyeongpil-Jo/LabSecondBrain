@@ -167,6 +167,56 @@ def test_clip_preview_bad_url_returns_422_bad_input(
 
 @pytest.mark.parametrize(
     "url",
+    ["http://[::1", "http://[evil/", "http://exa..mple.org/"],
+)
+def test_preview_malformed_url_returns_bad_input(
+    client: ApiTestClient, url: str
+) -> None:
+    response = client.post("/api/clip/preview", json={"url": url})
+    assert (response.status_code, _code(response)) == (422, "bad_input")
+
+
+def test_preview_url_with_lone_surrogate_returns_bad_input(
+    client: ApiTestClient,
+) -> None:
+    response = client.post(
+        "/api/clip/preview",
+        content=b'{"url": "http://a.example/\\ud800"}',
+        headers={"Content-Type": "application/json"},
+    )
+    assert (response.status_code, _code(response)) == (422, "bad_input")
+
+
+def test_preview_malformed_redirect_location_returns_502_fetch_failed(
+    client: ApiTestClient, stub: StubServer
+) -> None:
+    url = stub.add(
+        "/moved", Route(status=302, headers=(("Location", "http://[evil/"),))
+    )
+    response = client.post("/api/clip/preview", json={"url": url})
+    assert (response.status_code, _code(response)) == (502, "fetch_failed")
+
+
+def test_preview_page_with_line_separator_returns_200(
+    client: ApiTestClient, stub: StubServer
+) -> None:
+    html = article_html(paragraph="Line separated text and a next\u0085line")
+    html = html.replace(
+        "Critical current of graphene junctions.",
+        "Critical current of graphene\u0085junctions.",
+    )
+    url = stub.add("/separators", Route(body=html.encode("utf-8")))
+
+    result = _preview(client, url)["result"]
+
+    assert isinstance(result, dict)
+    assert result["title"] == ARTICLE_TITLE
+    assert " " in str(result["markdown"])
+    assert result["description"] == "Critical current of graphene junctions."
+
+
+@pytest.mark.parametrize(
+    "url",
     ["http://169.254.169.254/latest/", "http://10.0.0.1/", "http://localhost/"],
 )
 def test_clip_preview_private_address_returns_422_blocked_address(

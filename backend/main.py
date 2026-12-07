@@ -7,9 +7,11 @@ added by ``route_installers`` (``/mcp`` in Step 3), then the frontend fallback.
 The lifespan, in order:
 
 1. takes the Claude key out of ``os.environ`` and masks key-shaped log text;
-2. ``build_context()`` (vault state, seeding or adoption check, services);
-3. ``service_installers`` register Step 3 services in ``ctx.services``, and
-   notification confirms are connected to the job queue (03 8.2);
+2. ``build_context()`` (vault state, seeding or adoption check, services), then
+   logs the ``capabilities knap=… clip_bridge=… ppt_render=…`` line (03 1.4);
+3. ``service_installers`` register Step 3 services in ``ctx.services``,
+   notification confirms are connected to the job queue (03 8.2) and every
+   invalid profile gets its ``profile_invalid`` notification (01 1.2);
 4. starts the index build and watcher and arms the ``[human]`` idle timer;
 5. once the index is ready, starts registered lifecycle services in order.
 
@@ -322,6 +324,7 @@ def _lifespan(
         ctx = await run_in_threadpool(
             lambda: build_context(settings, api_key=api_key, tool_probe=tool_probe)
         )
+        logger.info("%s", ctx.tools.log_line())
         runner = _ServiceRunner(ctx)
         tasks: list[asyncio.Task[None]] = []
         try:
@@ -330,6 +333,7 @@ def _lifespan(
             for install in service_installers:
                 install(ctx)
             connect_confirms_to_jobs(ctx)
+            await run_in_threadpool(ctx.report_profile_problems)
             ctx.start_index()
             ctx.arm_human_commit_timer()
             tasks.append(

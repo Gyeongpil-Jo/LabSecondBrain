@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import hashlib
 import logging
 import re
-from typing import get_args
+import sys
+from typing import TYPE_CHECKING, get_args
 
 import pytest
 from fastapi import FastAPI
@@ -45,6 +47,10 @@ from backend.core.vault_writer import (
     VaultWriteError,
     WriteConflictError,
 )
+from backend.tests.conftest import ApiTestClient
+
+if TYPE_CHECKING:
+    import httpx2 as httpx
 
 REQUEST_ID = re.compile(r"[0-9a-f]{16}")
 HOST_SECRET_PATH = "/Users/someone/private/vault"
@@ -257,6 +263,10 @@ def _build_app() -> FastAPI:
     @app.get("/api/crash")
     def crash() -> None:
         _raise(RuntimeError(f"boom in {HOST_SECRET_PATH}"))
+
+    @app.post("/api/deep")
+    def deep(item: dict[str, object]) -> None:
+        _raise(RecursionError("maximum recursion depth exceeded"))
 
     return app
 
@@ -523,3 +533,76 @@ def test_index_not_ready_from_core_maps_to_503_with_retry_after() -> None:
     assert error is not None
     assert (error.status, error.code, error.details) == (503, "index_not_ready", None)
     assert error.headers["Retry-After"] == "2"
+
+
+# --- deeply nested JSON bodies -------------------------------------------------------
+
+PARSE_DEPTH = 100_000
+"""Deep enough that ``json.loads`` itself raises ``RecursionError``."""
+ROUTE_DEPTH = sys.getrecursionlimit() - 200
+"""Parses, but recursive route code (copying, comparing) runs out of stack."""
+DEEP_BODY_TYPE = "json_too_deep"
+CANVAS = "90_Dashboards/Device lineage.canvas"
+
+
+def _nested(depth: int) -> str:
+    return "[" * depth + "]" * depth
+
+
+def _assert_deep_body_refused(response: httpx.Response) -> None:
+    body = response.json()
+    assert response.status_code == 422, body
+    error = _assert_envelope(body, "validation_error")
+    details = error["details"]
+    assert isinstance(details, dict)
+    assert [item["type"] for item in details["errors"]] == [DEEP_BODY_TYPE]
+
+
+def test_deeply_nested_json_body_is_validation_error(client: TestClient) -> None:
+    response = client.post(
+        "/api/items",
+        content=_nested(PARSE_DEPTH).encode(),
+        headers={"content-type": "application/json"},
+    )
+
+    _assert_deep_body_refused(response)
+
+
+def test_recursion_error_in_route_is_validation_error(
+    client: TestClient, caplog: pytest.LogCaptureFixture
+) -> None:
+    with caplog.at_level(logging.ERROR, logger="backend.api.errors"):
+        response = client.post("/api/deep", json={"a": 1})
+
+    _assert_deep_body_refused(response)
+    assert "maximum recursion" not in response.text
+    assert not [r for r in caplog.records if r.levelno >= logging.ERROR]
+
+
+def test_api_error_from_recursion_error_is_validation_error() -> None:
+    error = api_error_from_exception(RecursionError())
+
+    assert error is not None
+    assert (error.status, error.code) == (422, "validation_error")
+
+
+@pytest.mark.parametrize("depth", [ROUTE_DEPTH, PARSE_DEPTH])
+def test_put_canvas_deeply_nested_body_is_validation_error(
+    api_client: ApiTestClient, depth: int
+) -> None:
+    path = api_client.ctx.settings.vault_path / CANVAS
+    before = path.read_bytes()
+    body = '{"document": {"nodes": [], "edges": [], "deep": ' + _nested(depth) + "}}"
+
+    response = api_client.put(
+        "/api/canvas/file",
+        params={"path": CANVAS},
+        content=body.encode(),
+        headers={
+            "content-type": "application/json",
+            "If-Match": f'"{hashlib.sha256(before).hexdigest()}"',
+        },
+    )
+
+    _assert_deep_body_refused(response)
+    assert path.read_bytes() == before

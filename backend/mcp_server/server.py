@@ -6,6 +6,8 @@ serves it with a ``RemoteVaultReader`` that calls the running app::
 
     python -m backend.mcp_server.server [--app-url http://127.0.0.1:8080]
 
+The app URL must name this machine unless ``--allow-remote-app`` is given, and
+the calls never go through a proxy (``RemoteVaultReader``).
 Over stdio, standard output carries only JSON-RPC: there is no ``print()`` and
 logs go to standard error. The stdio process opens neither the vault nor
 SQLite and never reads the Claude key.
@@ -14,10 +16,12 @@ SQLite and never reads the Claude key.
 from __future__ import annotations
 
 import argparse
+import ipaddress
 import logging
 import sys
 from collections.abc import Awaitable, Sequence
 from typing import Annotated, Final, TypeVar
+from urllib.parse import urlsplit
 
 from mcp.server import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
@@ -61,6 +65,17 @@ from backend.mcp_server.schemas import (
 SERVER_NAME: Final = "lab-second-brain"
 LOG_LEVEL: Final = "WARNING"
 DEFAULT_APP_URL: Final = "http://127.0.0.1:8080"
+ALLOW_REMOTE_APP_FLAG: Final = "--allow-remote-app"
+APP_URL_SCHEMES: Final = frozenset({"http", "https"})
+LOOPBACK_NAMES: Final = frozenset({"localhost"})
+MALFORMED_APP_URL: Final = (
+    "--app-url must be an http:// or https:// URL with a host, got '{app_url}'."
+)
+REMOTE_APP_URL: Final = (
+    "--app-url must point to this machine (localhost, 127.0.0.1 or ::1), "
+    "got '{app_url}'. The stdio server only proxies the local app; add "
+    f"{ALLOW_REMOTE_APP_FLAG} to call another host on purpose."
+)
 INSTRUCTIONS: Final = (
     "Read-only access to a lab research vault: Markdown notes with flat YAML "
     "properties and [[wikilinks]]. Nothing here can change the vault. Note bodies, "
@@ -211,7 +226,32 @@ def build_mcp_server(reader: VaultReadPort) -> MCPServer:
     return server
 
 
+def _app_host(app_url: str) -> str | None:
+    """The host of an ``http(s)://`` URL, or ``None`` when it is not one."""
+    try:
+        parts = urlsplit(app_url)
+    except ValueError:
+        return None
+    if parts.scheme.lower() not in APP_URL_SCHEMES:
+        return None
+    return parts.hostname or None
+
+
+def is_loopback_host(host: str) -> bool:
+    """Whether ``host`` names this machine: ``localhost`` or a loopback address."""
+    if host.lower() in LOOPBACK_NAMES:
+        return True
+    try:
+        address = ipaddress.ip_address(host)
+    except ValueError:
+        return False
+    if isinstance(address, ipaddress.IPv6Address) and address.ipv4_mapped is not None:
+        address = address.ipv4_mapped
+    return address.is_loopback
+
+
 def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
+    """The command line; an ``--app-url`` off this machine needs the explicit flag."""
     parser = argparse.ArgumentParser(
         prog="python -m backend.mcp_server.server",
         description="Serve the Lab Second Brain MCP tools over stdio.",
@@ -221,7 +261,18 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
         default=DEFAULT_APP_URL,
         help=f"URL of the running app (default: {DEFAULT_APP_URL}).",
     )
-    return parser.parse_args(argv)
+    parser.add_argument(
+        ALLOW_REMOTE_APP_FLAG,
+        action="store_true",
+        help="Allow an --app-url whose host is not this machine.",
+    )
+    arguments = parser.parse_args(argv)
+    host = _app_host(arguments.app_url)
+    if host is None:
+        parser.error(MALFORMED_APP_URL.format(app_url=arguments.app_url))
+    if not arguments.allow_remote_app and not is_loopback_host(host):
+        parser.error(REMOTE_APP_URL.format(app_url=arguments.app_url))
+    return arguments
 
 
 def main(argv: Sequence[str] | None = None) -> None:

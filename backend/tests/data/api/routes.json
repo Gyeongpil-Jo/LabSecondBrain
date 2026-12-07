@@ -1,0 +1,354 @@
+[
+  {
+    "method": "GET",
+    "path": "/api/approvals"
+  },
+  {
+    "method": "POST",
+    "path": "/api/approvals/decide"
+  },
+  {
+    "method": "GET",
+    "path": "/api/approvals/detail"
+  },
+  {
+    "method": "POST",
+    "path": "/api/approvals/suggest"
+  },
+  {
+    "method": "POST",
+    "path": "/api/approvals/unlink"
+  },
+  {
+    "method": "POST",
+    "path": "/api/assistant/ask"
+  },
+  {
+    "method": "GET",
+    "path": "/api/assistant/conversations"
+  },
+  {
+    "method": "DELETE",
+    "path": "/api/assistant/conversations/{conversation_id}"
+  },
+  {
+    "method": "GET",
+    "path": "/api/assistant/conversations/{conversation_id}"
+  },
+  {
+    "method": "GET",
+    "path": "/api/assistant/status"
+  },
+  {
+    "method": "GET",
+    "path": "/api/attachments/by-name"
+  },
+  {
+    "method": "HEAD",
+    "path": "/api/attachments/by-name"
+  },
+  {
+    "method": "GET",
+    "path": "/api/attachments/file"
+  },
+  {
+    "method": "HEAD",
+    "path": "/api/attachments/file"
+  },
+  {
+    "method": "GET",
+    "path": "/api/attachments/slides/{content_hash}/{n}"
+  },
+  {
+    "method": "HEAD",
+    "path": "/api/attachments/slides/{content_hash}/{n}"
+  },
+  {
+    "method": "GET",
+    "path": "/api/audit/reports"
+  },
+  {
+    "method": "POST",
+    "path": "/api/audit/run"
+  },
+  {
+    "method": "GET",
+    "path": "/api/audit/summary"
+  },
+  {
+    "method": "GET",
+    "path": "/api/canvas"
+  },
+  {
+    "method": "POST",
+    "path": "/api/canvas"
+  },
+  {
+    "method": "POST",
+    "path": "/api/canvas/export-lineage"
+  },
+  {
+    "method": "GET",
+    "path": "/api/canvas/file"
+  },
+  {
+    "method": "PUT",
+    "path": "/api/canvas/file"
+  },
+  {
+    "method": "GET",
+    "path": "/api/capabilities"
+  },
+  {
+    "method": "POST",
+    "path": "/api/clip/preview"
+  },
+  {
+    "method": "POST",
+    "path": "/api/clip/save"
+  },
+  {
+    "method": "POST",
+    "path": "/api/git/rollback"
+  },
+  {
+    "method": "GET",
+    "path": "/api/git/rollback/preview"
+  },
+  {
+    "method": "GET",
+    "path": "/api/git/snapshots"
+  },
+  {
+    "method": "GET",
+    "path": "/api/git/snapshots/{sha}/diff"
+  },
+  {
+    "method": "GET",
+    "path": "/api/git/snapshots/{sha}/files"
+  },
+  {
+    "method": "GET",
+    "path": "/api/git/status"
+  },
+  {
+    "method": "GET",
+    "path": "/api/guardrails/audit-log"
+  },
+  {
+    "method": "GET",
+    "path": "/api/guardrails/rules"
+  },
+  {
+    "method": "GET",
+    "path": "/api/health"
+  },
+  {
+    "method": "GET",
+    "path": "/api/jobs"
+  },
+  {
+    "method": "GET",
+    "path": "/api/jobs/{job_id}"
+  },
+  {
+    "method": "GET",
+    "path": "/api/lineage/graph"
+  },
+  {
+    "method": "GET",
+    "path": "/api/lineage/trace"
+  },
+  {
+    "method": "GET",
+    "path": "/api/measurements/pending"
+  },
+  {
+    "method": "POST",
+    "path": "/api/measurements/reanalyze"
+  },
+  {
+    "method": "GET",
+    "path": "/api/measurements/result"
+  },
+  {
+    "method": "POST",
+    "path": "/api/measurements/run"
+  },
+  {
+    "method": "POST",
+    "path": "/api/notes"
+  },
+  {
+    "method": "GET",
+    "path": "/api/notes/file"
+  },
+  {
+    "method": "PUT",
+    "path": "/api/notes/file"
+  },
+  {
+    "method": "GET",
+    "path": "/api/notes/lineage-summary"
+  },
+  {
+    "method": "GET",
+    "path": "/api/notes/links"
+  },
+  {
+    "method": "GET",
+    "path": "/api/notes/names"
+  },
+  {
+    "method": "PATCH",
+    "path": "/api/notes/properties"
+  },
+  {
+    "method": "GET",
+    "path": "/api/notes/related-slides"
+  },
+  {
+    "method": "GET",
+    "path": "/api/notes/resolve"
+  },
+  {
+    "method": "POST",
+    "path": "/api/notes/trash"
+  },
+  {
+    "method": "GET",
+    "path": "/api/notes/tree"
+  },
+  {
+    "method": "GET",
+    "path": "/api/notifications"
+  },
+  {
+    "method": "POST",
+    "path": "/api/notifications/{notification_id}/confirm"
+  },
+  {
+    "method": "POST",
+    "path": "/api/notifications/{notification_id}/dismiss"
+  },
+  {
+    "method": "GET",
+    "path": "/api/pending/{pending_id}"
+  },
+  {
+    "method": "POST",
+    "path": "/api/ppt/rescan"
+  },
+  {
+    "method": "GET",
+    "path": "/api/profiles"
+  },
+  {
+    "method": "PUT",
+    "path": "/api/profiles/active"
+  },
+  {
+    "method": "POST",
+    "path": "/api/profiles/reload"
+  },
+  {
+    "method": "GET",
+    "path": "/api/profiles/{profile_id}"
+  },
+  {
+    "method": "POST",
+    "path": "/api/profiles/{profile_id}/clone"
+  },
+  {
+    "method": "GET",
+    "path": "/api/profiles/{profile_id}/file"
+  },
+  {
+    "method": "PUT",
+    "path": "/api/profiles/{profile_id}/file"
+  },
+  {
+    "method": "GET",
+    "path": "/api/profiles/{profile_id}/files"
+  },
+  {
+    "method": "GET",
+    "path": "/api/profiles/{profile_id}/plugins"
+  },
+  {
+    "method": "POST",
+    "path": "/api/profiles/{profile_id}/trust"
+  },
+  {
+    "method": "POST",
+    "path": "/api/profiles/{profile_id}/validate"
+  },
+  {
+    "method": "GET",
+    "path": "/api/search"
+  },
+  {
+    "method": "GET",
+    "path": "/api/settings"
+  },
+  {
+    "method": "GET",
+    "path": "/api/status"
+  },
+  {
+    "method": "GET",
+    "path": "/api/tables/presets"
+  },
+  {
+    "method": "POST",
+    "path": "/api/tables/presets/{preset_id}/run"
+  },
+  {
+    "method": "POST",
+    "path": "/api/tables/query"
+  },
+  {
+    "method": "GET",
+    "path": "/api/tables/types"
+  },
+  {
+    "method": "GET",
+    "path": "/api/templates"
+  },
+  {
+    "method": "POST",
+    "path": "/api/templates/batch"
+  },
+  {
+    "method": "POST",
+    "path": "/api/templates/batch/preview"
+  },
+  {
+    "method": "GET",
+    "path": "/api/templates/form"
+  },
+  {
+    "method": "POST",
+    "path": "/api/templates/link-options"
+  },
+  {
+    "method": "POST",
+    "path": "/api/templates/preview"
+  },
+  {
+    "method": "POST",
+    "path": "/api/templates/render"
+  },
+  {
+    "method": "POST",
+    "path": "/api/templates/validate"
+  },
+  {
+    "method": "GET",
+    "path": "/api/vault/adoption"
+  },
+  {
+    "method": "POST",
+    "path": "/api/vault/adoption"
+  }
+]

@@ -544,7 +544,10 @@ def batch_commit(
 ) -> dict[str, object]:
     """Create the ``ok`` rows of a preview in one batch and one commit (200).
 
-    The batch is written as ``human_triggered`` / ``api:templates.batch``.
+    The batch is written as ``human_triggered`` / ``api:templates.batch``. A
+    preview commits once: a second or concurrent commit answers 404
+    ``import_expired``; a commit that stops after creating some rows answers 409
+    ``batch_partially_committed`` with ``{batch_id, created, cause}``.
     """
     service = batch_service(ctx, indexer, writer)
     with _batch_errors(), _translated(writer):

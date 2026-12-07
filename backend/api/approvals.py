@@ -29,7 +29,7 @@ from backend.api.deps import (
     paged,
     write_source,
 )
-from backend.api.errors import ApiError, ErrorCode
+from backend.api.errors import STATUS_BY_CODE, ApiError, ErrorCode
 from backend.api.notes import (
     BODY_LOC,
     QUERY_LOC,
@@ -40,12 +40,13 @@ from backend.api.notes import (
 from backend.app_context import AppContext
 from backend.core.guardrails import WriteOrigin
 from backend.core.vault_indexer import Indexer
-from backend.workers.jobs import JobHandle
+from backend.workers.jobs import JobFailedError, JobHandle
 from backend.workers.knowledge_linker import (
     KNOWLEDGE_LINKER,
     AutoLinkNotFoundError,
     DeckNotFoundError,
     KnowledgeLinker,
+    RoleFolderMissingError,
     submit_job,
     sync_job,
     track_b_job,
@@ -67,6 +68,7 @@ SUGGEST_DETAIL: Final = "llm:track_b"
 UNLINK_DETAIL: Final = "api:approvals.unlink"
 DECIDE_ACTION: Final = "decide {path}"
 NOT_A_CANDIDATE: Final = "The file is not a valid link candidate."
+ROLE_FOLDER_MISSING: Final = "No installed profile names a folder for this role."
 
 DecideSource = Annotated[
     WriteSource, Depends(write_source(WriteOrigin.HUMAN_EDIT, DECIDE_DETAIL))
@@ -138,6 +140,36 @@ def _job_dict(handle: object | None) -> dict[str, object] | None:
 
 def _queue_sync(ctx: AppContext, source_path: str) -> dict[str, object] | None:
     return _job_dict(submit_job(ctx, sync_job(source_path)))
+
+
+def _unlink_error(error: JobFailedError, body: UnlinkBody) -> ApiError | None:
+    """The envelope of a linker failure in ``unlink`` (05 3.6, 1.2), else ``None``.
+
+    The linker's job codes become 404 ``deck_not_found``, 409
+    ``auto_link_not_found``, 422 ``param_invalid`` (no folder for the
+    candidate's role, as 05 3.5 answers a missing folder role) or, for a code of
+    the 05 1.2 table such as ``index_not_ready``, that code.
+    """
+    if isinstance(error, DeckNotFoundError):
+        return ApiError(
+            ErrorCode.DECK_NOT_FOUND, details={"import_path": body.import_path}
+        )
+    if isinstance(error, AutoLinkNotFoundError):
+        return ApiError(
+            ErrorCode.AUTO_LINK_NOT_FOUND,
+            details={
+                "import_path": body.import_path,
+                "slide_number": body.slide_number,
+                "target_note": body.target_note,
+            },
+        )
+    if isinstance(error, RoleFolderMissingError):
+        return ApiError(
+            ErrorCode.PARAM_INVALID, ROLE_FOLDER_MISSING, details={"role": error.role}
+        )
+    if error.code in STATUS_BY_CODE:
+        return ApiError(error.code)
+    return None
 
 
 def _linker(ctx: AppContext) -> KnowledgeLinker:
@@ -236,19 +268,11 @@ def unlink(
             body.target_note,
             origin_detail=source.origin_detail,
         )
-    except DeckNotFoundError:
-        raise ApiError(
-            ErrorCode.DECK_NOT_FOUND, details={"import_path": body.import_path}
-        ) from None
-    except AutoLinkNotFoundError:
-        raise ApiError(
-            ErrorCode.AUTO_LINK_NOT_FOUND,
-            details={
-                "import_path": body.import_path,
-                "slide_number": body.slide_number,
-                "target_note": body.target_note,
-            },
-        ) from None
+    except JobFailedError as error:
+        api_error = _unlink_error(error, body)
+        if api_error is None:
+            raise
+        raise api_error from None
     return {
         "candidate": _view(ctx, indexer, stored),
         "sync": _queue_sync(ctx, stored.record.source_path),

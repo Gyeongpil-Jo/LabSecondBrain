@@ -1,0 +1,48 @@
+/* pele diagrams (06 4). The --pele-* variable bridge and the 80vh cap of
+   .mermaid-block live in tokens.css (06 2.5); this file lays out the block. */
+
+@layer utilities {
+  .mermaid-block {
+    margin: 1em 0;
+    padding: 0.5em;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+  }
+
+  /* mount() needs a block whose width does not depend on the drawing. */
+  .mermaid-block .pele-host {
+    display: block;
+    width: 100%;
+    background: var(--pele-bg);
+  }
+
+  .mermaid-block .mermaid-error {
+    margin: 0.5em 0 0;
+    color: var(--critical);
+    font-size: 0.85em;
+  }
+
+  .mermaid-block .mermaid-error-position {
+    color: var(--muted);
+  }
+
+  .mermaid-block .mermaid-source {
+    margin-top: 0.4em;
+    font-size: 0.8em;
+  }
+
+  .mermaid-block .mermaid-source summary {
+    color: var(--muted);
+    cursor: pointer;
+  }
+
+  .mermaid-block .mermaid-source pre {
+    margin: 0.4em 0 0;
+    padding: 0.5em 0.75em;
+    overflow-x: auto;
+    border-radius: 4px;
+    background: var(--surface-alt);
+    color: var(--fg);
+    white-space: pre;
+  }
+}
