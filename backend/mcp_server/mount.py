@@ -16,6 +16,13 @@ Until the service runs, ``/mcp`` answers 503 ``vault_not_ready`` or
 ``index_not_ready``. ``SecurityMiddleware`` checks the Host header first; the
 SDK then checks Host and Origin against the same ``ALLOWED_HOSTS`` (any port)
 and the JSON content type. ``/mcp`` needs no ``X-LSB-Request`` header (D-01).
+
+This module is the app-side glue, not part of the read-only MCP surface. It
+imports ``backend.api.errors`` for the app's error envelope, and that module
+loads ``backend.core.vault_writer`` and ``backend.core.git_manager``. The
+import-graph check of docs 04 1.1 (D-05) therefore covers ``server``,
+``readers`` and ``schemas``, which load neither; the stdio entry point never
+imports this module.
 """
 
 from __future__ import annotations
