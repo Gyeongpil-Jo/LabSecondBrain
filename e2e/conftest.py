@@ -11,6 +11,12 @@ commands, or reads the bind-mounted vault on the host (files, the audit log and
 
 ``LSB_E2E_KEEP=1`` keeps the container up after the run (for development); the
 default is ``docker compose down -v``.
+
+The screen smoke tests (layer 3, marker ``ui``) share the same session container and
+drive it with ``pytest-playwright``'s sync API: headless Chromium, 1600x900 at scale
+2, Korean, light theme. The browser is looked up in ``PLAYWRIGHT_BROWSERS_PATH``,
+which defaults to ``<repository>/.cache/ms-playwright`` (07 2). Captures go to
+``data/e2e/shots/<id>.png``.
 """
 
 from __future__ import annotations
@@ -32,6 +38,7 @@ from zoneinfo import ZoneInfo
 import httpx2
 import pytest
 import yaml
+from playwright.sync_api import ConsoleMessage, Error, Page, Request, Response
 
 Json = dict[str, Any]
 T = TypeVar("T")
@@ -44,6 +51,11 @@ COMPOSE_PROJECT: Final = "lsb-e2e"
 E2E_DATA_DIR: Final = REPO_ROOT / "data" / "e2e"
 LOG_DIR: Final = E2E_DATA_DIR / "logs"
 KEEP_ENV: Final = "LSB_E2E_KEEP"
+SHOTS_DIR: Final = E2E_DATA_DIR / "shots"
+# 07 2: the tests find Chromium here unless PLAYWRIGHT_BROWSERS_PATH is set.
+os.environ.setdefault(
+    "PLAYWRIGHT_BROWSERS_PATH", str(REPO_ROOT / ".cache" / "ms-playwright")
+)
 
 
 def read_env_file(path: Path) -> dict[str, str]:
@@ -771,3 +783,194 @@ def settled(app: App) -> App:
     """The app after the first settle wait; the result is kept for the settle test."""
     app.memo.put("first_settle", app.settle())
     return app
+
+
+# --- browser (layer 3, 07 5.4) --------------------------------------------------------
+
+VIEWPORT: Final = {"width": 1600, "height": 900}
+DEVICE_SCALE_FACTOR: Final = 2
+UI_LOCALE: Final = "ko-KR"
+UI_TIMEOUT_MS: Final = 30_000
+SCREEN_QUIET_TIMEOUT_MS: Final = 30_000
+CSP_BINDING: Final = "__lsbCspViolation"
+HTTP_ERROR_STATUS: Final = 400
+RESPONSE_EXCERPT_CHARS: Final = 300
+NETWORK_QUIET_S: Final = 0.5
+NETWORK_POLL_MS: Final = 50
+
+# Reports every Content-Security-Policy violation of the page to the test (07 5.4).
+CSP_LISTENER_SCRIPT: Final = f"""
+document.addEventListener('securitypolicyviolation', (event) => {{
+  window.{CSP_BINDING}([event.violatedDirective, event.blockedURI,
+    event.sourceFile, event.lineNumber].join(' '));
+}});
+"""
+
+# True when the visible screen has finished loading: fonts are ready, every image
+# in the viewport has loaded, and no skeleton, busy region or loading text is left.
+SCREEN_QUIET_SCRIPT: Final = """
+(loadingText) => {
+  if (document.fonts.status !== 'loaded') return false;
+  const inView = (el) => {
+    const r = el.getBoundingClientRect();
+    return r.width > 0 && r.height > 0 && r.bottom > 0 && r.right > 0 &&
+      r.top < window.innerHeight && r.left < window.innerWidth;
+  };
+  for (const img of document.images) {
+    if (inView(img) && (!img.complete || img.naturalWidth === 0)) return false;
+  }
+  if (document.querySelector('[aria-busy="true"], .animate-pulse')) return false;
+  return !document.body.innerText.includes(loadingText);
+}
+"""
+LOADING_TEXT_KO: Final = "불러오는 중"
+# The transient notices (bottom right) close themselves after NOTICE_TIMEOUT_MS.
+NOTICES_LABEL_KO: Final = "메시지"
+NOTICE_GONE_TIMEOUT_MS: Final = 10_000
+
+
+class BrowserProblemsError(AssertionError):
+    """Console errors, page errors or CSP violations seen during a screen test."""
+
+
+class BrowserWatch:
+    """Collects what 07 5.4 asserts is empty at the end of every screen test."""
+
+    def __init__(self, page: Page) -> None:
+        self.console_errors: list[str] = []
+        self.page_errors: list[str] = []
+        self.csp_violations: list[str] = []
+        self.failed_responses: list[str] = []
+        self.in_flight = 0
+        self.last_network_activity = time.monotonic()
+        page.on("console", self._on_console)
+        page.on("request", self._on_request_started)
+        page.on("requestfinished", self._on_request_ended)
+        page.on("requestfailed", self._on_request_ended)
+        page.on("response", self._on_response)
+        page.on("pageerror", self._on_page_error)
+        page.expose_function(CSP_BINDING, self._on_csp_violation)
+        page.add_init_script(CSP_LISTENER_SCRIPT)
+
+    def _on_console(self, message: ConsoleMessage) -> None:
+        if message.type == "error":
+            self.console_errors.append(f"{message.text} @ {message.location}")
+
+    def _on_page_error(self, error: Error) -> None:
+        self.page_errors.append(str(error))
+
+    def _on_request_started(self, _request: Request) -> None:
+        self.in_flight += 1
+        self.last_network_activity = time.monotonic()
+
+    def _on_request_ended(self, _request: Request) -> None:
+        self.in_flight = max(0, self.in_flight - 1)
+        self.last_network_activity = time.monotonic()
+
+    def network_quiet(self) -> bool:
+        idle_s = time.monotonic() - self.last_network_activity
+        return self.in_flight == 0 and idle_s >= NETWORK_QUIET_S
+
+    def _on_response(self, response: Response) -> None:
+        """Kept as evidence: the browser logs a failed fetch as a console error."""
+        if response.status >= HTTP_ERROR_STATUS:
+            request = response.request
+            try:
+                body = response.text()[:RESPONSE_EXCERPT_CHARS]
+            except Error:
+                body = "<no body>"
+            self.failed_responses.append(
+                f"{request.method} {request.url} -> {response.status} {body}"
+            )
+
+    def _on_csp_violation(self, report: str) -> None:
+        self.csp_violations.append(report)
+
+    def problems(self) -> list[str]:
+        return [
+            *(f"console error: {text}" for text in self.console_errors),
+            *(f"page error: {text}" for text in self.page_errors),
+            *(f"CSP violation: {text}" for text in self.csp_violations),
+        ]
+
+
+class Screen:
+    """One test's browser page on the session container, with its watch."""
+
+    def __init__(self, app: App, page: Page, watch: BrowserWatch) -> None:
+        self.app = app
+        self.page = page
+        self.watch = watch
+
+    def goto(self, path: str) -> None:
+        """Open an app URL (06 2.1) and wait until the shell has drawn the route."""
+        self.page.goto(path)
+        self.page.get_by_role("navigation").first.wait_for()
+
+    def wait_quiet(self) -> None:
+        """Wait (bounded) until the visible screen has finished loading."""
+        self.wait_network_quiet()
+        self.page.wait_for_function(
+            SCREEN_QUIET_SCRIPT, arg=LOADING_TEXT_KO, timeout=SCREEN_QUIET_TIMEOUT_MS
+        )
+
+    def shot(self, shot_id: str) -> Path:
+        """Capture the viewport as ``data/e2e/shots/<id>.png`` (07 5.4, 10.5).
+
+        Transient notices are let close first so they do not cover the screen.
+        """
+        notices = self.page.get_by_role("region", name=NOTICES_LABEL_KO)
+        notices.get_by_role("listitem").first.wait_for(
+            state="detached", timeout=NOTICE_GONE_TIMEOUT_MS
+        )
+        self.wait_quiet()
+        SHOTS_DIR.mkdir(parents=True, exist_ok=True)
+        target = SHOTS_DIR / f"{shot_id}.png"
+        self.page.screenshot(path=str(target), animations="disabled", caret="hide")
+        return target
+
+    def wait_network_quiet(self) -> None:
+        """Wait until no request has been open for ``NETWORK_QUIET_S`` (bounded).
+
+        Events are delivered while Playwright waits, so the loop waits in the page.
+        """
+        deadline = time.monotonic() + SCREEN_QUIET_TIMEOUT_MS / 1000
+        while not self.watch.network_quiet():
+            if time.monotonic() >= deadline:
+                raise AssertionError(
+                    f"network still busy after {SCREEN_QUIET_TIMEOUT_MS} ms "
+                    f"({self.watch.in_flight} requests open)"
+                )
+            self.page.wait_for_timeout(NETWORK_POLL_MS)
+
+    def assert_clean(self) -> None:
+        """07 5.4: no console error and no CSP violation report during the test.
+
+        Requests the last action started are let finish first, so their errors count.
+        """
+        self.wait_network_quiet()
+        problems = self.watch.problems()
+        if problems:
+            evidence = [f"response: {text}" for text in self.watch.failed_responses]
+            raise BrowserProblemsError("\n".join([*problems, *evidence]))
+
+
+@pytest.fixture(scope="session")
+def browser_context_args(browser_context_args: dict[str, Any]) -> dict[str, Any]:
+    """07 5.4: 1600x900 at scale 2; Korean, light theme, the container's time zone."""
+    return {
+        **browser_context_args,
+        "base_url": BASE_URL,
+        "viewport": VIEWPORT,
+        "device_scale_factor": DEVICE_SCALE_FACTOR,
+        "locale": UI_LOCALE,
+        "timezone_id": str(APP_TIMEZONE),
+        "color_scheme": "light",
+    }
+
+
+@pytest.fixture()
+def screen(settled: App, page: Page) -> Screen:
+    """A fresh browser page on the settled session container."""
+    page.set_default_timeout(UI_TIMEOUT_MS)
+    return Screen(settled, page, BrowserWatch(page))
