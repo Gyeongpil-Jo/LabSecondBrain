@@ -4,7 +4,7 @@
 측정과 시뮬레이션 원본 데이터 분석, 발표자료(PPT)의 근거 연결 검토, 노트 사이의 계보(예: 계 → 입력 → 런 → 분석) 보기, 교차 질의 표, 근거를 인용하는 Q&A를 한 화면 묶음에서 한다. 연구 분야마다 다른 노트 유형, 폴더, 템플릿, 분석 코드는 교체할 수 있는 프로파일 팩으로 나뉘어 있다.
 자동으로 쓰는 모든 변경은 볼트의 Git 커밋으로 남고, 배치 하나씩 미리 보고 되돌릴 수 있다.
 
-![개요 화면: 샘플 볼트로 처음 띄운 뒤의 점검 요약 카드(분석 대기, 품질 확인, 승인 대기, 계보 경고 등), 볼트 점검 실행과 PPT 폴더 재스캔 버튼, 자동 작업이 남긴 Git 스냅샷 목록과 행마다의 롤백 버튼, 주간 점검 보고서와 열린 알림. 예전 버전의 샘플(그래핀)로 찍은 화면이라 카드의 수와 노트 이름은 지금 샘플과 다르다](docs/presentation/shots/01-overview.png)
+![개요 화면: 샘플 볼트로 처음 띄운 뒤의 점검 요약 카드(분석 대기, 품질 확인, 승인 대기, 계보 경고 등), 볼트 점검 실행과 PPT 폴더 재스캔 버튼, 자동 작업이 남긴 Git 스냅샷 목록과 행마다의 롤백 버튼, 주간 점검 보고서와 열린 알림](docs/presentation/shots/01-overview.png)
 
 문서: 설계 개요 [`docs/superpowers/specs/2026-12-06-lab-second-brain-web-design.md`](docs/superpowers/specs/2026-12-06-lab-second-brain-web-design.md)와 같은 이름의 폴더(01~07), 요구 사항 원문 [`docs/requirements/develop.md`](docs/requirements/develop.md), 스키마 기준 [`docs/requirements/schema.md`](docs/requirements/schema.md).
 
@@ -203,7 +203,7 @@ USER_PROFILES_PATH=./data/user_profiles
 - **설정** (`/settings`): "프로파일"(활성화, 복제, 파일 편집과 검증, 플러그인 확인), "가드레일"(쓰기 정책과 감사 로그), "Git"(볼트 저장소 상태와 push 명령 안내), "Claude·MCP"(모델과 상태, MCP 연결 명령), "환경"(시간대, 감시 방식, 허용 호스트, 네 호스트 폴더, 도구 상태, 테마와 언어) 탭이다. 키와 모델을 바꾸는 입력란은 없다.
 - **명령 팔레트** (macOS ⌘K, 그 밖 Ctrl+K): 화면 이동, 노트 이름 검색과 열기, 열린 노트나 캔버스 저장, 새 노트(빠른 생성), 웹 페이지 클립, 일괄 가져오기(CSV, JSON, BibTeX), 볼트 점검 실행, PPT 폴더 재스캔, 테마와 언어 바꾸기를 한곳에서 한다. 지금 쓸 수 없는 명령은 흐리게 이유와 함께 보인다.
 
-![작업 공간: 왼쪽 파일 트리, 가운데 프로젝트 노트의 편집기와 미리보기(수식과 Mermaid 그림), 오른쪽 백링크, 아웃링크, 관련 슬라이드, 계보 패널. 예전 버전의 샘플(그래핀)로 찍은 화면이다](docs/presentation/shots/11-workspace-mermaid.png)
+![작업 공간: 왼쪽 파일 트리, 가운데 프로젝트 노트의 편집기와 미리보기(수식과 Mermaid 그림), 오른쪽 백링크, 아웃링크, 관련 슬라이드, 계보 패널](docs/presentation/shots/11-workspace-mermaid.png)
 
 ## Claude와 MCP
 
