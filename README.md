@@ -584,3 +584,76 @@ uv run --script sample_raw_data/convert_zenodo_7533587.py --downloads /path/outs
 개발과 테스트에만 쓰는 `backend/requirements-dev.in`의 패키지는 `pytest` 9.2.0(MIT), `ruff` 0.17.6(MIT), `black` 26.12.0(MIT), `playwright` 1.65.3(Apache-2.0), `pytest-playwright` 0.10.0(Apache-2.0)이고 `dev` 이미지에만 들어간다.
 
 이미지에는 Debian 패키지(`git`, `tini`, `tzdata`, `libreoffice-impress-nogui`, `poppler-utils`, `fontconfig`, `fonts-noto-cjk`, `fonts-liberation`, `fonts-crosextra-carlito`, `fonts-crosextra-caladea`)와 Node 24 실행 파일도 들어간다. 이들의 라이선스는 각 배포처의 표기를 따르며 이 표에는 적지 않았다. obsidian-headless는 이미지에 넣지 않는다.
+
+## 발표 리허설
+
+발표용 볼트를 켜지 않고 그 복사본으로 시연 순서를 한 번 돌려 본다. 발표용 볼트에서 직접 리허설하면 그때 만든 AI 연결 후보 때문에 무대에서 "추천 실행"을 눌러도 새 후보가 0건이 될 수 있다.
+
+전제: 발표용 볼트 `data/vault-talk`를 키 없이 한 번 띄워 준비해 두었다. 이렇게 하면 PPT 가져오기와 시드 런 분석은 끝나 있고, 덱 내용이 같아서 다시 띄워도 Track B가 저절로 돌지 않는다.
+
+```bash
+mkdir -p data/vault-talk
+ANTHROPIC_API_KEY= VAULT_PATH=./data/vault-talk LSB_CONTAINER_NAME=lsb-talk \
+  docker compose -p lsb-talk up -d --build --wait
+# 개요에 "분석 대기 0, 승인 대기 1"이 보이면
+docker compose -p lsb-talk down        # -v 없이
+```
+
+**0. 발표용 컨테이너가 꺼져 있는지 확인**
+
+```bash
+docker compose -p lsb-talk ps          # 비어 있어야 한다. 켜져 있으면 docker compose -p lsb-talk down (-v 없이)
+```
+
+**1. 복사본 만들기**
+
+```bash
+cp -a data/vault-talk data/vault-rehearsal
+```
+
+**2. 띄우기 (키를 켠 채, 무대와 같은 방식)**
+
+```bash
+time VAULT_PATH=./data/vault-rehearsal LSB_CONTAINER_NAME=lsb-rehearsal \
+  docker compose -p lsb-rehearsal up -d --build --wait
+```
+
+복사본은 PPT를 이미 가져온 볼트라서, 새 상태 볼륨으로 띄워도 덱을 "같은 내용"으로 보고 Track B를 다시 돌리지 않는다. http://localhost:8080 의 승인 화면에서 대기가 1건(샘플 후보)이고 "추천 실행"이 켜져 있는지 본다.
+
+**3. 무대 순서대로 따라 하기**
+
+| 단계 | 할 일 | 확인할 것 |
+|---|---|---|
+| ① | 작업 공간 → 프로젝트 노트 "apoE2–FH 복합체 안정성" | 오른쪽 패널 |
+| ③ | ⌘K → 새 시뮬레이션 런: 입력 `INP-261110-02`, 종류 `md`(반드시 고른다), 데이터 경로 `apoe-fh/practice.csv`, 관측량 `potential_kJmol` → 만들기 | 이름 `SIM-<오늘>-01` |
+| ④ | 표 → 시뮬레이션 런 → 새 런의 "분석 실행" | 결과 서랍의 값 13개와 그래프 |
+| ⑤ | 같은 표에서 "열" 버튼으로 비교 열 고르기 | 세 런 비교 |
+| ⑧ | 승인 → "추천 실행" → LabMeeting-261118 → 실행(누른 시각을 적는다), 이어서 PPT 가져오기 노트 열기 | — |
+| ⑨ | 승인 화면으로 돌아가기 | 새 AI 후보가 나오기까지의 시간과 건수, 이유가 "샘플 데이터:"로 시작하지 않는지 |
+| ⑨ | AI 후보의 근거 문장 확인 → 승인 → 대상 개념 노트의 관련 PPT 슬라이드 패널 | 승인한 연결이 패널에 보이는지 |
+| ⑩ | 개요 → ③ 런의 `[agent] analyze SIM-…` → 롤백… → 롤백 | 표에서 그 런의 값이 비는지 |
+| (선택) | 어시스턴트에 질문 하나 | 답변과 인용 |
+
+AI 호출은 "추천 실행" 1번과 어시스턴트 질문 1번이다(합쳐서 몇 센트 이하). AI 후보가 0건이면 무대에서는 샘플 후보를 승인하는 장면으로 진행한다. 승인을 되돌릴 때는 롤백이 아니라 승인 화면의 "연결 해제"를 쓴다.
+
+**4. 끝내고 원상태로 돌리기**
+
+```bash
+docker compose -p lsb-rehearsal down -v   # 리허설 컨테이너와 리허설 전용 볼륨 lsb-rehearsal_lsb_state만 지운다
+mv data/vault-rehearsal ~/.Trash/         # 복사본 볼트는 휴지통으로 (되살릴 수 있다)
+```
+
+발표용 볼륨 `lsb-talk_lsb_state`와 기본 볼륨 `lab-second-brain_lsb_state`는 건드리지 않는다.
+
+**5. 발표용 볼트가 그대로인지 확인**
+
+```bash
+git -C data/vault-talk status --short     # 출력이 없어야 한다
+git -C data/vault-talk log --oneline -3   # 마지막 커밋이 준비 때의 것(analyze SIM-261112-02 등)
+```
+
+무대에서는 키를 켠 채 발표용 볼트를 띄운다. 리허설에서 이미지를 빌드했으므로 빌드는 캐시로 끝난다.
+
+```bash
+VAULT_PATH=./data/vault-talk LSB_CONTAINER_NAME=lsb-talk docker compose -p lsb-talk up -d --build --wait
+```
