@@ -172,9 +172,10 @@ flowchart LR
 
 - **D-25 Docker.** `python:3.11-slim-trixie`(배포판 이름까지 고정한 태그) 기반에 Node 24를 넣는다. `knap`, `defuddle`, `linkedom`은 `backend/node_tools/`의 lockfile로 고정 설치한다(`npm ci --ignore-scripts`). LibreOffice, `poppler-utils`, 한글 폰트, `git`을 넣고 비루트 사용자로 실행한다. 원본 데이터와 PPT 폴더는 읽기 전용으로 마운트한다. compose는 `stop_grace_period: 30s`를 두어 종료 때의 워커 대기와 `[human]` 커밋이 잘리지 않게 한다. 종료 때 작업 감독자는 실행 중인 작업을 20초 기다린 뒤, 그 작업 스레드가 띄운 자식 프로세스 그룹에 SIGTERM을 보내고 2초 뒤에도 남은 것에 SIGKILL을 보내며 작업을 버린다. 마지막 `[human]` 커밋은 VaultWriter의 배치 잠금을 3초까지(`FINAL_HUMAN_COMMIT_WAIT_S`) 기다린다. 버린 작업이 그때도 잠금을 쥐고 있으면 경고 한 줄을 남기고 커밋을 건너뛴다. 그 편집은 작업 트리에 남고, 다음 기동이 거는 유휴 타이머나 그보다 먼저 오는 `[agent-snapshot]`이 커밋한다. 그래서 종료의 기다림은 모두 합쳐 25초이고 나머지는 커밋 한 번이다.
 - **D-26 로컬 개발.** 저장소 루트에 `uv venv --python 3.11`로 `.venv`를 만들어 쓴다. 의존성은 `backend/requirements.in`에서 `uv pip compile`로 고정한 `backend/requirements.txt`와 `requirements-dev.txt`로 관리한다.
-- **D-27 샘플 볼트는 시드다.** `sample_vault/` 안에서는 `git init`을 하지 않는다. `VAULT_PATH`가 빈 폴더일 때 시드를 그곳으로 복사하고 거기서 저장소를 만든다. 기본 경로는 `./data/vault`이고 앱 저장소의 `.gitignore`에는 루트의 `data/`만 걸리도록 `/data/`로 넣는다(`backend/tests/data/`의 픽스처는 추적한다). 샘플 볼트에는 세 프로파일의 노트를 모두 넣는다.
+- **D-27 샘플 볼트는 시드다.** 시드 폴더(`sample_vault_md/`, `sample_vault/`, D-33) 안에서는 `git init`을 하지 않는다. `VAULT_PATH`가 빈 폴더일 때 `SEED_SAMPLE_SET`이 고른 시드를 그곳으로 복사하고 거기서 저장소를 만든다. 기본 경로는 `./data/vault`이고 앱 저장소의 `.gitignore`에는 루트의 `data/`만 걸리도록 `/data/`로 넣는다(`backend/tests/data/`의 픽스처는 추적한다). 회귀 테스트용 시드 `sample_vault/`에는 세 프로파일의 노트를 모두 넣고, 기본 시드 `sample_vault_md/`에는 `computational-sim` 노트와 공통 엔티티를 넣는다.
 - **D-28 검증은 세 층이다.** (1) pytest·vitest 단위·통합 테스트(실제 knap CLI와 클립 브리지 사용, Claude는 모의), (2) 기동한 컨테이너에 대한 API 수준 종단 테스트로 Step 5의 여섯 시나리오 확인(키 없이 돌리므로 ③의 추론 후보는 샘플 볼트에 넣어 둔 `llm_inferred` 대기 후보 한 건으로 검토·승인 경로를 확인한다), (3) Playwright 헤드리스 스모크 테스트와 화면 캡처. 사람이 눈으로 볼 항목은 체크리스트로 남긴다.
 - **D-32 발표자료.** 개발이 끝나면 Figma Slides로 발표자료를 만든다(Step 7). 개발 중에 구성안, 서식 규칙, 화면 캡처 목록을 준비한다.
+- **D-33 기본 샘플은 실제 단백질 MD 데이터(apoE2–FH, CC BY 4.0), `tbg` 세트는 회귀 테스트용.** 샘플 세트는 둘이고 `SEED_SAMPLE_SET`(`md` \| `tbg`, 기본 `md`)이 시드를 고른다. `md`는 Zenodo 레코드 10.5281/zenodo.7533587(Matti Javanainen, Tommi Kajander, CC BY 4.0)의 apoE2(1–165)–보체 인자 H CCP5–7 복합체 런 두 개(CHARMM36m, Amber ff14SB)로 만든 세트다(`sample_vault_md/`, `sample_raw_data_md/`, `sample_ppt_watch_md/`). 기본값은 이 세트에 맞춰 `ACTIVE_PROFILE=computational-sim`, `RAW_DATA_PATH=./sample_raw_data_md`, `PPT_WATCH_PATH=./sample_ppt_watch_md`다. 데이터를 담는 곳에는 출처와 라이선스, 가공했다는 사실을 적는다. 그래핀·소자 주제의 `tbg` 세트(`sample_vault/`, `sample_raw_data/`, `sample_ppt_watch/`, `evidence-lab`)는 바꾸지 않고 테스트의 입력으로만 남긴다. 모든 테스트와 종단 검증은 이 세트를 명시적으로 고정해 기본값의 변화에 영향받지 않는다(`07` 2장, 6.3).
 
 ## 5. 명세와 달라지는 점
 
@@ -191,6 +192,7 @@ flowchart LR
 | `raw_path`에 절대 경로 | 원본 루트 기준 상대 경로 | 컨테이너에서는 호스트 절대 경로를 열 수 없다. |
 | SHA-256 하나로 PPT 버전 판단 | 바이트 해시 + 내용 해시 | 같은 내용을 다시 저장해도 파일 바이트가 달라진다. |
 | `sample_vault/`에서 Git 초기화 | 시드를 `VAULT_PATH`로 복사한 뒤 초기화 | 앱 저장소 안에 중첩 저장소가 생기면 `git pull`이 막힌다. |
+| 샘플 폴더 한 벌(`sample_vault/`, `sample_raw_data/`, `sample_ppt_watch/`) | 두 세트. 기본은 실제 단백질 MD 데이터의 `md` 세트(`*_md/`), 기존 세 폴더는 회귀 테스트용 `tbg` 세트 | 소유자가 단백질 MD 연구자라 첫 화면을 자기 분야의 실제 데이터로 보여 준다. 기존 테스트가 기대는 입력은 그대로 두고 테스트가 그 세트를 고정한다(D-33). |
 | React 18+, Node 22 | React 19, Node 24 | 현재 라우터가 React 19와 Node 22.22 이상을 요구한다. 명세의 "18+", "22+" 범위 안이다. |
 | `@xyflow/react`, `@tanstack/react-table` 버전 미지정 | 12.x 고정, 9 | 최신 13은 API가 달라 캔버스 매핑 예제가 맞지 않는다. 표 라이브러리는 9가 현재 버전이다. |
 | 포트 `8080:8080` | `127.0.0.1:8080:8080` | 기본 매핑은 같은 네트워크의 모든 기기에 인증 없는 쓰기 API를 연다. |
@@ -210,7 +212,7 @@ flowchart LR
 
 ## 6. 공통 이름 규칙
 
-- **환경 변수**: `ANTHROPIC_API_KEY`, `CLAUDE_MODEL`, `ACTIVE_PROFILE`, `VAULT_PATH`, `RAW_DATA_PATH`, `PPT_WATCH_PATH`, `USER_PROFILES_PATH`(이상 명세), `STATE_PATH`, `TZ`, `APP_PORT`, `PUID`, `PGID`, `WATCH_MODE`(`auto`|`poll`), `ALLOWED_HOSTS`, `SEED_SAMPLE_VAULT`, `LSB_DEV`(개발 모드). 화면에 호스트 쪽 경로를 보여 주기 위해 compose가 `VAULT_PATH`, `RAW_DATA_PATH`, `PPT_WATCH_PATH`, `USER_PROFILES_PATH`의 값을 컨테이너에 `VAULT_HOST_PATH`, `RAW_DATA_HOST_PATH`, `PPT_WATCH_HOST_PATH`, `USER_PROFILES_HOST_PATH`로 넘긴다. 이 네 값은 `.env`에 적은 문자열 그대로라 상대 경로일 수 있고, 화면은 받은 대로 보여 준다. 환경 파일의 템플릿은 `env.example`이다(`cp env.example .env`). 전체 표는 `07`이 소유한다.
+- **환경 변수**: `ANTHROPIC_API_KEY`, `CLAUDE_MODEL`, `ACTIVE_PROFILE`, `VAULT_PATH`, `RAW_DATA_PATH`, `PPT_WATCH_PATH`, `USER_PROFILES_PATH`(이상 명세), `STATE_PATH`, `TZ`, `APP_PORT`, `PUID`, `PGID`, `WATCH_MODE`(`auto`|`poll`), `ALLOWED_HOSTS`, `SEED_SAMPLE_VAULT`, `SEED_SAMPLE_SET`(`md`|`tbg`, D-33), `LSB_DEV`(개발 모드). 화면에 호스트 쪽 경로를 보여 주기 위해 compose가 `VAULT_PATH`, `RAW_DATA_PATH`, `PPT_WATCH_PATH`, `USER_PROFILES_PATH`의 값을 컨테이너에 `VAULT_HOST_PATH`, `RAW_DATA_HOST_PATH`, `PPT_WATCH_HOST_PATH`, `USER_PROFILES_HOST_PATH`로 넘긴다. 이 네 값은 `.env`에 적은 문자열 그대로라 상대 경로일 수 있고, 화면은 받은 대로 보여 준다. 환경 파일의 템플릿은 `env.example`이다(`cp env.example .env`). 전체 표는 `07`이 소유한다.
 - **컨테이너 경로**: `/data/vault`, `/data/raw`(읽기 전용), `/data/ppt_watch`(읽기 전용), `/data/user_profiles`, `/data/state`, `/app/profiles`(내장).
 - **폴더 역할 표기**: 문서에서 `{literature}`처럼 중괄호로 쓴다. 내장 프로파일의 실제 값은 `01`의 표가 소유한다.
 - **생성 파일의 공통 frontmatter 키**: `generated_by`, `body_sha256`, `source_path`, `source_sha256`, `content_hash`.
@@ -295,3 +297,4 @@ flowchart LR
 | D-25(종료 시간) | 자식 프로세스 그룹의 2초 SIGKILL 유예, 마지막 `[human]` 커밋의 3초 잠금 대기와 건너뛴 편집의 다음 기동 커밋을 적고, "30초 보장이 없다"를 지웠다 | `proc.py`의 `KILL_GRACE_S`, `app_context.py`의 `FINAL_HUMAN_COMMIT_WAIT_S`, `VaultWriter.commit_human_edits(wait_s=…)`, `arm_human_commit_timer()`(3D의 F5) |
 | 3. 전체 구조(서비스 조립, `ServiceKey`의 위치) | `ServiceKey`와 `ServiceRegistry`가 `backend/services.py`에 있고 `app_context.py`가 다시 내보낸다고 적었다 | Step 3 수정(3D)에서 키를 쓰기 모듈 없이 불러오도록 모듈을 나눴다(`backend/services.py`의 docstring) |
 | D-06(역할 폴더의 실패 코드) | 웹 클리퍼의 실패는 `param_invalid`이고 PPT 가져오기와 점검도 `role_folder_missing`으로 실패한다고 적음 | `web_clipper._inbox_folder()`, `ppt_watcher._ImportRun._folder()`, `vault_auditor`의 `NO_FOLDER_CODE`; `03` 1.1과 맞춤 |
+| D-27, D-33, 5. 명세와 달라지는 점, 6. 공통 이름 규칙(환경 변수) | 결정 D-33(기본 샘플은 실제 단백질 MD 데이터 `md` 세트, CC BY 4.0, `tbg` 세트는 회귀 테스트용)을 새로 넣고, D-27을 두 시드 폴더와 `SEED_SAMPLE_SET`으로 고치고, 명세와 달라지는 점에 샘플 세트 행을, 환경 변수 목록에 `SEED_SAMPLE_SET`을 더했다 | 소유자의 연구 분야(단백질 MD)에 맞는 실제 데이터로 첫 화면을 바꾸면서 기존 테스트의 입력은 그대로 두기로 했다. `backend/settings.py`의 `SampleSet`, `backend/app_context.py`의 `SAMPLE_VAULT_DIRS` |

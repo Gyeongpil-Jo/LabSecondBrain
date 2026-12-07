@@ -459,6 +459,7 @@ class BaseAnalysisPlugin(ABC):
 |---|---|
 | 정상 | 유한한 숫자인 출력 필드를 기록한다. 상태는 `done_value`, 품질은 플러그인의 값이다 |
 | 결과에 없는 출력 필드가 있거나 값이 NaN·무한대이거나 `float`로 바꿀 수 없을 만큼 큰 정수 | 그 필드는 빈 값으로 두고(다시 분석한 경우 이전 값을 지운다) 품질을 `check`로 낮추며 이유를 더한다 |
+| 플러그인이 입력에 그 출력의 열이 없어 계산하지 않는다고 알린 출력 필드(10장의 `trajectory_summary`) | 그 필드는 빈 값으로 두고(다시 분석한 경우 이전 값을 지운다) 품질은 플러그인의 값 그대로다 |
 | `shape_errors()`가 비어 있지 않음(`check`인데 이유가 없음 등), `fields`에 `output_fields` 밖의 키가 있음, 플롯 파일이 `output_dir` 바로 아래의 일반 파일(심볼릭 링크가 아닌 것)이 아니거나 PNG가 아니거나 `MAX_PLOT_BYTES`를 넘음 | 결과 전체를 버린다. 노트는 바꾸지 않고 알림을 올린다 |
 | `PluginInputError`, 그 밖의 예외, 시간 초과, 비정상 종료 | 노트는 바꾸지 않고 알림을 올린다. 상태는 대기 그대로다 |
 
@@ -470,7 +471,7 @@ class BaseAnalysisPlugin(ABC):
 |---|---|---|
 | `raman_spectrum` | `primary_window_cm1: [2600, 2800]`, `reference_window_cm1: [1500, 1650]`, `min_points: 50`, `min_window_points: 10`, `min_snr: 5.0`, `min_r2: 0.90`, `width_range_cm1: [5, 150]`, `max_bad_row_fraction: 0.01` | 유효 행이 `min_points` 미만. 창 안의 점이 `min_window_points` 미만. 피팅이 수렴하지 않음. 피크 높이를 잔차 표준편차로 나눈 값이 `min_snr` 미만. 피팅 R²가 `min_r2` 미만. 반치폭이 `width_range_cm1` 밖. 중심이 창 끝에서 한 점 이내. 기준 피크 높이가 0 이하 (검토 필요) |
 | `iv_transport` | `v_threshold_V: 5.0e-6`, `normal_fit_fraction: 0.2`, `min_points: 50`, `min_fit_points: 5`, `min_r2: 0.98`, `max_ic_fraction: 0.8`, `max_bad_row_fraction: 0.01` | 유효 행이 `min_points` 미만. 전압이 임계값을 넘는 점이 없음. 첫 점부터 임계값을 넘음. `Ic`가 최대 전류의 `max_ic_fraction`을 넘음. 정상 구간의 점이 `min_fit_points` 미만. 직선 피팅 R²가 `min_r2` 미만. `Rn`이 0 이하 (검토 필요) |
-| `trajectory_summary` | `time_column: time`, `observable: energy`, `min_frames: 100`, `equil_tol: 0.25`, `max_discard: 0.5`, `n_blocks: 5`, `max_drift_sigma: 1.0`, `max_rel_sem: 0.02`, `max_bad_row_fraction: 0.01` | 유효 프레임이 `min_frames` 미만. 평형 시점을 찾지 못함. 드리프트의 절댓값이 `max_drift_sigma` × 표준편차를 넘음. 블록 표준오차가 `max_rel_sem` × 평균의 절댓값을 넘음 (검토 필요) |
+| `trajectory_summary` | `time_column: time`, `observable: energy`, `min_frames: 100`, `equil_tol: 0.25`, `max_discard: 0.5`, `n_blocks: 5`, `max_drift_sigma: 1.0`, `max_rel_sem: 0.02`, `max_bad_row_fraction: 0.01`, 열 이름 여덟 개(`temperature_column: temperature_K`, `pressure_column: pressure_bar`, `density_column: density_kgm3`, `volume_column: volume_nm3`, `enthalpy_column: enthalpy_kJmol`, `conserved_column: conserved_kJmol`, `rmsd_column: rmsd_backbone_nm`, `rg_column: rg_nm`, 10장) | 유효 프레임이 `min_frames` 미만. 평형 시점을 찾지 못함. 드리프트의 절댓값이 `max_drift_sigma` × 표준편차를 넘음. 블록 표준오차가 `max_rel_sem` × 평균의 절댓값을 넘음 (검토 필요) |
 
 ## 8. `evidence-lab`
 
@@ -536,14 +537,14 @@ LEFT JOIN props i ON i.note_id = n.note_id AND i.key = 'issue' WHERE n.type = 'i
 
 ### 8.4 공통 엔티티
 
-공유 역할 `{literature}`, `{concepts}`, `{projects}`에 사는 네 엔티티는 내장 3종이 똑같이 선언한다(D-06). 필드, `folder`, 파일 이름 규칙, `quick_capture`, 템플릿 파일, 그리고 8.3의 `literature` 블록이 세 프로파일에서 같다(1.2의 규칙). 그래서 어느 내장 프로파일이 활성이어도 문헌 해석, 개념, 프로젝트 허브가 Quick-Capture에 나온다. 표의 열은 8.1, 8.2와 같다.
+공유 역할 `{literature}`, `{concepts}`, `{projects}`에 사는 네 엔티티는 내장 3종이 똑같이 선언한다(D-06). 필드, `folder`, 파일 이름 규칙, `quick_capture`, `id_example`, 템플릿 파일, 그리고 8.3의 `literature` 블록이 세 프로파일에서 같다(1.2의 규칙). 이름 예시(`id_example`)는 기본 샘플 세트(`md`, 개요 D-33)의 노트 이름이다. 그래서 어느 내장 프로파일이 활성이어도 문헌 해석, 개념, 프로젝트 허브가 Quick-Capture에 나온다. 표의 열은 8.1, 8.2와 같다.
 
 | 타입 | `folder` | 파일 이름 규칙 | `id_pattern` | 예 | 템플릿 본문 구역 |
 |---|---|---|---|---|---|
-| `literature_import` | `{literature}` | `@{citekey}.import` | `^@[a-z][a-z0-9_-]{2,63}\.import$` | `@kim2026twist.import` | `## 서지 정보`, `## 본문`(추출한 Markdown). 구역 이름은 (검토 필요) |
-| `literature` | `{literature}` | `@{citekey}` | `^@[a-z][a-z0-9_-]{2,63}$` | `@kim2026twist` | `## 한 줄 요약`, `## 핵심 주장과 근거`, `## 내 연구와의 연결`. 구역 이름은 (검토 필요) |
-| `concept` | `{concepts}` | 사람이 입력 | 없음 | `Fraunhofer pattern` | `## 정의`, `## 관련 근거`. 구역 이름은 (검토 필요) |
-| `project` | `{projects}` | 사람이 입력 | 없음 | `트위스트 이중층 그래핀` | `## 1. Research question & Selling point`, `## 2. Key data`, `## 3. Experimental methods`, `## 4. Interpretation & Open issues`, `## 5. Key literature`, `## 6. Next experiments` |
+| `literature_import` | `{literature}` | `@{citekey}.import` | `^@[a-z][a-z0-9_-]{2,63}\.import$` | `@chernyaeva2023apoe.import` | `## 서지 정보`, `## 본문`(추출한 Markdown). 구역 이름은 (검토 필요) |
+| `literature` | `{literature}` | `@{citekey}` | `^@[a-z][a-z0-9_-]{2,63}$` | `@chernyaeva2023apoe` | `## 한 줄 요약`, `## 핵심 주장과 근거`, `## 내 연구와의 연결`. 구역 이름은 (검토 필요) |
+| `concept` | `{concepts}` | 사람이 입력 | 없음 | `Isothermal compressibility` | `## 정의`, `## 관련 근거`. 구역 이름은 (검토 필요) |
+| `project` | `{projects}` | 사람이 입력 | 없음 | `apoE2–FH 복합체 안정성` | `## 1. Research question & Selling point`, `## 2. Key data`, `## 3. Experimental methods`, `## 4. Interpretation & Open issues`, `## 5. Key literature`, `## 6. Next experiments` |
 
 | 엔티티 | 필드 | `schema.md`에 없는 키 |
 |---|---|---|
@@ -646,22 +647,36 @@ WHERE s.type = 'stack' GROUP BY p.note_id, p.name, pv.text, pd.text ORDER BY pd.
 
 ## 10. `computational-sim` (검토 필요)
 
-이 장은 전부 제안이다. 아래 여섯 타입과 그 폴더는 다른 두 프로파일과 겹치지 않게 골랐고, 공통 엔티티 넷(8.4)은 바꾸지 않고 함께 선언한다. 역할은 공통 11개만 쓴다. 템플릿은 아래 여섯의 `<타입>.knap.md`와 공통 엔티티의 네 개다.
+이 장은 전부 제안이다. 아래 여섯 타입과 그 폴더는 다른 두 프로파일과 겹치지 않게 골랐고, 공통 엔티티 넷(8.4)은 바꾸지 않고 함께 선언한다. 역할은 공통 11개만 쓴다. 템플릿은 아래 여섯의 `<타입>.knap.md`와 공통 엔티티의 네 개다. 이 프로파일은 기본 샘플 세트 `md`(실제 단백질 MD 데이터, 개요 D-33, `07` 6.3)의 처음 활성 프로파일이고, 이름 예시(`id_example`)는 그 세트의 노트 이름이다. 예시는 모두 `id_pattern`에 맞는다(1.2의 `bad_pattern`).
 
 | 타입 | `folder` | 파일 이름 규칙과 예 | 필드 |
 |---|---|---|---|
-| `codebase` | `15_Codebases` | 사람이 입력, `^CODE-[A-Za-z0-9_-]+$`, `CODE-lammps` | `repo_url`: text<br>`version`: text, 태그 또는 커밋<br>`language`: text (검토 필요) |
-| `sim_protocol` | `16_Sim_Protocols` | 사람이 입력, `^SPR-[A-Za-z0-9]+-v[0-9]+$`, `SPR-nvt-v1` | `version`: text, 필수<br>`method`: text<br>`changes`: list (검토 필요) |
-| `system` | `17_Systems` | `SYS-{seq:03d}`, 범위 `[]`, `^SYS-[0-9]{3,}$`, `SYS-001` | `codebase`: link → `codebase`, 부모 링크<br>`protocol`: link → `sim_protocol`, 부모 링크<br>`composition`: text<br>`n_atoms`: number<br>`status`: enum(`prepared`, `in_use`, `retired`) (검토 필요) |
-| `sim_input` | `18_Sim_Inputs` | `INP-{date:YYMMDD}-{seq:02d}`, 범위 `[date]`, `^INP-[0-9]{6}-[0-9]{2,}$`, `INP-261101-01` | `system`: link → `system`, 필수, 부모 링크<br>`date`: date, 필수<br>`ensemble`: text<br>`temperature_K`: number, 단위 `K`<br>`timestep_fs`: number, 단위 `fs`<br>`n_steps`: number<br>`input_path`: path (검토 필요) |
-| `sim_run` | `25_Sim_Runs` | `SIM-{date:YYMMDD}-{seq:02d}`, 범위 `[date]`, `^SIM-[0-9]{6}-[0-9]{2,}$`, `SIM-261101-01` | `input`: link → `sim_input`, 필수, 부모 링크<br>`date`: date, 필수<br>`kind`: enum(`md`, `mc`, `scf`), 필수<br>`host`: text<br>`job_id`: text<br>`walltime_h`: number, 단위 `h`<br>`data_path`: path<br>`observable`: text<br>`obs_mean`, `obs_std`, `obs_drift`, `obs_sem`, `equil_time`: number, plugin<br>`status`: enum(`raw`, `processed`), 필수, system<br>`quality`: enum(`ok`, `check`), system (검토 필요) |
-| `sim_analysis` | `35_Sim_Analysis` | `SAN-{date:YYMMDD}-{seq:02d}`, 범위 `[date]`, `^SAN-[0-9]{6}-[0-9]{2,}$`, `SAN-261105-01` | `runs`: link_list → `sim_run`, 필수, 부모 링크<br>`date`: date, 필수 (검토 필요) |
+| `codebase` | `15_Codebases` | 사람이 입력, `^CODE-[A-Za-z0-9_-]+$`, `CODE-gromacs` | `repo_url`: text<br>`version`: text, 태그 또는 커밋<br>`language`: text (검토 필요) |
+| `sim_protocol` | `16_Sim_Protocols` | 사람이 입력, `^SPR-[A-Za-z0-9]+-v[0-9]+$`, `SPR-npt298-v1` | `version`: text, 필수<br>`method`: text<br>`changes`: list (검토 필요) |
+| `system` | `17_Systems` | `SYS-{seq:03d}`, 범위 `[]`, `^SYS-[0-9]{3,}$`, `SYS-001` | `codebase`: link → `codebase`, 부모 링크<br>`protocol`: link → `sim_protocol`, 부모 링크<br>`composition`: text<br>`n_atoms`: number<br>`force_field`: text, 역장(예: CHARMM36m)<br>`water_model`: text, 물 모델(예: TIP3P)<br>`ions`: text, 이온 구성(예: 3 Cl⁻, 추가 염 없음)<br>`box`: text, 상자의 모양과 크기<br>`structure_path`: path, 시작 구조 파일<br>`status`: enum(`prepared`, `in_use`, `retired`) (검토 필요) |
+| `sim_input` | `18_Sim_Inputs` | `INP-{date:YYMMDD}-{seq:02d}`, 범위 `[date]`, `^INP-[0-9]{6}-[0-9]{2,}$`, `INP-261110-01` | `system`: link → `system`, 필수, 부모 링크<br>`date`: date, 필수<br>`ensemble`: text<br>`temperature_K`: number, 단위 `K`<br>`pressure_bar`: number, 단위 `bar`<br>`thermostat`: text, 온도 조절기와 시간 상수(예: Nose–Hoover, τ 1 ps)<br>`barostat`: text, 압력 조절기와 시간 상수(예: Parrinello–Rahman, τ 5 ps)<br>`timestep_fs`: number, 단위 `fs`<br>`n_steps`: number<br>`input_path`: path (검토 필요) |
+| `sim_run` | `25_Sim_Runs` | `SIM-{date:YYMMDD}-{seq:02d}`, 범위 `[date]`, `^SIM-[0-9]{6}-[0-9]{2,}$`, `SIM-261112-01` | `input`: link → `sim_input`, 필수, 부모 링크<br>`date`: date, 필수<br>`kind`: enum(`md`, `mc`, `scf`), 필수<br>`host`: text<br>`job_id`: text<br>`walltime_h`: number, 단위 `h`<br>`data_path`: path<br>`observable`: text<br>`obs_mean`, `obs_std`, `obs_drift`, `obs_sem`, `equil_time`: number, plugin<br>`temperature_mean`: number, plugin, 단위 `K`<br>`pressure_mean`: number, plugin, 단위 `bar`<br>`density_mean`: number, plugin, 단위 `kg/m^3`<br>`energy_drift`: number, plugin, 단위 `kJ/mol/ns`<br>`rmsd_mean`: number, plugin, 단위 `nm`<br>`rg_mean`: number, plugin, 단위 `nm`<br>`heat_capacity`: number, plugin, 단위 `kJ/mol/K`<br>`compressibility`: number, plugin, 단위 `1/bar`<br>`status`: enum(`raw`, `processed`), 필수, system<br>`quality`: enum(`ok`, `check`), system (검토 필요) |
+| `sim_analysis` | `35_Sim_Analysis` | `SAN-{date:YYMMDD}-{seq:02d}`, 범위 `[date]`, `^SAN-[0-9]{6}-[0-9]{2,}$`, `SAN-261115-01` | `runs`: link_list → `sim_run`, 필수, 부모 링크<br>`date`: date, 필수 (검토 필요) |
 
 - 엣지: `codebase → system`(`system.codebase`, one, 선택), `sim_protocol → system`(`system.protocol`, one, 선택), `system → sim_input`(`sim_input.system`, one, 필수), `sim_input → sim_run`(`sim_run.input`, one, 필수), `sim_run → sim_analysis`(`sim_analysis.runs`, many, 필수). `lineage_chain: [codebase, sim_protocol, system, sim_input, sim_run, sim_analysis]` (검토 필요).
-- `analysis`: `entity: sim_run`, `selector_field: kind`, `state_field: status`(`raw` → `processed`), `quality_field: quality`, `data_path_field: data_path`. `trajectory_summary`는 `when: [md, mc]`를 맡고 `output_fields`는 `[obs_mean, obs_std, obs_drift, obs_sem, equil_time]`이다. `ppt_target_entities: [{entity: system}]` (검토 필요).
+- `analysis`: `entity: sim_run`, `selector_field: kind`, `state_field: status`(`raw` → `processed`), `quality_field: quality`, `data_path_field: data_path`. `trajectory_summary`는 `when: [md, mc]`를 맡고 `output_fields`는 `[obs_mean, obs_std, obs_drift, obs_sem, equil_time, temperature_mean, pressure_mean, density_mean, energy_drift, rmsd_mean, rg_mean, heat_capacity, compressibility]`이다. `ppt_target_entities: [{entity: system}]` (검토 필요).
 - 프리셋: `pending_runs`(table, `sim_run`에서 `status == raw`), `quality_overview`(table, `sim_run`을 `group_by: quality`로 세어 막대그래프), `walltime_by_host`(table, `group_by: host`, `{fn: avg, field: walltime_h, as: hours}`, 막대그래프), `system_lineage`(lineage, 파라미터 `system`, `direction: descendants`) (검토 필요).
 - `trajectory_summary`의 입력: 시간 열(`time_column`)과 숫자 열이 하나 이상 있는 시계열 CSV. 요약할 열은 노트의 `observable` 값이고 비어 있으면 `params.observable`이다. 평형은 앞에서 0%, 10%, …, `max_discard`까지 버려 보며, 남은 구간의 앞 절반과 뒤 절반의 평균 차가 `equil_tol` × 표준편차 이하가 되는 첫 지점을 평형 시점으로 삼는다. 찾지 못하면 `equil_time`은 기록하지 않고 뒤쪽 절반으로 나머지를 계산하며 품질은 `check`다 (검토 필요).
 - 출력: `obs_mean`, `obs_std`(표본 표준편차), `obs_drift`(직선 기울기 × 구간 길이), `obs_sem`(`n_blocks`개 블록 평균의 표준오차), `equil_time`. 플롯은 시계열에 평형 시점과 블록 평균을 겹쳐 그린 수렴 퀵룩이다 (검토 필요).
+- 열역학·구조 출력 여덟 개는 `obs_*`와 같은 평형 구간(평형 시점부터 끝까지, 평형 시점을 찾지 못하면 뒤쪽 절반)에서 계산한다. 읽는 열은 `params`가 정하고 기본값은 `07` 6.3의 런 CSV 열이다: `temperature_column: temperature_K`, `pressure_column: pressure_bar`, `density_column: density_kgm3`, `volume_column: volume_nm3`, `enthalpy_column: enthalpy_kJmol`, `conserved_column: conserved_kJmol`, `rmsd_column: rmsd_backbone_nm`, `rg_column: rg_nm`. `energy_drift`는 시간 열을 ps로 보고 ns 단위로 바꾼다. 식과 단위는 `03` 3.4에 있다.
+
+| 출력 | 읽는 열 | 값 |
+|---|---|---|
+| `temperature_mean` | `temperature_column` | 평균 온도(K) |
+| `pressure_mean` | `pressure_column` | 평균 압력(bar) |
+| `density_mean` | `density_column` | 평균 밀도(kg/m³) |
+| `energy_drift` | `conserved_column` | 보존 에너지를 시간에 맞춘 직선의 기울기(kJ/mol/ns) |
+| `rmsd_mean` | `rmsd_column` | 평균 골격 RMSD(nm) |
+| `rg_mean` | `rg_column` | 평균 회전 반경(nm) |
+| `heat_capacity` | `enthalpy_column`, `temperature_column` | NPT 엔탈피 요동으로 구한 정압 열용량 Cp(kJ/mol/K) |
+| `compressibility` | `volume_column`, `temperature_column` | 부피 요동으로 구한 등온 압축률 κ_T(1/bar) |
+
+- 이 여덟 출력은 읽는 열이 CSV에 없으면 계산하지 않는다. 그 필드는 노트에서 빈 값으로 남고, 열이 없다는 것만으로 품질을 `check`로 낮추지 않는다(`03` 3.3, 3.4). 그래서 이 열이 없는 `tbg` 세트의 LAMMPS CSV(`sample_raw_data/sim/`)는 지금처럼 `obs_*`만 채워 분석된다. 열은 있는데 값을 구하지 못하면 그 필드는 7.1의 표대로 빈 값이고 품질은 `check`다. `obs_*`의 계산과 7.2 표의 품질 조건은 바뀌지 않는다. MD 런 노트는 `observable: potential_kJmol`을 적는다.
 
 ## 11. 복제, 편집, 플러그인 신뢰 확인
 
@@ -752,3 +767,6 @@ WHERE s.type = 'stack' GROUP BY p.note_id, p.name, pv.text, pd.text ORDER BY pd.
 | 12 | 전환 때 정책·첨부 폴더·워커를 갱신하고 같은 id로의 전환은 아무것도 다시 만들지 않음 | 구현의 동작(`AppContext.apply_profile_change`, `api/profiles.set_active_profile`) |
 | 12 | 새 파일의 역할 폴더: 활성 프로파일 먼저, 없으면 지식 연결기와 웹 클리퍼는 그 역할을 선언한 다른 프로파일의 첫 값 | 구현의 동작을 설계로 정했다(`knowledge_store.role_folder`, `web_clipper._inbox_folder`, wave 3E G2) |
 | 12(역할 폴더) | 대체하는 워커는 설치된 프로파일에서 찾는다고 적고, PPT 수집기와 점검기의 실패 코드(`role_folder_missing`)를 더해 `03-workers.md` 1.1과 같은 표현으로 맞춤 | `knowledge_store.role_folder()`, `web_clipper._inbox_folder()`, `ppt_watcher._ImportRun._folder()`, `vault_auditor`의 `NO_FOLDER_CODE` |
+| 8.4 | 공통 엔티티의 `id_example`을 기본 샘플 세트 `md`의 노트 이름(`@chernyaeva2023apoe.import`, `@chernyaeva2023apoe`, `Isothermal compressibility`, `apoE2–FH 복합체 안정성`)으로 바꾸고, `id_example`도 세 프로파일에서 같아야 한다고 적음 | 기본 샘플을 실제 단백질 MD 데이터로 바꿨다(개요 D-33). 세 `profile.yaml`의 공통 엔티티는 바이트가 같다(`test_builtin_profiles_share_only_common_entities`) |
+| 10 | `computational-sim`의 이름 예시를 `md` 세트의 노트 이름(`CODE-gromacs`, `SPR-npt298-v1`, `INP-261110-01`, `SIM-261112-01`, `SAN-261115-01`)으로 바꾸고, `system`에 `force_field`, `water_model`, `ions`, `box`, `structure_path`를, `sim_input`에 `pressure_bar`, `thermostat`, `barostat`를, `sim_run`에 플러그인 출력 여덟 개(`temperature_mean`, `pressure_mean`, `density_mean`, `energy_drift`, `rmsd_mean`, `rg_mean`, `heat_capacity`, `compressibility`)를 더함. `trajectory_summary`의 `output_fields`, 열 이름 `params` 여덟 개, 평형 구간에서 계산한다는 점, 열이 없으면 빈 값이고 품질을 낮추지 않는다는 점을 적음 | NPT 단백질 MD 런(GROMACS `.edr`과 궤적)을 기록하고 요약하려면 역장·물 모델·압력 조절과 열역학·구조 요약값이 필요하다(개요 D-33, `07` 6.3). 열이 없는 `tbg` 세트의 LAMMPS CSV는 그대로 분석돼야 한다 |
+| 7.1(결과 처리 표), 7.2(`trajectory_summary` 행) | 입력에 열이 없어 계산하지 않은 출력은 빈 값으로 두고 품질을 낮추지 않는다는 행과, `trajectory_summary`의 열 이름 `params`를 더함 | 위 10장과 같은 변경 |

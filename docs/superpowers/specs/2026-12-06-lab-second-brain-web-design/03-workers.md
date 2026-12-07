@@ -224,6 +224,7 @@ def commit(self, job_id: str, *, skip_invalid: bool = False) -> BatchCommitResul
 |---|---|
 | 이 플러그인의 `output_fields` 중 결과에 유한한 숫자가 있는 것 | 그 숫자(`02` 2.3의 숫자 형식) |
 | 이 플러그인의 `output_fields` 중 결과에 없거나 NaN·무한대이거나 float로 바꿀 수 없을 만큼 큰 정수인 것 | 빈 값(`key:`). 이전 값이 지워지고 품질이 `check`가 된다 |
+| 이 플러그인의 `output_fields` 중 플러그인이 입력에 그 열이 없어 계산하지 않는다고 알린 것(3.4) | 빈 값(`key:`). 이전 값이 지워지고 품질은 바꾸지 않는다 |
 | `state_field` | `done_value` |
 | `quality_field` | `ok` 또는 `check` |
 
@@ -233,6 +234,27 @@ def commit(self, job_id: str, *, skip_invalid: bool = False) -> BatchCommitResul
 - `outcome`의 `rejected`는 결과 전체를 버린 것, `stale`은 6에서 버린 것이다. `analyze` 작업의 `result`는 그 행의 `{outcome, error_code, quality, batch_id}`다. 쓰기가 `GuardrailViolationError`로 막히면 `failed`와 그 코드이고, 패치 키가 `agent_patch_keys` 밖이면 쓰지 않고 `failed`(`patch_keys_invalid`)다. 이 둘은 알림을 올리지 않는다. `writes_suspended`와 `SnapshotFailedError`는 작업을 `suspended`로 끝낸다(1.2). 작업 상태는 `outcome`이 `failed`나 `rejected`면 `failed`, `written`과 `stale`이면 `succeeded`다. `written`이면 그 노트의 분석 알림(확인 요청 세 가지, `analysis_path_invalid`, `analysis_failed`)을 `resolve()`하고 실패 기억을 지운다.
 
 **테스트**: `test_scan_raw_note_writes_declared_keys_only`(줄 단위 diff가 선언 키뿐), `test_analyze_nan_output_cleared_and_quality_check`, `test_analyze_missing_path_raises_confirmation_and_does_not_run`, `test_analyze_processed_note_requires_overwrite_waiver`, `test_analyze_missing_conditions_requires_waiver`, `test_analyze_absolute_path_warns_and_does_not_run`, `test_analyze_note_changed_during_run_discards_result`, `test_scan_does_not_repeat_same_failure`, `test_plugin_extra_field_discards_whole_result`, `test_plugin_runs_in_child_process_not_app_process`, `test_untrusted_user_plugin_is_not_executed`, `test_llm_origin_patch_entity_note_denied`(`02`와 공유), `test_profile_switch_changes_scan_target`.
+
+### 3.4 `trajectory_summary`의 열역학·구조 출력
+
+`computational-sim`의 런 노트(`sim_run`)에 분석기가 쓰는 출력은 `obs_*` 다섯 개(`01` 10장)와 아래 여덟 개다. 여덟 개는 모두 `obs_*`와 같은 평형 구간, 곧 플러그인이 찾은 평형 시점부터 끝까지의 프레임(찾지 못하면 뒤쪽 절반)에서 계산한다. 읽는 열의 이름은 플러그인 `params`의 `*_column`이고(`01` 10장), 기본값은 `md` 샘플 세트의 런 CSV 열이다(`07` 6.3). 아래 식에서 평균 ⟨x⟩와 분산 var(x)는 평형 구간의 프레임에 대한 것이고, 분산은 `obs_std`와 같은 표본분산(n − 1로 나눈다)이다.
+
+| 필드 | 읽는 열(기본값) | 식 | 단위 |
+|---|---|---|---|
+| `temperature_mean` | `temperature_K` | T̄ = ⟨T⟩ | K |
+| `pressure_mean` | `pressure_bar` | ⟨P⟩ | bar |
+| `density_mean` | `density_kgm3` | ⟨ρ⟩ | kg/m³ |
+| `energy_drift` | `conserved_kJmol` | 보존 에너지 E_cons를 시간 t(ps)에 최소제곱 직선으로 맞춘 기울기 × 1000 | kJ/mol/ns |
+| `rmsd_mean` | `rmsd_backbone_nm` | ⟨RMSD⟩ | nm |
+| `rg_mean` | `rg_nm` | ⟨R_g⟩ | nm |
+| `heat_capacity` | `enthalpy_kJmol`, `temperature_K` | C_p = var(H) / (R · T̄²), R = 0.0083144626 kJ/(mol·K) | kJ/(mol·K) |
+| `compressibility` | `volume_nm3`, `temperature_K` | κ_T = var(V) / (k_B · T̄ · ⟨V⟩) × 10⁻²², k_B = 1.380649 × 10⁻²³ J/K | 1/bar |
+
+- **열용량**: NPT 앙상블의 엔탈피 요동식이다. H는 계 전체의 엔탈피(kJ/mol, 계 1몰당)이므로 C_p도 계 전체의 값이다. T̄는 같은 구간의 평균 온도다.
+- **등온 압축률**: NPT 앙상블의 부피 요동식이다. V는 nm³이고 var(V)/⟨V⟩(nm³ = 10⁻²⁷ m³)를 k_B·T̄(J)로 나누면 1/Pa이 되며, 1/bar = 10⁵ × (1/Pa)이라 두 환산을 합쳐 10⁻²²을 곱한다. 상온의 물은 약 4.5 × 10⁻⁵ /bar다.
+- **에너지 드리프트**: 시간 열(`time_column`)을 ps로 보고 기울기(kJ/mol/ps)에 1000을 곱해 ns당으로 적는다.
+- **열이 없을 때**: 읽는 열이 CSV에 없는 출력은 계산하지 않는다. 플러그인은 그 필드를 결과에서 빼고 입력에 열이 없어 계산하지 않았다고 분석기에 알리며, 분석기는 그 필드를 빈 값으로 두되 품질을 낮추지 않는다(3.3의 표, `01` 7.1). C_p와 κ_T는 온도 열도 있어야 한다. 그래서 이 열들이 없는 `tbg` 세트의 LAMMPS CSV(`sample_raw_data/sim/`)는 `obs_*`만 채우고 품질은 이 변경 전과 같다. 열은 있는데 유한한 값을 구하지 못하면 3.3의 표대로 빈 값이고 품질은 `check`다.
+- 새 출력은 품질 판정을 바꾸지 않는다. `quality: check`의 조건은 `01` 7.2 표의 `obs_*` 조건 그대로다.
 
 ## 4. PPT 수집기
 
@@ -788,3 +810,4 @@ class NotificationService:                               # backend/core/notifica
 | 4.2, 4.6, 8.2 | 같은 바이트·같은 내용으로 끝난 가져오기도 `ppt_failed`를 닫는다 | `PptWatcher._remember_good`; wave-7 P3 |
 | 1.3, 8.1 | 분석이 없는 프로파일로 바꾸면 분석기 알림을 닫는다 | `MeasurementAnalyzer.on_profile_changed`, `_resolve_owned_notifications`; wave-7 P3 |
 | 1.1(역할 폴더 규칙) | 워커별 규칙을 한곳에 적음: 지식 연결기와 웹 클리퍼는 대체하고 실패 코드가 다르다(`role_folder_missing`, `param_invalid`), 수집기와 점검기는 활성 프로파일만 쓰고 `role_folder_missing` | `knowledge_store.role_folder()`, `web_clipper._inbox_folder()`, `ppt_watcher._ImportRun._folder()`, `vault_auditor`의 `NO_FOLDER_CODE`; `01` 12장과 같은 표현 |
+| 3.3(패치 표), 3.4 | 입력에 열이 없어 계산하지 않은 출력은 빈 값이고 품질을 바꾸지 않는다는 행을 더하고, `trajectory_summary`의 열역학·구조 출력 여덟 개(`temperature_mean`, `pressure_mean`, `density_mean`, `energy_drift`, `rmsd_mean`, `rg_mean`, `heat_capacity`, `compressibility`)의 식, 단위, 계산 구간, 열이 없을 때의 처리를 적은 3.4를 새로 넣음 | 기본 샘플을 실제 단백질 NPT MD 데이터로 바꾸면서(개요 D-33, `07` 6.3) 런 요약에 열역학·구조 값이 필요해졌다. 이 열이 없는 `tbg` 세트의 LAMMPS CSV는 품질이 바뀌지 않아야 한다(`01` 10장) |
