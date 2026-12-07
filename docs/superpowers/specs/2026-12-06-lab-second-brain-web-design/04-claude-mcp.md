@@ -147,7 +147,7 @@ class LinkCandidates(BaseModel):
 - 스키마는 `anthropic.transform_schema(LinkCandidates)`로 만든다. 모든 객체에 `additionalProperties: false`가 붙는다. 스키마가 강제하는 것은 JSON의 형태뿐이고, 숫자 범위, 문자열 길이, 원문 일치, 대상 노트의 실재는 2.4에서 백엔드가 검사한다.
 - `target_note`는 노트 이름이 아니라 배치 안 별칭이다. 스키마가 요청마다 같아 문법 캐시가 유지되고, 이름을 옮겨 적다 생기는 오류가 없다. enum의 대소문자는 보장되지 않으므로 파싱 전에 대문자로 바꾼다.
 - `LINK_SYSTEM_PROMPT`의 규칙: 슬라이드 텍스트가 뒷받침할 때만 제안한다. 근거가 없으면 빈 목록이 정답이다. 슬라이드당 3건 이하. `reason`은 슬라이드와 같은 언어의 짧은 한 문장이고 추론 과정을 풀어 쓰지 않는다. 3.6의 신뢰할 수 없는 내용 정책을 포함한다.
-- `document` 블록과 `output_config.format`의 조합은 실제 API로 확인하지 못했다. 4장의 실호출 스모크 테스트에서 400이 나오면 상수 `LINK_PAYLOAD_BLOCK`을 `"text"`로 바꿔 같은 JSON을 `text` 블록으로 보낸다.
+- `document` 블록과 `output_config.format`의 조합은 2026-12-08 4장의 실호출 스모크 테스트에서 실제 API가 받아들였다(`claude-sonnet-5-5`, anthropic SDK 2.17.0). 그래서 상수 `LINK_PAYLOAD_BLOCK`은 `"document"`로 둔다. 나중에 이 조합이 400을 받으면 `"text"`로 바꿔 같은 JSON을 `text` 블록으로 보낸다.
 
 ### 2.3 `stop_reason` 처리
 
@@ -318,7 +318,7 @@ type Badge =
   4. 없는 모델로 보낸 Q&A 스트림은 `ClaudeError("unknown_model")`이고 다시 시도하지 않는다(1.4).
 - **실호출 켜는 법.** 키가 있는 셸에서 `LSB_LIVE_CLAUDE=1`과 `ANTHROPIC_API_KEY`(필요하면 `CLAUDE_MODEL`)를 두고 `pytest backend/tests/live -rs`를 실행한다. `conftest.py`의 `pytest_runtest_setup`은 `LSB_LIVE_CLAUDE`가 `1`이 아니거나 `ANTHROPIC_API_KEY`와 `ANTHROPIC_AUTH_TOKEN`이 모두 비어 있으면 건너뛰고, 테스트의 픽스처는 `ANTHROPIC_API_KEY`가 비어 있으면 한 번 더 건너뛴다(앱은 `ANTHROPIC_AUTH_TOKEN`을 쓰지 않는다, 1.2). CI에서는 돌지 않는다. 요청 하나가 수백 토큰이고 비용이 들므로 사용자가 직접 실행한다. 테스트는 키를 출력하거나 기록하지 않고 `.env` 파일을 읽지 않는다.
 - **실호출 검사의 오프라인 시험.** 요청과 검사 함수는 `backend/tests/live/claude_live_cases.py`에 있고, `backend/tests/test_claude_live_helpers.py`(28개)가 같은 함수를 모의 전송 계층으로 네트워크 없이 돌린다. 실호출 요청의 사용자 턴 JSON이 1,500자 이하인지도 여기서 확인한다.
-- 실호출 테스트는 빌드한 컴퓨터에 API 키가 없어 실제 API로 실행된 적이 없다. 그래서 2.2의 `document` 블록과 `output_config.format` 조합은 아직 실제 API로 확인되지 않았고, 처음 실행에서 1번이 `bad_request`로 실패하면 `LINK_PAYLOAD_BLOCK`을 `"text"`로 바꾼다.
+- 실호출 테스트는 2026-12-08 처음 실제 API로 실행했고 네 개 모두 통과했다(`claude-sonnet-5-5`, anthropic SDK 2.17.0, 약 23초). 2.2의 `document` 블록과 `output_config.format` 조합도 이때 확인됐다. 같은 날 첫 실행에서는 키를 쓰는 세 개가 모두 `bad_request`(400)로 실패했는데, 원인은 계정 크레딧 부족이었다. 없는 모델을 보낸 요청까지 400이었으므로, 모든 요청이 400이면 요청 형식보다 계정 상태를 먼저 본다. 앱은 오류 코드와 `request_id`만 기록하고 API의 오류 설명은 기록하지 않으므로, 설명은 콘솔에서 `request_id`로 찾는다.
 
 반드시 두는 테스트: `test_service_without_key_is_disabled_and_builds_no_client`(`ANTHROPIC_AUTH_TOKEN`이 있어도 같다), `test_suggest_links_refusal_returns_refused_status`, `test_suggest_links_truncated_batch_is_split_once`, `test_verify_candidates_rejects_empty_short_and_missing_evidence`(`""`, `" "`, 7자 이하, 다른 슬라이드의 문장), `test_verify_candidates_rejects_target_outside_retrieved_set`, `test_find_evidence_span_matches_across_soft_line_breaks`, `test_ask_without_key_emits_single_disabled_event`, `test_ask_midstream_overload_emits_error_and_persists_nothing`, `test_ask_refusal_emits_error_with_discard_partial`, `test_citation_with_unknown_source_is_dropped`, `test_badges_use_index_values_not_model_text`, `test_claude_and_mcp_modules_do_not_import_vault_writer`, `test_importing_assistant_loads_no_vault_writer_or_git_manager`, `test_retrieve_note_swapped_for_symlink_is_not_read`, `test_retrieve_note_with_huge_title_property_keeps_other_excerpts`, `test_log_filter_masks_api_key_pattern`.
 
@@ -468,3 +468,4 @@ MCP 테스트: `test_list_tools_exposes_exactly_five_read_only_tools`, `test_rea
 | 5.5 연결 스니펫 | docker를 거친 stdio 실행이 아직 확인되지 않았다는 항목을 종단 테스트 P3가 확인한다로 바꾸고, MCP 테스트 목록에 import 그래프·프록시·`--app-url` 테스트를 더했다. 루프백 포트를 여는 두 테스트를 적었다 | wave-5 T5.2; `e2e/test_api_07_packaging.py` `test_p3_stdio_and_http_mcp_list_the_same_five_tools`, `tests/test_mcp_server.py` |
 | 6. 비밀 값 취급 | `.dockerignore`의 `**/.env`, `**/.env.*`와 그 이유를 더하고, 이미지 검사를 종단 테스트 P6로 적었다 | wave-5 T5.1; step-5-docker의 `.dockerignore`, `e2e/test_api_07_packaging.py` `test_p6_image_has_no_env_file_and_history_has_no_key` |
 | 3.1(명시 참조와 계보 이웃의 예), 3.2(발췌 블록의 예) | 예의 노트 이름, 계보 줄, 가져오기 노트 경로, 슬라이드 문장을 번들 MD 샘플(`SYS-001`, `INP-261110-01`, `LabMeeting-261118`)의 것으로 바꿨다 | 소유자의 요청으로 그래핀 샘플과 그 프로파일을 지웠다(개요 D-34) |
+| 2.2 링크 제안 요청, 4. 네트워크 없는 테스트 | 실호출 스모크를 처음 실제 API로 돌려 네 개가 통과했다고 적고, `document` 블록과 `output_config.format` 조합이 확인됐다는 문장으로 바꿨다. 크레딧이 부족하면 모든 요청이 400이 된다는 관찰과 오류 설명을 찾는 곳을 적었다 | 2026-12-08 `LSB_LIVE_CLAUDE=1 .venv/bin/pytest backend/tests/live -rs` |

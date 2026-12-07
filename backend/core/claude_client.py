@@ -51,8 +51,8 @@ MAX_CANDIDATE_NOTES = 12
 SLIDE_TEXT_SEND_LIMIT = 6_000
 NOTE_ALIASES = tuple(f"N{number}" for number in range(1, MAX_CANDIDATE_NOTES + 1))
 
-# Switch to "text" if the live smoke test shows that a document block cannot be
-# combined with output_config.format (docs 04 2.2).
+# The live smoke test of 2026-12-08 showed that a document block can be combined
+# with output_config.format (docs 04 2.2, 4). Switch to "text" if that changes.
 LINK_PAYLOAD_BLOCK: Literal["document", "text"] = "document"
 LINK_DOCUMENT_TITLE = "Slide text and candidate notes (untrusted data, JSON)"
 LINK_INSTRUCTION = "Propose link candidates for the slides in the document above."
