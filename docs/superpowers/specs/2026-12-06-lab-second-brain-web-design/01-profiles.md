@@ -34,7 +34,7 @@
 | 오류 코드 | 단계 | 조건 |
 |---|---|---|
 | `yaml_error` | 1 | 파싱 실패, 중복 키, 크기 초과, 최상위가 매핑이 아님 |
-| `schema_error` | 1 | 모르는 키, 타입 불일치, 필수 키 누락, `schema_version`이 `1`이 아님. 다른 코드가 없는 2.3~2.5의 의미 규칙 위반도 여기에 든다: 형식이 틀린 타입 이름·필드 키·빠른 동작 id·템플릿 파일 이름·플러그인 모듈 이름, 반복된 필드 키·빠른 동작 id·플러그인 id, `values`가 없는 `enum`, 타입에 맞지 않는 `values`·`unit`·`link_to`·`options_filter`·`default_query`·`inverse_of`, `link_to`가 없는 링크 필드, `number`가 아닌 `plugin` 필드, `owner: system`이 아닌 `id_field`, `status_enum`과 `status` 필드의 불일치, `patch`가 아닌 동작의 `target_filter`, 폼에 없고 기본값도 없는 `create`의 필수 필드, `analysis` 필드의 타입·owner·품질 값, 두 플러그인이 맡은 같은 selector 값, `analysis` 없는 `analysis_plugins`, `link`가 아닌 `via`, `literature` 블록의 제약, `plugins/` 아래의 허용되지 않는 파일(1.1) |
+| `schema_error` | 1 | 모르는 키, 타입 불일치, 필수 키 누락, `schema_version`이 `1`이 아님. 다른 코드가 없는 2.3~2.5의 의미 규칙 위반도 여기에 든다: 형식이 틀린 타입 이름·필드 키·빠른 동작 id·템플릿 파일 이름·플러그인 id·플러그인 모듈 이름, 반복된 필드 키·빠른 동작 id·플러그인 id, `values`가 없는 `enum`, 타입에 맞지 않는 `values`·`unit`·`link_to`·`options_filter`·`default_query`·`inverse_of`, `link_to`가 없는 링크 필드, `number`가 아닌 `plugin` 필드, `owner: system`이 아닌 `id_field`, `status_enum`과 `status` 필드의 불일치, `patch`가 아닌 동작의 `target_filter`, 폼에 없고 기본값도 없는 `create`의 필수 필드, `analysis` 필드의 타입·owner·품질 값, 두 플러그인이 맡은 같은 selector 값, `analysis` 없는 `analysis_plugins`, `link`가 아닌 `via`, `literature` 블록의 제약, `plugins/` 아래의 허용되지 않는 파일(1.1) |
 | `bad_id` | 1 | `id`가 형식에 맞지 않음, 디렉터리 이름과 다름, 사용자 프로파일의 id가 내장 id와 같음 |
 | `bad_folders` | 1 | 공통 역할 11개 중 빠진 것이 있음, 폴더 값이 2.2의 규칙을 어김, 엔티티 `folder`가 2.3의 규칙을 어김 |
 | `reserved_name` | 1 | 예약된 타입, 필드 키, 변수 이름을 씀(2.3, 3.1) |
@@ -84,6 +84,7 @@ class ProfileRegistry:                                            # backend/core
 - `ProfileLoadReport.dir`는 Python 안에서는 서버의 팩 폴더 경로(절대 경로)이고 앱 내부에서만 쓴다. JSON으로 낼 때(`model_dump(mode="json")`, API 응답과 `profile_invalid`의 `details.report`)는 폴더 이름, 곧 프로파일 루트 기준 상대 경로만 나간다. 호스트 경로는 서버 밖으로 나가지 않는다.
 - `set_active()`는 검증에 실패한 프로파일이면 `ProfileInvalidError`(422 `profile_invalid`)를 낸다. 사용자 프로파일은 1·2단계 검증을 다시 돌려 실패하면 같은 오류를 내고, 신뢰 상태가 `required`이면 `PluginTrustRequiredError`(409 `plugin_trust_required`, 파일 목록 포함)를 낸다. 내장 프로파일은 2단계를 다시 돌리지 않는다(CI가 확인한다). 통과하면 `persist_active(profile_id)`로 `vault.yaml`에 쓰고 활성 id를 바꾼다.
 - 같은 id가 두 곳에 있으면(내장 id와 같은 이름의 사용자 폴더) 두 보고서가 모두 `reports()`에 나오고 사용자 쪽은 `bad_id`다. id로 찾는 모든 함수(`get`, `validate`, `list_files`, `read_file`, `save_file`, `trust_status`, `clone`의 원본)는 내장 프로파일을 돌려주므로 그 사용자 폴더는 화면에서 고칠 수 없다. 호스트에서 폴더 이름을 바꾼다.
+- 검증에 실패한 프로파일(내장과 사용자 모두)마다 `profile_invalid` 알림(`warning`, `03-workers.md` 8.2)이 하나 열려 있다. `path`는 없고 `params`는 `{profile_id, source, codes}`다. `source`는 `builtin` 또는 `user`, `codes`는 보고서의 오류 코드를 중복 없이 정렬한 목록이다. 보고서 본문과 메시지는 싣지 않고 설정 화면이 `reports()`로 보여 준다. `fingerprint`는 `params`를 키 순서로 직렬화한 JSON이다. `AppContext.report_profile_problems()`가 기동 때(서비스 설치 뒤, 색인 시작 전), 볼트 편입 뒤, 그리고 모든 `apply_profile_change()`(`reload`, 전환, 복제, 파일 저장. 11장, 12장) 안에서 `reports()`와 열린 알림을 맞춘다. 프로파일이 유효해지거나 없어지거나 오류 코드 집합이 바뀌면 열린 알림을 `resolve_param("profile_invalid", "profile_id", <id>)`로 닫고, 여전히 무효이면 새 `params`로 다시 올린다. 같은 `params`의 알림이 이미 열려 있으면 다시 올리지 않으므로 건수가 늘지 않는다. 사람이 닫은(dismiss) 알림은 오류 코드 집합이 바뀔 때까지 다시 나오지 않는다. 알림 서비스가 없거나 `vault.yaml`이 아직 없으면(볼트가 `unavailable`이거나 편입 전) 아무것도 하지 않는다. 알림을 맞추다 난 오류는 로그에만 남고 프로파일 변경을 막지 않는다.
 - `entity_for_type`, `field_type`, `required_keys`, `agent_patch_keys`, `literature`는 활성 프로파일, 내장 프로파일(`evidence-lab`, `device-lineage-eln`, `computational-sim` 순), 사용자 프로파일(id 오름차순) 순서로 찾아 처음 나온 정의를 쓴다.
 - `agent_patch_keys`는 그 타입이 `analysis.entity`이면 모든 `analysis_plugins[].output_fields`와 `state_field`, `quality_field`이고, 아니면 빈 집합이다(D-05, D-18). 분석 출처는 노트의 키가 아니므로 여기에 없다. 워커는 배치를 시작할 때 받은 스냅샷으로 그 배치를 끝낸다.
 - `required_keys`는 `VaultWriter`와 폼이 `fill_required`(`02` 10.2)에 넘길 필수 키를 구할 때, 그리고 `patch` 빠른 동작의 호출자가 패치를 적용한 뒤의 값에서 빈 필수 키를 찾을 때(3.2의 3) 부른다. `values`는 선언 타입으로 읽은 그 노트의 값이고 `required_when`은 3.3의 평가기로 판정한다. 선언이 없는 타입이면 빈 튜플이다.
@@ -177,13 +178,13 @@ class ProfileRegistry:                                            # backend/core
 | `analysis` | `entity`, `selector_field` | 분석 대상 엔티티(프로파일마다 하나)와 플러그인을 고르는 그 엔티티의 enum 필드 |
 | | `state_field`, `pending_value`, `done_value` | 분석 상태를 담는 `owner: system` enum 필드와 대기·완료 값 |
 | | `quality_field`, `data_path_field` | 값이 `ok`, `check`인 `owner: system` enum 필드(분석 전에는 빈 값)와 원본 경로를 담은 `path` 필드(D-13) |
-| `analysis_plugins[]` | `id`, `when` | 식별자(`origin_detail`의 `plugin:<id>`)와 이 플러그인이 맡는 selector 값의 목록. 항목끼리 값이 겹칠 수 없다 |
+| `analysis_plugins[]` | `id`, `when` | `^[a-z][a-z0-9_]*$`인 식별자(`origin_detail`의 `plugin:<id>`, 프로파일 안에서 유일. 형식이 틀리면 `analysis_plugins[i].id`의 `schema_error`)와 이 플러그인이 맡는 selector 값의 목록. 항목끼리 값이 겹칠 수 없다 |
 | | `module`, `output_fields` | `^[a-z_][a-z0-9_]*$`인 모듈 이름(`plugins/<module>.py`로만 해석한다)과 기록할 수 있는 필드키 목록(모두 `number`, `owner: plugin`) |
 | | `params`, `timeout_s` | 임계값과 설정의 map(스칼라 또는 스칼라 목록)과 시간 제한(초, 기본 60, 최대 600). 지수 표기는 `5.0e-6`처럼 소수점과 부호를 쓴다(PyYAML은 `5e-6`을 문자열로 읽는다) |
 | `ppt_target_entities[]` | `entity`, `via` | 이 타입의 노트 이름이 PPT 파일 이름이나 본문에 나오면 대상 후보다(D-16, 찾는 방법은 `03-workers.md`). `via`가 있으면 그 `link` 필드가 가리키는 노트를 대상으로 삼는다 |
 | `literature` | `import_entity`, `note_entity` | `@citekey.import.md`와 `@citekey.md`의 엔티티. 둘 다 `folder`가 `{literature}`이고 `filename_template`이 `@{citekey}.import`, `@{citekey}`여야 한다. `import_entity`는 `quick_capture: false`이고 `owner: human` 필드는 `status`만 둘 수 있다(다시 만들어도 유지되는 사람 소유 키다. `02-vault-core.md` 3.3 `human_owned_keys`의 `lit_import: [status]`와 4장). 엔티티에 "기계가 만든다"는 표시 키는 따로 없고 이 `import_entity` 지정이 그 표시다 |
 | | `citekey.pattern`, `citekey.generate` | citekey 검증 정규식과 생성 규칙(8.3) |
-| `audit_checks[]` | `id`, `title`, `severity`, `sql` | 식별자, LocalizedText, `warning` 또는 `info`, 점검 SQL(5장) |
+| `audit_checks[]` | `id`, `title`, `severity`, `sql` | 식별자, LocalizedText, `warning` 또는 `info`(점검의 분류. 주간 보고서와 요약은 이 값을 보이거나 이 값으로 세지 않는다, 5장), 점검 SQL(5장) |
 
 ### 2.6 주석 예시
 
@@ -375,6 +376,8 @@ value  = 숫자 | "true" | "false" | 큰따옴표 문자열 | 공백 없는 단�
 | `no_plugin` | info | 분석 대기 상태인데 selector 값을 맡는 플러그인이 없음 |
 | `audit_checks[].id` | 선언한 `severity` | 프로파일의 SQL이 돌려준 행. SQL은 6장의 `sql` 규칙을 따르되 `:파라미터`를 쓰지 않고, `note`(노트 이름) 열과 선택적인 `detail` 열을 돌려준다 |
 
+표의 `수준`과 `audit_checks[].severity`는 규칙의 분류다. 주간 점검 보고서와 요약(`AuditSummary`)은 항목에 수준을 표시하지 않고, 프로파일 점검 구역을 수준으로 나누거나 세지 않는다. `profile_issues`는 수준과 상관없이 모든 프로파일 점검 행의 수다. 예외는 계보 누락 구역 하나다. 이 구역은 `warning` 항목을 `info` 항목보다 먼저 나열하고, 요약의 `lineage_warnings`는 그 가운데 `warning`인 항목만 센다. `no_plugin`은 분석 대기 구역의 줄에 붙는 표시다(`03-workers.md` 6.2, 6.3).
+
 볼트 전체의 끊긴 링크와 고아 노트, 값 타입 불일치(`02` 2.2의 `issue`), 원본 경로 오류(`02` 1.2의 코드), 분석 대기(`state_field`가 `pending_value`)와 품질 확인(`quality_field`가 `check`)의 집계, 보고서 형식과 실행 주기는 `03-workers.md`가 소유한다.
 
 ## 6. 교차 질의 프리셋
@@ -455,7 +458,7 @@ class BaseAnalysisPlugin(ABC):
 | 경우 | 처리 |
 |---|---|
 | 정상 | 유한한 숫자인 출력 필드를 기록한다. 상태는 `done_value`, 품질은 플러그인의 값이다 |
-| 결과에 없는 출력 필드가 있거나 값이 NaN·무한대 | 그 필드는 빈 값으로 두고(다시 분석한 경우 이전 값을 지운다) 품질을 `check`로 낮추며 이유를 더한다 |
+| 결과에 없는 출력 필드가 있거나 값이 NaN·무한대이거나 `float`로 바꿀 수 없을 만큼 큰 정수 | 그 필드는 빈 값으로 두고(다시 분석한 경우 이전 값을 지운다) 품질을 `check`로 낮추며 이유를 더한다 |
 | `shape_errors()`가 비어 있지 않음(`check`인데 이유가 없음 등), `fields`에 `output_fields` 밖의 키가 있음, 플롯 파일이 `output_dir` 바로 아래의 일반 파일(심볼릭 링크가 아닌 것)이 아니거나 PNG가 아니거나 `MAX_PLOT_BYTES`를 넘음 | 결과 전체를 버린다. 노트는 바꾸지 않고 알림을 올린다 |
 | `PluginInputError`, 그 밖의 예외, 시간 초과, 비정상 종료 | 노트는 바꾸지 않고 알림을 올린다. 상태는 대기 그대로다 |
 
@@ -671,7 +674,7 @@ WHERE s.type = 'stack' GROUP BY p.note_id, p.name, pv.text, pd.text ORDER BY pd.
 | 내장 프로파일 | 모든 쓰기를 거부한다. 고치려면 복제한다 |
 | 프로파일 삭제 | v1에 없다. 호스트에서 폴더를 지운다 |
 
-- 저장은 읽을 때 받은 해시를 조건으로 하고(D-09와 같은 방식), 임시 파일에 쓴 뒤 원자적으로 교체한다. 이미 있는 파일을 해시 없이 저장하면 `file_exists`, 해시가 다르면 `write_conflict`(현재 내용 포함)다. 경로는 `pack_file`(1.1)을 거치므로 링크된 폴더를 통해서는 쓰지 않는다. 프로파일 파일은 볼트 밖이라 VaultWriter와 Git을 거치지 않는다. 저장, 복제, `reload` 뒤에는 레지스트리를 다시 읽고 쓰기 정책과 첨부 폴더를 새 합집합으로 바꾸며, 프로파일 지문(활성 id와 필드 타입 선언)이 달라졌으면 색인을 다시 만든다(`02` 8.2).
+- 저장은 읽을 때 받은 해시를 조건으로 하고(D-09와 같은 방식), 임시 파일에 쓴 뒤 원자적으로 교체한다. 이미 있는 파일을 해시 없이 저장하면 `file_exists`, 해시가 다르면 `write_conflict`(현재 내용 포함)다. 경로는 `pack_file`(1.1)을 거치므로 링크된 폴더를 통해서는 쓰지 않는다. 프로파일 파일은 볼트 밖이라 VaultWriter와 Git을 거치지 않는다. 저장, 복제, `reload` 뒤에는 레지스트리를 다시 읽고 쓰기 정책과 첨부 폴더를 새 합집합으로 바꾸며, 프로파일 지문(활성 id와 필드 타입 선언)이 달라졌으면 색인을 다시 만든다(`02` 8.2). 이어서 `profile_invalid` 알림을 맞추고(1.2) 워커에 변경을 알린다(`03-workers.md` 1.3).
 - **신뢰 확인**: `plugins/`에 `.py`가 있는 사용자 프로파일은 플러그인을 실행하기 전에 확인을 받는다(D-06). 화면에서 처음 활성화할 때 파일마다 경로, 크기, SHA-256을 보여 주고, 취소하면 전환하지 않는다. 확인 기록은 `/data/state/plugin_trust.json`(위치는 `02` 8.2)에 `{profile_id: {files: [{path, sha256}], confirmed_at}}`로 둔다. `confirm_trust()`가 쓰고 `trust_status()`가 디스크의 현재 파일과 견주어 읽는다(1.2).
 - 신뢰 목록은 `plugins/` 아래의 모든 `.py`(하위 폴더 포함, `__pycache__`와 링크 제외, 경로순)다. `trust_status()`는 부를 때마다 다시 해시한다. 내장 프로파일은 항상 `not_required`이고 파일 목록만 싣는다. 사용자 프로파일은 `.py`가 없고 `plugins/`가 1.1을 지키면 `not_required`, 기록이 현재 목록의 `(path, sha256)` 집합과 정확히 같고 `plugins/`가 1.1을 지키면 `confirmed`, 그 밖에는 `required`다. `plugins/`에 `.py`가 아닌 파일이나 링크가 있는 사용자 프로파일은 검증에 실패하고(1.1) 신뢰를 확인할 수도 없다(`confirm_trust()`가 422 `profile_invalid`). Python이 해시하지 않은 코드를 불러올 길을 막기 위해서다.
 - `confirm_trust()`는 화면에 보인 `(path, sha256)` 목록이 디스크와 정확히 같을 때만 기록한다. 다르면 `PluginFilesChangedError`(409 `plugin_files_changed`, 현재 목록 포함)를 내고 아무것도 쓰지 않는다. 분석기는 실행 직전에 `trust_status()`를 다시 부르고, 자식은 그때 확인한 해시의 바이트만 실행한다(7.1).
@@ -692,6 +695,7 @@ WHERE s.type = 'stack' GROUP BY p.note_id, p.name, pv.text, pd.text ORDER BY pd.
 
 - 전환하면 타입 해석의 우선순위가 바뀌므로 색인을 다시 만든다(`02` 8.2). 색인은 캐시이고 볼트 파일은 바뀌지 않는다. 같은 때에 쓰기 정책과 VaultWriter의 첨부 폴더를 새로 구하고 워커에 전환을 알린다(`03-workers.md` 1.3). 이미 활성인 id로 다시 전환하면 아무것도 다시 만들지 않는다. 활성 프로파일에 없는 타입의 노트는 색인, 검색, 편집, 역링크, 표 조회가 되고 계보 뷰, 점검, 자동 분석에서는 빠진다.
 - 역할 폴더 값이 다른 사용자 프로파일로 바꾸면 워커는 새 경로에 쓰고 예전 경로의 파일은 그대로 남는다. 보호는 합집합이라 두 경로 모두에 적용된다. 전환은 폴더를 만들지 않고, 폴더는 처음 쓸 때 VaultWriter가 만든다.
+- 새 파일을 둘 역할 폴더는 활성 프로파일의 값을 먼저 쓴다. 활성 프로파일이 없거나 그 역할을 선언하지 않았으면, 지식 연결기(`ppt_review`, `ppt_knowledge`, `03-workers.md` 5장)와 웹 클리퍼(`inbox`, `03-workers.md` 7장)는 그 역할을 선언한 다른 프로파일의 값 가운데 `role_paths()`(1.2)의 첫 값, 곧 내장 프로파일(1.2의 순서)을 사용자 프로파일보다 먼저 본 첫 값을 쓴다. 그런 프로파일이 하나도 없을 때만 실패한다(지식 연결기는 `role_folder_missing`, 웹 클리퍼는 `param_invalid`). 공통 역할 11개(2.2)는 모든 프로파일이 선언하므로, 활성 프로파일이 있으면 언제나 그 값이다. PPT 감시와 점검 워커는 활성 프로파일의 값만 쓴다.
 - 여러 프로파일이 같은 타입을 선언하면(복제본이 그렇다) 활성 프로파일의 정의가 우선하고, 그다음은 1.2의 순서다. 내장 3종끼리는 공통 엔티티(8.4)만 같은 선언으로 함께 갖고, 그 밖의 타입과 엔티티 폴더는 겹치지 않는다.
 - 공통 엔티티는 내장 3종이 모두 선언하므로 어느 내장 프로파일이 활성이어도 문헌 해석·개념·프로젝트 노트의 Quick-Capture가 나오고, 문헌 클립과 PPT 지식 연결도 그대로 동작한다. 공통 엔티티를 선언하지 않은 사용자 프로파일이 활성이면 그 Quick-Capture만 나오지 않고, 이미 있는 노트와 문헌 클립은 내장 선언으로 처리된다.
 
@@ -712,9 +716,13 @@ WHERE s.type = 'stack' GROUP BY p.note_id, p.name, pv.text, pd.text ORDER BY pd.
 | 1.2 | `ProfileLoadReport.dir`: Python은 절대 경로, JSON은 폴더 이름 | 호스트 경로가 응답으로 나가지 않게 했다(R2, `profile_model.ProfileLoadReport`) |
 | 1.2 | `set_active()`의 검증·신뢰 확인 순서와 오류를 적음 | 구현의 동작(`ProfileRegistry.set_active`) |
 | 1.2 | 내장 id와 같은 사용자 폴더는 `bad_id` 보고서만 남고 id로는 내장 프로파일이 찾힌다고 적음 | 설계가 다루지 않은 경우를 구현이 이렇게 처리한다(`ProfileRegistry.reload`의 `by_id`) |
+| 1.2 | `profile_invalid` 알림: 무효 프로파일마다 하나, `params` `{profile_id, source, codes}`, `fingerprint`, 맞추는 때(기동, 편입, 모든 프로파일 변경)와 닫는 조건, 닫은 알림의 유지 | 설계는 "알림에 보인다"만 적었고 올리는 코드가 없었다. Step 3 수정(wave 3E G1)이 `AppContext.report_profile_problems()`와 `sync_profile_problems()`로 만들었다 |
+| 1.2 | 오류 코드 표 `schema_error`에 형식이 틀린 플러그인 id를 더함 | 아래 2.5의 id 형식 검사(`profile_checks._check_plugins`) |
 | 1.2 | 스냅샷 JSON에서 `LocalizedText`는 적힌 모양 그대로, 집계 키는 `as` | 구현의 직렬화(`profile_model.FrozenModel`) |
 | 2.3 | `template` 파일 이름 규칙, `status_colors` 키는 `status_enum`의 값 | 1단계 검증이 확인한다(`profile_entity_checks.py`) |
 | 2.5 | `create` 동작의 기본값 규칙은 `owner: human`인 `required_fields`에만 적용 | 구현의 검사 범위(`CrossReferenceChecker._check_create_defaults`) |
+| 2.5 | `analysis_plugins[].id`는 `^[a-z][a-z0-9_]*$`(`ITEM_ID_PATTERN`), 어기면 `schema_error` | 형식 검사가 없어 `Raman-Spectrum` 같은 id가 검증을 통과하고 분석기가 `origin_detail` 검사에서 매번 실패했다(Step 3 검토 worker-writes-5, wave 3D F3) |
+| 2.5 | `audit_checks[].severity`는 분류이고 보고서와 요약이 보이거나 세지 않는다고 적음 | 설계 문서끼리(01 5장, 03 6.2·6.3) 쓰임이 맞지 않았다. 분류로만 두기로 정했다(wave 3E G4) |
 | 3.1 | `seq`는 `{seq}`가 없는 엔티티에서 `null` | 구현이 넘기는 값(`note_creation.NoteCreator._variables`) |
 | 3.1 | `import_entity`에서는 `clip_*` 이름도 필드 키로 쓸 수 없음 | 1단계 검증이 확인한다(`EntityChecker._check_field_name`) |
 | 3.1 | 시험 렌더가 `check_rendered`와 `parse_note`로 검사한다고 적음 | 생성 때의 검사와 같게 하려고 바꿨다(wave 2A 통합 수정) |
@@ -724,12 +732,14 @@ WHERE s.type = 'stack' GROUP BY p.note_id, p.name, pv.text, pd.text ORDER BY pd.
 | 4 | `{필드키}` 토큰은 `text`, `enum`, `link`, `date` 필드만 | 1단계 검증이 확인한다(`NameTemplateChecker`) |
 | 5 | `missing_parent`를 낸 필드는 `required_field_missing`으로 다시 보고하지 않음 | 같은 원인이 두 번 나오지 않게 했다(wave 3B T3.10, `vault_auditor.LineageChecker`) |
 | 5 | `audit_checks` SQL은 `:파라미터`를 쓰지 않음 | 1단계 검증이 확인한다(`_check_audit_checks`) |
+| 5 | 표 뒤에 `수준`과 `severity`는 분류이고, 계보 누락 구역만 `warning`을 먼저 나열하고 `lineage_warnings`가 `warning`만 센다는 문단을 더함 | 위 2.5와 같은 결정. 계보 구역의 정렬은 구현의 동작(`vault_auditor.LineageIssue.sort_key`, `AuditSummary`) |
 | 6 | `note` 파라미터는 볼트 경로도 받고 `note_types` 밖이면 422 | 구현의 동작(`TableService._resolve_note`) |
 | 6 | 프리셋 SQL의 값 하나는 1,000,000바이트 이하 | 큰 값 하나로 메모리를 다 쓰는 것을 막았다(Step 2 검토 queries-index-6, `vault_indexer.py`) |
 | 7.1 | 1단계가 `class Plugin`의 존재도 `ast`로 본다 | 구현의 검사 범위(`AnalysisChecker._check_module`) |
 | 7.1 | 자식 `backend.plugin_runner`가 확인한 해시의 바이트만 실행하고 종료 코드 0·1·2·3·4를 쓴다 | 신뢰 확인 뒤 파일이 바뀌는 경우를 막았다(api-security-1, wave 3B T3.7, `plugin_runner.py`) |
 | 7.1 | `plugins/` 안의 모듈은 `.py` 원본에서만 불러온다 | `.pyc`와 확장 모듈로 해시를 건너뛰는 길을 막았다(api-security-1, `plugin_runner.SourceOnlyLoader`) |
 | 7.1 | `shape_errors()`의 이유 검사(공백뿐인 것, 문자열이 아닌 것)와 플롯 파일 조건(바로 아래 일반 파일, PNG) | 구현의 검사 범위(`plugin_api.py`, `measurement_analyzer.plot_problem`) |
+| 7.1 | 결과 처리 표: `float`로 바꿀 수 없는 큰 정수도 NaN·무한대처럼 그 필드를 비우고 `check` | `10**400` 같은 값에서 작업이 `OverflowError`로 끝났다(worker-writes-5, wave 3D F3, `measurement_analyzer.finite_number`) |
 | 8.3 | `{word}`는 정리하면 비는 낱말을 건너뛰고 불용어 판정은 정리한 뒤에 한다 | 문장 부호나 한글 낱말에서 빈 단어가 나오지 않게 했다(wave 3A T3.5, `batch_import._title_word`, `web_clipper._title_word`) |
 | 11 | 복제의 임시 폴더, 링크와 `__pycache__` 제외, 블록 단위 줄 교체, `bad_id`·`profile_id_taken` | 구현의 동작(`profile_files.copy_pack`, `rewrite_clone_header`) |
 | 11 | 플러그인은 내용도 내주지 않고 목록에는 경로·크기·해시만 | 구현의 동작(`ProfileRegistry.read_file`, `list_files`) |
@@ -737,5 +747,7 @@ WHERE s.type = 'stack' GROUP BY p.note_id, p.name, pv.text, pd.text ORDER BY pd.
 | 11 | 저장 충돌 코드, 링크 폴더로 쓰지 않음, 변경 뒤 정책·첨부 폴더 갱신과 지문 기준 색인 재구성 | 구현의 동작(`_check_if_match`, `AppContext.apply_profile_change`) |
 | 11 | 신뢰 목록의 범위, 세 상태의 판정, `.py`가 아닌 파일이 있는 팩은 확인할 수 없음 | `.py`만 있는 플러그인 폴더만 신뢰할 수 있게 했다(R2, `ProfileRegistry.trust_status`) |
 | 11 | `confirm_trust()`의 정확한 목록 비교와 409, 분석기의 실행 직전 재확인 | 구현의 동작(`ProfileRegistry.confirm_trust`, `measurement_analyzer`) |
+| 11 | 프로파일 변경 뒤 `profile_invalid` 알림을 맞추고 워커에 알린다고 적음 | `apply_profile_change()`가 둘 다 한다(wave 3E G1, `AppContext.apply_profile_change`, `supervisor.install`) |
 | 12 | `agent_patch_keys`는 합집합이 아니라 타입별 찾기 순서로 구한다 | 구현의 동작(`ProfileRegistry.agent_patch_keys`, `guardrails`) |
 | 12 | 전환 때 정책·첨부 폴더·워커를 갱신하고 같은 id로의 전환은 아무것도 다시 만들지 않음 | 구현의 동작(`AppContext.apply_profile_change`, `api/profiles.set_active_profile`) |
+| 12 | 새 파일의 역할 폴더: 활성 프로파일 먼저, 없으면 지식 연결기와 웹 클리퍼는 그 역할을 선언한 다른 프로파일의 첫 값 | 구현의 동작을 설계로 정했다(`knowledge_store.role_folder`, `web_clipper._inbox_folder`, wave 3E G2) |

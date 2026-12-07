@@ -280,7 +280,7 @@ limits: {max_note_bytes: 5242880, max_attachment_bytes: 20971520}
 - **사람 소유 키**: frontmatter는 해시 밖이다. 덮어쓸 때 기존 파일의 사람 소유 키 값을 새 내용에 옮겨 적고, 나머지 키는 새 내용으로 바뀐다. 사람 소유 키는 `generated.human_owned_keys`의 `"*"`와 그 클래스의 키다(`lit_import`의 `status`는 `01` 2.5의 `literature.import_entity`가 갖는 사람 소유 필드다). 프로파일의 엔티티 선언에서 따로 읽는 키는 없다. 디스크에서 사람이 지운 사람 소유 키는 새 내용에서도 지운다(삭제가 이긴다). 패처가 쓸 수 없는 값(`multiline`)은 원래 줄을 그대로 옮겨 적고, 중첩 값(`unsupported`)은 옮기지 않는다. `test_regenerated_literature_import_keeps_human_status`: 사람이 `status`를 `annotated`로 올린 가져오기 노트를 다시 만들면 본문은 새 내용이고 `status`는 `annotated`다.
 - **덮어쓰기 전 검사**: (1) 기존 파일의 frontmatter가 정상이고 `generated_by`가 비어 있지 않고 `body_sha256`이 64자 16진수여야 한다. 아니면 `reason="stamp_missing"`이다. (2) 현재 본문의 정규화 해시가 `body_sha256`과 같아야 한다. 아니면 `reason="body_edited"`다. (3) 통과하면 사람 소유 키를 옮기고 스탬프를 찍은 뒤, 결과 바이트가 디스크와 같으면 쓰지 않는다(`changed=False`, 감사 기록 없음). 60초 루프가 같은 내용을 다시 쓰지 않게 하는 장치다.
 - **막힌 쓰기**: 검사에 실패하면 원본은 두고 새 내용 전체를 `.labsb/pending/<pending_id>.md`에, 메타데이터 `{id, path, reason, created_at, origin, origin_detail, batch_id, action, current_sha256, new_sha256, dismissed}`를 `<pending_id>.json`에 저장한 뒤 `generated_file_edited`를 낸다. `pending_id`는 NFC 경로의 SHA-256 앞 16자라서 경로 하나에 대기 항목은 하나이고, 더 새로운 내용이 오면 교체한다.
-- **알림**: `(path, new_sha256)`이 처음일 때만 감사 로그에 `blocked`를 남기고 `generated_blocked` 알림을 올린다. 같은 내용으로 다시 막히면 반복하지 않는다. 이 문서가 올리는 알림은 `generated_blocked`, `writes_suspended`, `snapshot_failed`, `batch_commit_failed` 넷이고, 모두 `03` 8.1의 `NotificationService.notify(type, params, fingerprint, path=…)`로 올린다(종류, 수준, `params`는 `03` 8.2). `fingerprint`는 `generated_blocked`가 `new_sha256`, 나머지 셋이 원인 코드(`params.reason`)다. `path`는 `generated_blocked`가 막힌 파일의 경로, 나머지 셋이 `None`이다.
+- **알림**: `(path, new_sha256)`이 처음일 때만 감사 로그에 `blocked`를 남기고 `generated_blocked` 알림을 올린다. 같은 내용으로 다시 막히면 반복하지 않는다. 이 문서가 올리는 알림은 `generated_blocked`, `writes_suspended`, `snapshot_failed`, `batch_commit_failed` 넷이고, 모두 `03` 8.1의 `NotificationService.notify(type, params, fingerprint, path=…)`로 올린다(종류, 수준, `params`는 `03` 8.2). `fingerprint`는 `generated_blocked`가 `new_sha256`, 나머지 셋이 원인 코드(`params.reason`)다. `path`는 `generated_blocked`가 막힌 파일의 경로, 나머지 셋이 `None`이다. 나머지 셋은 원인이 사라진 것을 확인하면 `NotificationService.resolve(type, None)`으로 닫는다(7.5). `VaultWriter`가 받는 알림 창구 `Notifier`(`vault_writer.py`)는 `notify`와 `resolve(type, path) -> int` 두 메서드이고, 알림을 올리거나 닫다가 난 오류는 로그에만 남고 쓰기를 실패시키지 않는다.
 - **해소**: "내 것 유지"는 `PendingStore.dismiss(pending_id)`로 `dismissed: true`를 적고 같은 `new_sha256`에 대해 더 묻지 않는다. "새 것 채택"은 `WriteBatch.adopt_pending()`(`human_edit`, `if_match` 필수)으로 대기 내용을 써서 파일을 다시 기계 소유 상태로 돌리고 항목을 지운다. 병합은 에디터에서 직접 저장하는 것이고 그 파일은 사람 편집 상태로 남는다. 읽기는 `PendingStore.list()`와 `PendingStore.get(pending_id)`다.
 
 ## 5. 감사 로그
@@ -319,12 +319,13 @@ class VaultWriter:
     def batch(self, origin: WriteOrigin, origin_detail: str, action: str) -> ContextManager[WriteBatch]: ...
     def is_held(self, path: str) -> bool: ...          # 롤백 보류 여부(7.4)
     def peek_sequence(self, scope: SequenceScope) -> int: ...   # 쓰지 않고 다음 순번만(10.3)
-    def commit_human_edits(self) -> SnapshotInfo | None: ...   # 배치 뮤텍스 안에서 [human] 커밋(7.3)
+    def commit_human_edits(self, *, wait_s: float | None = None) -> SnapshotInfo | None: ...   # 배치 뮤텍스 안에서 [human] 커밋(7.3). wait_s 안에 뮤텍스를 못 잡으면 None
     def rollback_preview(self, batch_id: str) -> RollbackResult: ...
     def rollback(self, batch_id: str) -> RollbackResult: ...    # system:rollback 배치로 7.4를 실행
     def set_policy(self, policy: EffectivePolicy) -> None: ...  # 프로파일 변경 뒤 새 정책(3.4)
     def refresh_attachment_dirs(self) -> None: ...     # VaultPathConfig.attachment_dirs를 다시 펼친다
-    def set_notifier(self, notifier: Notifier | None) -> None: ...   # notify(type, params, fingerprint, *, path)
+    def set_notifier(self, notifier: Notifier | None) -> None: ...   # Notifier: notify(type, params, fingerprint, *, path), resolve(type, path) -> int
+    def resolve_suspension_if_recovered(self) -> bool: ...   # 사람이 아닌 배치가 지금 허용되면 writes_suspended를 닫고 True(7.5)
 class WriteBatch:
     id: str                                            # "YYYYMMDDTHHMMSS-<6 hex>", now_local() 기준
     def create(self, path: str, text: str) -> WriteResult: ...
@@ -351,7 +352,7 @@ class WriteBatch:
 
 ### 6.2 배치의 수명
 
-- **진입**: 사람이 아닌 배치는 배치 뮤텍스를 잡는다(한 번에 하나). 볼트 상태(8.3), 정책, 감사 로그(`degraded`면 `retry()`를 한 번 해 본다), Git 상태(7.5)를 이 순서로 확인해 이상이 있으면 그 배치의 쓰기는 모두 `writes_suspended`다(원인은 3.5). 이때 `writes_suspended` 알림을 원인 코드를 `fingerprint`로 올린다. `human_edit` 배치는 뮤텍스 없이 들어오고 볼트 상태만 본다.
+- **진입**: 사람이 아닌 배치는 배치 뮤텍스를 잡는다(한 번에 하나). 볼트 상태(8.3), 정책, 감사 로그(`degraded`면 `retry()`를 한 번 해 본다), Git 상태(7.5)를 이 순서로 확인해 이상이 있으면 그 배치의 쓰기는 모두 `writes_suspended`다(원인은 3.5). 이때 `writes_suspended` 알림을 원인 코드를 `fingerprint`로 올리고, 이상이 없으면 열린 `writes_suspended` 알림을 닫는다(7.5). `human_edit` 배치는 뮤텍스 없이 들어오고 볼트 상태만 본다.
 - **스냅샷**: 사람이 아닌 배치가 디스크를 실제로 바꾸는 첫 쓰기 직전에, 작업 트리에 변경이 있으면 `[agent-snapshot] <action>`을 커밋한다. 실패하면 `SnapshotFailedError`를 내고 그 배치는 아무것도 쓰지 않는다.
 - **스냅샷 뒤의 외부 변경**: 스냅샷을 이미 만든 배치가 다른 경로를 쓸 때, 그 경로가 HEAD와 다르면(스냅샷 뒤 Obsidian에서 저장했다) 쓰기 전에 그 경로 하나만 담은 `[agent-snapshot] <action>`을 커밋해 사람의 편집을 `[agent]` 커밋 밖에 둔다(`snapshot_paths`). 이 배치가 이미 쓴 경로의 디스크 해시가 배치가 쓴 해시와 다르면 다시 쓰지 않고 `WriteConflictError`다.
 - **종료**: 바뀐 경로 가운데 Git이 추적하는 것이 있으면 `[agent]` 커밋을 만든다(7.3). 예외로 끝나도 이미 쓴 파일은 되돌리지 않고, 그때까지 쓴 경로로 `[agent]` 커밋을 만들어 롤백할 수 있게 한 뒤 예외를 다시 던진다. 커밋이 실패하면 예외를 내지 않고 감사 `batch_commit_failed`와 알림만 남긴다(7.5). `human_edit` 배치는 바뀐 파일이 있을 때 유휴 타이머만 다시 시작한다(7.3).
@@ -433,6 +434,8 @@ git -C <vault> -c safe.directory=<vault> -c core.quotepath=false -c core.hooksPa
 - **Git에서 제외된 경로 거르기**: 배치 커밋과 롤백 커밋에 넘길 경로 목록에서, 7.2의 제외 블록에 든 폴더 아래의 경로(`git.track_generated_attachments`가 `false`일 때 클래스 `generated_attachment`의 경로)를 `git`을 부르기 전에 앱 코드에서 뺀다. 제외된 경로가 하나라도 섞이면 `add`와 `commit --only`가 모두 실패하기 때문이다. 판정은 제외 블록에 펼쳐 쓴 것과 같은 폴더 목록으로 하고 `git check-ignore`는 쓰지 않는다(`GIT_LITERAL_PATHSPECS=1`에서 동작하지 않는다). 이렇게 뺀 경로는 `Lsb-Excluded`에 세지 않는다. 사용자의 `.gitignore`가 무시하는 경로도 같은 이유로 뺀다. 커밋마다 작업 트리 전체에 `status --porcelain=v1 -z --ignored=matching --untracked-files=all`을 한 번 돌려 무시되는 경로를 찾고 `add --force`는 쓰지 않는다. 두 가지로 뺀 수는 감사 레코드 `batch_committed`의 `details.git_excluded`에 남는다(5장). `add` 뒤 `diff --cached`로 실제로 바뀐 것이 없으면 커밋하지 않는다. 남는 경로가 없으면 커밋을 만들지 않고 배치를 정상 종료하며 감사 레코드 `batch_committed`의 `commit`은 `null`이다. 그런 배치는 스냅샷 목록에 없고 롤백할 수 없다. 테스트는 `test_batch_commit_leaves_out_git_excluded_attachments`(노트와 플롯을 쓴 배치의 `[agent]` 커밋에 노트만 있다)와 `test_batch_with_only_excluded_paths_makes_no_commit`이다.
 - `[human]` 커밋의 유휴 시간은 10분이고 생성자 인자 `human_idle_seconds: float = 600`으로 받는다. (검토 필요)
 - 유휴 타이머와 종료 훅은 `commit_human_edits()`(7.4)를 부른다. 테스트는 타이머를 기다리지 않고 이 메서드를 직접 부른다(`test_human_edit_allowed_and_human_commit_created`: 사람의 저장이 허용되고 `[human]` 커밋이 생긴다).
+- 유휴 타이머의 커밋은 배치 뮤텍스를 기한 없이 기다린다. 앱 종료 때의 커밋은 한도가 있다. 종료 훅(`AppContext.close()`)은 유휴 타이머를 끄고, 볼트가 `initialized`일 때만 `VaultWriter.commit_human_edits(wait_s=FINAL_HUMAN_COMMIT_WAIT_S)`(3초, `app_context.py`)를 부른다. 3초 안에 뮤텍스를 잡지 못하면(감독자가 유예 시간 뒤 버린 작업이 아직 배치를 쥐고 있다, `03` 1.3) 경고 한 줄을 로그에 남기고 커밋하지 않는다. 편집은 작업 트리에 그대로 남는다. Git 오류로 실패해도 로그에만 남긴다. 이 한도는 종료 전체가 compose의 30초 종료 유예 안에 끝나게 하기 위한 것이다(`07` 4.2).
+- 다음 기동은 커밋하지 않은 변경이 있는 작업 트리를 그대로 받아들이고(8.3), 볼트가 `initialized`이면 기동할 때 `[human]` 유휴 타이머를 한 번 건다(`AppContext.arm_human_commit_timer()`). 그래서 남은 편집은 유휴 시간 뒤의 `[human]` 커밋이나, 그보다 먼저 오는 사람이 아닌 배치의 `[agent-snapshot]`에 들어간다.
 
 ### 7.4 목록, 차이, 롤백
 
@@ -476,7 +479,7 @@ def commit_human_edits(self) -> SnapshotInfo | None: ...            # [human] �
 | D | 무엇이든 | 건드리지 않는다(`[agent]` 커밋에는 생기지 않는 상태다) | `conflict: unsupported_change` |
 
 - 충돌 경로를 강제로 되돌리는 옵션은 v1에 없다. `[rollback]` 커밋은 롤백 대상이 아니다. Git에서 제외된 첨부는 롤백되지 않고 남는다. 히스토리는 그대로이므로 호스트의 git으로 어느 시점이든 꺼낼 수 있다.
-- **롤백 보류**: `.labsb/rollback_holds.json`에 `{path, batch_id, created_at}` 목록으로 둔다. `git_manager.py`의 `RollbackHoldStore`가 임시 파일과 교체로 쓴다. 경로는 NFC로 적고 비교와 중복 제거는 NFC+casefold로 한다. `created_at`은 초 단위 ISO-8601이다. 보류가 걸린 경로에 대한 `agent` 쓰기는 `rollback_hold`로 거부하므로 워커가 되돌린 작업을 곧바로 되풀이하지 않는다. 그 경로에 `human_triggered` 쓰기가 성공하면(사용자가 분석 실행이나 재스캔을 다시 눌렀다) 보류가 풀린다. 워커는 비용이 드는 작업 전에 `VaultWriter.is_held(path)`를 본다.
+- **롤백 보류**: `.labsb/rollback_holds.json`에 `{path, batch_id, created_at}` 목록으로 둔다. `git_manager.py`의 `RollbackHoldStore`가 임시 파일과 교체로 쓴다. 경로는 NFC로 적고 비교와 중복 제거는 NFC+casefold로 한다. `created_at`은 초 단위 ISO-8601이다. 보류가 걸린 경로에 대한 `agent` 쓰기는 `rollback_hold`로 거부하므로 워커가 되돌린 작업을 곧바로 되풀이하지 않는다. 그 경로의 바이트를 실제로 바꾸는 `human_triggered` 쓰기가 성공하면 보류가 풀린다(6.3의 9단계). 경로마다 그런 쓰기는 다음과 같다. 분석 노트는 사람이 누른 분석 실행, PPT 가져오기 노트는 사람의 재스캔이나 가져오기 알림 확인이다. 지식 노트(`ppt_knowledge`)와 연결 후보(`ppt_review`)는 사람이 시작한 Track B 실행만 푼다. 승인 화면의 추천 실행과, 사람이 시작한 가져오기가 내용이 바뀐 덱에 이어 넣는 Track B가 그것이다(`03-workers.md` 4.2, 5.4). 지식 노트 동기화(`knowledge_sync`)는 누가 요청했든 `agent`로 쓰므로 보류를 풀지 않고 보류된 지식 노트를 건너뛴다. 그래서 재스캔만으로는 지식 노트의 보류가 풀리지 않는다. 승인 화면의 결정과 연결 해제는 `human_edit`이라 보류가 걸린 후보에도 쓰지만 보류를 풀지 않는다. 워커는 비용이 드는 작업 전에 `VaultWriter.is_held(path)`를 본다.
 
 ### 7.5 실패 처리
 
@@ -492,7 +495,12 @@ def commit_human_edits(self) -> SnapshotInfo | None: ...            # [human] �
 
 - 상태 판정 순서는 저장소 형태(`unsupported_layout`) → 설정(`unsafe_config`) → 진행 중 작업 → detached HEAD → `index.lock`이다. `status()`는 `index.lock`을 기다리지 않는다. `unsupported_layout`과 `unsafe_config`에서 `status()`는 상태 말고는 빈 값(`branch`, `head`, `upstream`, `ahead`는 `None`, `dirty_files`는 0, `remotes`는 빈 목록)을 돌려준다.
 
-- `git` 상태가 `ok`가 아니면 사람이 아닌 배치는 `writes_suspended`로 거부하고 알림을 올린다. 사람의 저장은 계속되고 `[human]` 커밋만 미뤄진다. 이 절의 알림 셋(`writes_suspended`, `snapshot_failed`, `batch_commit_failed`)도 `03` 8.1의 `NotificationService.notify()`로 올리고(4장), 상태가 `ok`로 돌아오면 `resolve()`로 닫는다. `index.lock`의 대기 횟수(2초 × 5회)와 오래된 잠금의 기준(60초)은 기본값이다. (검토 필요)
+- `git` 상태가 `ok`가 아니면 사람이 아닌 배치는 `writes_suspended`로 거부하고 알림을 올린다. 사람의 저장은 계속되고 `[human]` 커밋만 미뤄진다. 이 절의 알림 셋(`writes_suspended`, `snapshot_failed`, `batch_commit_failed`)도 `03` 8.1의 `NotificationService.notify()`로 올리고(4장), 원인이 사라진 것을 확인하면 `VaultWriter.resolve()`가 `NotificationService.resolve(type, None)`으로 그 종류의 열린 알림을 모두 닫는다. 닫는 때는 알림마다 다르다. Git 상태가 `ok`여도 커밋이 실패할 수 있으므로 두 커밋 알림은 상태가 아니라 다음 성공으로 닫는다.
+  - `writes_suspended`: 사람이 아닌 배치가 정지 사유 없이 들어올 때(6.2), 그리고 정지로 끝난 작업이 있은 뒤 감독자의 틱이 볼트·Git·감사·정책 상태가 모두 정상인 것을 볼 때(`resolve_suspension_if_recovered()`, 배치 뮤텍스를 잡지 않는다, `03` 1.2). `human_edit` 배치는 Git, 감사, 정책을 보지 않으므로 이 알림을 닫지 않는다.
+  - `snapshot_failed`: 사람이 아닌 배치의 스냅샷 단계(6.2)가 성공했을 때(작업 트리가 깨끗해 커밋할 것이 없던 경우 포함)와 롤백이 성공했을 때(롤백은 자기 스냅샷을 만든다, 7.4).
+  - `batch_commit_failed`: 배치 종료나 롤백이 실제로 커밋을 만들었을 때. Git에서 제외된 첨부만 쓴 배치처럼 커밋 없이 끝난 배치는 닫지 않는다.
+- 볼트 안에 앱이 읽을 수 없는 파일(권한이 없는 파일 등)이 있으면 작업 트리 전체를 담는 커밋의 `git add -A`가 실패한다. 그동안 사람이 아닌 배치는 스냅샷 단계에서 `SnapshotFailedError`로 끝나 아무것도 쓰지 않고 `snapshot_failed` 알림이 열린 채 남는다. `[human]` 커밋도 같은 이유로 실패하고 로그에만 남는다. 앱은 그런 파일을 건너뛰거나 고치지 않는다. 사람이 호스트에서 파일을 고치면 다음 배치의 스냅샷이 성공하고 알림이 닫힌다. 이것은 의도한, 눈에 보이는 실패다.
+- `index.lock`의 대기 횟수(2초 × 5회)와 오래된 잠금의 기준(60초)은 기본값이다. (검토 필요)
 
 ## 8. 상태 위치와 첫 기동
 
@@ -532,7 +540,7 @@ git:
 | `VAULT_PATH`의 상태 | 판정 | 동작 |
 |---|---|---|
 | `unavailable` | 없음, 디렉터리 아님, 쓸 수 없음, `vault.yaml`이 형식에 맞지 않거나 읽히지 않음(8.1), 시드할 폴더가 없음 | 쓰지 않는다. 워커를 띄우지 않고 원인을 보여 준다 |
-| `initialized` | `.labsb/vault.yaml`이 있고 읽힌다 | 정상 기동. `.git`이 없으면 7.2의 초기화를, 디렉터리면 제외 블록 다시 쓰기를 한다 |
+| `initialized` | `.labsb/vault.yaml`이 있고 읽힌다 | 정상 기동. `.git`이 없으면 7.2의 초기화를, 디렉터리면 제외 블록 다시 쓰기를 한다. 작업 트리에 커밋하지 않은 변경이 있어도 받아들이고 `[human]` 유휴 타이머를 건다(7.3) |
 | `read_only` | `vault.yaml`의 `format_version`이 앱보다 새것 | 읽기만 한다(8.1) |
 | 빈 폴더 | 항목이 없다(`.DS_Store`는 무시) | `SEED_SAMPLE_VAULT`가 참(기본)이면 `vault_state.py`가 `sample_vault/`(이미지에서는 `/app/sample_vault`)를 NFC 이름으로 복사하고 `bootstrap: seeded`, 아니면 `bootstrap: empty`다. 이어서 `vault.yaml` 작성 → 7.2의 저장소 초기화 → 전체 색인 |
 | `adoption_required` | 비어 있지 않고 `vault.yaml`이 없다 | 아무것도 쓰지 않는다. 미리보기를 보여 주고 사용자가 프로파일을 골라 확인하면 `vault.yaml`(`bootstrap: adopted`) 작성 → 7.2 → 전체 색인. `.git`이 디렉터리인데 작업 트리가 깨끗하지 않으면(7.2의 판정) 거절한다 |
@@ -713,17 +721,20 @@ def fill_required(text: str, required: Sequence[str], *, list_keys: Collection[s
 | 3.5 | `generated_file_edited`, `frontmatter_invalid`, `size_limit`의 `details`, `human_edit`의 `llm:` 거부, 크기 한도의 `human_edit` 적용 | 판정기 |
 | 3.5 | `writes_suspended`의 `details.reason` 값과 판정 시점, 거부 판정 순서, 잘못된 `origin_detail`의 `ValueError` | `vault_writer.py`, `guardrails.py` |
 | 4 | 사람이 지운 사람 소유 키, `multiline` 값의 줄 복사, 중첩 값 | `_carry_human_keys` |
+| 4 | 알림 창구 `Notifier`에 `resolve(type, path) -> int`가 더해지고 세 Git 알림을 닫는다고 적음, 알림 오류는 쓰기를 실패시키지 않음 | 알림을 닫는 코드가 없어 원인이 사라져도 열린 채 남았다(wave 3E G1, `vault_writer.Notifier`, `VaultWriter.resolve`) |
 | 5 | 결과별 `details`(`git_excluded`, 롤백 요약, `restore` 레코드) | 감사 레코드 |
 | 5 | 쓰는 모듈은 `audit_log.py`, 여는 방식, 끊긴 줄, `fsync` 대상 | `audit_log.py` |
 | 5 | 대기열과 `retry()`, ASCII 이스케이프, 버리는 레코드 | 기록 실패 처리 |
 | 5 | 회전 기준(10,000,000바이트, 쓸 레코드 포함)과 같은 초의 접미 | 회전 구현 |
 | 6.1 | 생성자, `commit_human_edits`, `rollback_preview`, `rollback`, `set_policy`, `refresh_attachment_dirs`, `set_notifier`, `restore_batch`, `WriteResult.trashed_to` | `vault_writer.py`의 공개 API |
 | 6.1 | 오류 클래스 목록 | `vault_writer.py` |
+| 6.1 | `commit_human_edits(*, wait_s)`, `resolve_suspension_if_recovered()`, `set_notifier`의 `Notifier` 두 메서드 | 종료 커밋의 한도(wave 3D F5)와 알림 닫기(wave 3E G1) |
 | 6.1 | 휴지통 이름의 숫자 접미, 전역 잠금, 없는 대상, `PPT_Imports` 첨부의 다른 바이트 | `move_to_trash`, `write_attachment` |
 | 6.1 | `write_generated` 덮어쓰기의 필수 필드 채우기, `adopt_pending`의 동작 | 쓰기 구현 |
 | 6.2 | 진입 검사의 순서, `retry()`, `writes_suspended` 알림, `human_edit`의 볼트 상태 검사 | `_suspension_reason` |
 | 6.2 | 스냅샷 뒤 외부 변경의 경로 단위 `[agent-snapshot]`과 `write_conflict` | `_keep_foreign_change_out` |
 | 6.2 | 종료 커밋 실패는 예외를 내지 않음, `[human]` 타이머는 바뀐 것이 있을 때만 | `_finish` |
+| 6.2 | 진입 검사에 이상이 없으면 열린 `writes_suspended`를 닫음 | wave 3E G1, `VaultWriter.batch` |
 | 6.3 | 잠금 키 `path:`·`dir:`·`name:`, 잠금 안의 재해석 | 동시 생성의 경합 |
 | 6.3 | 배타 생성·이름 유일성을 `If-Match`보다 먼저, 없는 파일 덮어쓰기는 `write_conflict` | `_write`의 순서 |
 | 6.3 | 5–6단계를 새 바이트 만들기(채우기 → 사람 키 → 스탬프) → 내용 판정 순으로 바꿈 | `_write`의 순서 |
@@ -741,10 +752,14 @@ def fill_required(text: str, required: Sequence[str], *, list_keys: Collection[s
 | 7.2 | 생성 첨부 폴더를 고르는 프로파일을 3.4의 합집합으로 고침 | `generated_attachment_folders(registry.role_paths("attachments"))`(`app_context.py`) |
 | 7.3 | 경로 단위 `[agent-snapshot]` 행, `[agent]` 커밋의 명령 순서 | `snapshot_paths`, `_commit_paths` |
 | 7.3 | 사용자 `.gitignore` 거르기, `git_excluded`, 바뀐 것이 없으면 커밋하지 않음 | `_commit_paths` |
+| 7.3 | 종료 때의 `[human]` 커밋은 배치 뮤텍스를 3초(`FINAL_HUMAN_COMMIT_WAIT_S`)만 기다리고, 못 잡으면 경고만 남기고 편집을 작업 트리에 둠. 다음 기동이 유휴 타이머를 걸어 커밋 | 버린 작업이 뮤텍스를 쥐면 종료가 compose의 30초를 넘길 수 있었다(wave 3D F5, `AppContext.close`, `arm_human_commit_timer`) |
 | 7.4 | `rollback`의 인자, 목록과 `files_changed`의 계산 | `git_manager.py` |
 | 7.4 | 롤백 절차: 로그 탐색과 두 실패 이유, `restore_batch`의 범위 판정과 잠금, `diff-tree --raw`와 Python blob 계산, 심링크 부모, `restorable`, 보류를 커밋 전에, 색인은 대조 요청 | `rollback`, `restore_batch` |
 | 7.4 | 롤백 보류의 저장 모듈과 키 비교 | `RollbackHoldStore` |
+| 7.4 | 보류를 푸는 쓰기를 노트 종류마다 적음: 지식 노트와 후보는 사람이 시작한 Track B만, 동기화와 재스캔은 풀지 않음, 승인 화면의 결정·해제(`human_edit`)는 보류된 경로에 써도 보류를 둠 | 동기화는 항상 `agent`이고 Track B 기록은 작업의 origin으로 쓴다(wave 3D F1, wave 3E G2, `knowledge_linker._sync_deck`, `_record_track_b`) |
 | 7.5 | `unsafe_config`, `unsupported_layout` 행, 판정 순서, `status()`의 빈 값 | `_current_state`, `status` |
+| 7.5 | 세 Git 알림을 닫는 때를 알림마다 적음(Git 상태 `ok`가 아니라 진입 검사 통과, 감독자 틱, 스냅샷·커밋 성공) | 닫는 코드가 없었다. Git 상태 `ok`는 커밋이 되는지 보장하지 않으므로 다음 성공으로 닫게 만들었다(wave 3E G1) |
+| 7.5 | 읽을 수 없는 볼트 파일은 고칠 때까지 스냅샷을 `snapshot_failed`로 실패시킨다 | 그 파일을 건너뛰지 않고 실패를 드러내기로 정했다(wave 3E 열린 문제 2) |
 | 8.1 | `.labsb/` 파일마다 쓰는 모듈, `safe_dump`로 주석이 사라짐 | D-03 허용 모듈 |
 | 8.1 | `read_only`의 이유, 1보다 작은 `format_version`, `vault.yaml` 형식 검사와 `unavailable` 이유 | `vault_state.py` |
 | 8.2 | `idx_meta.mtime_format` | 색인 메타 |
@@ -752,6 +767,7 @@ def fill_required(text: str, required: Sequence[str], *, list_keys: Collection[s
 | 8.3 | 상태 표의 `unavailable` 조건, `initialized`의 Git 준비, `read_only` 행 | `VaultState._evaluate` |
 | 8.3 | `adoption_unsafe_git_config`, 프로파일 확인은 API, `AdoptionPreview` 필드 이름과 값이 있는 조건, 시드 복사 | `vault_state.py` |
 | 8.3 | `VaultStatus`의 `unsafe_config`, `reason` | `VaultStatus` |
+| 8.3 | `initialized` 볼트는 커밋하지 않은 변경이 있어도 기동하고 유휴 타이머를 건다 | 종료 커밋을 건너뛴 편집을 다음 기동이 커밋한다(wave 3D F5, `AppContext.arm_human_commit_timer`). 깨끗함 검사는 편입 때만 한다 |
 | 9.1 | `mtime`의 오프셋 표기, `line`의 기준, DDL 상수와 `VIEW_SCHEMA`, H1 규칙, 태그 미저장 | `index_schema.py`, `vault_indexer.py` |
 | 9.2 | `raw_properties`와 `PropertyRaw`, 항목 행의 `issue`, 숫자의 `text` | `vault_indexer.py` |
 | 9.2 | 프리셋 연결의 `SQLITE_LIMIT_LENGTH`, 재귀 CTE, 테이블 값 함수 거부, 시간 기준, `check_preset_sql`, 오류 코드 | `open_preset_connection`, `run_preset_sql` |

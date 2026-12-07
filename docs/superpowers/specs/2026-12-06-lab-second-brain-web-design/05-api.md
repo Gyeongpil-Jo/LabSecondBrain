@@ -9,7 +9,8 @@
 
 - 모든 경로는 `/api` 아래에 있다. 예외는 `/ws/events`(4장)와 `/mcp`(`04` 5.3)다. 프론트엔드와 백엔드가 항상 같은 이미지로 배포되므로 버전 접두는 두지 않는다.
 - 라우터는 모듈마다 `backend/api/<모듈>.py` 하나이고 3장의 절 제목에 파일 이름을 적는다. 공통 부분은 `backend/api/security.py`(2장), `errors.py`(1.2), `ws.py`(4장)에 둔다.
-- 본문은 UTF-8 JSON이고 키는 snake_case다. 예외는 파일 업로드(`multipart/form-data`), 첨부 응답(바이너리), 어시스턴트 스트림(`text/event-stream`)이다. JSON 요청의 `Content-Type`이 `application/json`이 아니면 415다.
+- 본문은 UTF-8 JSON이고 키는 snake_case다. 예외는 파일 업로드(`multipart/form-data`), 첨부 응답(바이너리), 어시스턴트 스트림(`text/event-stream`)이다.
+- JSON 본문을 읽는 경로에 본문이 있는 요청을 보내면서 `Content-Type`이 `application/json`이 아니면 415 `unsupported_media_type`이다(2.1의 5번 검사). 본문이 있다는 것은 `Content-Length`가 0보다 크거나 `Transfer-Encoding` 헤더가 있다는 뜻이다. `application/json`은 대소문자를 가리지 않고 `; charset=utf-8` 같은 매개변수를 붙여도 된다. `Content-Type`이 없거나 `text/plain`, `application/*+json`이면 415다. 본문이 없는 요청(본문 없는 POST 포함), multipart 업로드 경로, JSON 본문을 읽지 않는 경로, `/mcp`(SDK가 따로 검사한다, `04` 5.3)는 이 검사를 받지 않는다.
 - 요청 모델은 모두 Pydantic `extra="forbid"`라서 모르는 키는 422다. `actor`, `origin` 같은 주체 필드는 어떤 요청에도 없다(D-04).
 - 값이 없는 응답 필드는 생략하지 않고 `null`로 보낸다. 시각은 `now_local()` 기준의 오프셋 포함 ISO-8601 문자열, 날짜는 `YYYY-MM-DD` 문자열이다. `LocalizedText`는 응답에서 항상 `{ko, en}` 객체다. 예외는 3.12의 `profile`(`ProfileSnapshot` 그대로)이고, 그 안의 값은 `profile.yaml`에 적힌 모양 그대로 문자열 또는 `{ko, en}`이다(`01` 1.2).
 - 볼트 경로는 URL 경로 성분이 아니라 쿼리 `path`나 본문 필드로 받는다(`/`, 한글, 공백, `#`이 들어 있다). 서버는 NFC로 바꾼 뒤 `resolve_vault_path()`(`02` 1.1)에 넘긴다. 응답의 경로는 볼트 기준 NFC, `/` 구분이다.
@@ -37,7 +38,7 @@
 | 403 | `02` 3.5의 코드 중 아래에 따로 적지 않은 것, `profile_read_only`, `file_not_editable` | 가드레일 거부, 내장 프로파일 쓰기, 편집 대상이 아닌 프로파일 파일 |
 | 404 | `not_found`(없는 API 경로), `path_not_found`, `profile_not_found`, `form_not_found`, `preset_not_found`, `job_not_found`, `notification_not_found`, `conversation_not_found`, `snapshot_not_found`, `pending_not_found`, `attachment_not_found`, `slide_not_rendered`, `deck_not_found`, `clip_expired`, `import_expired` | 대상이 없음 |
 | 405 | `method_not_allowed` | 경로는 있고 메서드가 다름 |
-| 409 | `write_conflict`, `note_exists`, `file_exists`, `name_conflict`, `name_ambiguous`, `path_ambiguous`, `path_case_conflict`, `generated_file_edited`, `rollback_hold`, `rollback_not_applicable`, `sequence_exhausted`, `no_active_profile`, `plugin_trust_required`, `plugin_files_changed`, `profile_id_taken`, `evidence_not_found`, `confirmation_required`, `claude_disabled`, `vault_not_adoptable`, `adoption_dirty_worktree`, `adoption_unsafe_git_config`, `auto_link_not_found`, `notification_closed` | 현재 상태와 충돌 |
+| 409 | `write_conflict`, `note_exists`, `file_exists`, `name_conflict`, `name_ambiguous`, `path_ambiguous`, `path_case_conflict`, `generated_file_edited`, `rollback_hold`, `rollback_not_applicable`, `sequence_exhausted`, `no_active_profile`, `plugin_trust_required`, `plugin_files_changed`, `profile_id_taken`, `evidence_not_found`, `confirmation_required`, `claude_disabled`, `vault_not_adoptable`, `adoption_dirty_worktree`, `adoption_unsafe_git_config`, `auto_link_not_found`, `notification_closed`, `batch_partially_committed` | 현재 상태와 충돌 |
 | 413 | `payload_too_large`, `size_limit` | 요청 본문과 파일의 크기 한도 |
 | 415 | `unsupported_media_type` | 1.1 |
 | 421 | `host_not_allowed` | 2.2의 검사 |
@@ -50,9 +51,12 @@
 | 504 | `timeout`(클립), `knap_timeout`, `query_timeout` | 시간 제한 초과 |
 
 - 상태는 `errors.py`의 표(`STATUS_BY_CODE`)가 코드로 정한다. 표에 없는 코드로 오류를 만들려면 상태를 함께 줘야 하고, 그렇지 않으면 결함으로 보고 예외가 난다.
-- Starlette가 직접 내는 4xx 가운데 위 표에 없는 상태는 원래 상태를 그대로 두고 `code`만 `bad_request`로 바꾼다.
+- Starlette와 FastAPI가 직접 내는 4xx 가운데 위 표에 없는 상태는 원래 상태를 그대로 두고 `code`만 `bad_request`로 바꾼다. `bad_request`는 `STATUS_BY_CODE`에 없는 일반 코드다. JSON 본문을 UTF-8로 풀 수 없는 경우가 여기에 들어 400 `bad_request`다. JSON 문법 오류는 FastAPI가 검증 오류로 내므로 422 `validation_error`(`type: "json_invalid"`)다.
+- 값이 너무 깊게 중첩된 본문은 422 `validation_error`이고 `details`는 `{errors: [{loc: ["body"], msg: "The request nests values too deeply.", type: "json_too_deep"}]}`다. 본문 파싱이 `RecursionError`로 실패한 경우와, 파싱은 되었지만 라우트 코드가 재귀 한도에 걸린 경우가 모두 이것이고, 스택은 WARNING 로그에만 남긴다. 어느 경로에나 적용된다.
 - 경로가 다루지 않는 종류의 파일(`.md`가 아닌 파일의 노트 읽기, `.canvas`가 아닌 경로의 캔버스 요청, 후보가 아닌 파일의 승인 요청 등)은 422 `validation_error`이고 `details.errors`에 그 위치를 싣는다.
-- 413 `size_limit`는 일괄 가져오기 업로드의 한도(3.4)이고 `details`는 `{limit_bytes, bytes}` 또는 `{limit_rows, rows}`다. 428의 `details`는 `null`이고, 쓰기 계층이 판정한 경우(알림의 "새 것 채택" 등)는 `{path}`다.
+- 413 `size_limit`는 두 곳에서 나온다. 일괄 가져오기 업로드의 한도(3.4)이면 `details`는 `{limit_bytes, bytes}`, `{limit_rows, rows}`, `{limit_columns, columns}` 중 하나다. 쓰기 정책의 크기 한도(`02` 3.5의 가드레일 코드)이면 `details`는 `{size, limit}`에 `guardrail`이 붙은 것이다. 428의 `details`는 `null`이고, 쓰기 계층이 판정한 경우(알림의 "새 것 채택" 등)는 `{path}`다.
+- 422 `param_invalid`의 `details`는 경로마다 다르다. 예를 들어 템플릿 폼, 일괄 가져오기, 웹 클립은 `{field}`, 프리셋 실행은 `{param}`, 승인 큐의 `unlink`는 `{role}`(3.6)이다.
+- 409 `batch_partially_committed`는 일괄 가져오기 실행이 노트 일부를 만든 뒤 멈춘 경우다(3.4). `details`는 `{batch_id, created: string[], cause}`이고, `cause`는 멈추게 한 오류의 코드(예: `index_not_ready`, `writes_suspended`. 코드가 없으면 `internal`)다.
 - `job_failed`, `worker_disabled`는 HTTP 응답에 쓰이지 않는다. 1.6의 `Job.error.code`(`internal`도 같은 자리에 쓰인다)다. `bad_datetime`은 일괄 가져오기 미리보기 행의 코드다(`03` 2.3).
 
 ### 1.3 내용 해시 조건과 충돌 (D-09)
@@ -79,7 +83,7 @@
 | `agent` | 없다. API 라우트가 여는 배치는 `agent`를 쓰지 않는다. 자동 실행 워커(주기 틱과 색인 변경으로 넣은 작업)와 지식 노트 동기화(아래)만 쓴다 |
 
 - 계보 내보내기가 `human_edit`인 이유: `02` 3.2의 정책 표에서 `write_canvas`는 `human_edit`만 할 수 있고, 사용자가 누른 "저장"의 결과가 캔버스 파일 하나이기 때문이다.
-- `decide`와 `unlink`(3.6)가 이어서 넣는 `knowledge_sync` 작업은 `Job(knowledge_sync, source_path, agent, priority 0)`이다. 지식 노트는 그 요청이 아니라 동기화가 쓰고, 동기화는 언제나 `agent` `worker:knowledge_linker`로 쓴다(`03` 5.1). 요청 자체의 배치(후보 파일의 패치와 생성)는 표대로 `human_edit`다.
+- `decide`와 `unlink`(3.6)가 이어서 넣는 `knowledge_sync` 작업은 `Job(knowledge_sync, source_path, agent, priority 0)`이다. 지식 노트는 그 요청이 아니라 동기화가 쓰고, 동기화는 언제나 `agent` `worker:knowledge_linker`로 쓴다(`03` 5.1). 요청 자체의 배치(후보 파일의 패치와 생성)는 표대로 `human_edit`다. 이 배치는 `{ppt_review}`의 노트를 바꾸는 `human_edit` 색인 변경이기도 하므로, 지식 링커의 색인 구독이 모든 덱의 동기화 `Job(knowledge_sync, "", agent, priority 0)`을 하나 더 넣는다(`03` 1.1). 그래서 작업 목록에는 `knowledge_sync` 작업이 둘(그 덱의 것과 모든 덱의 것) 보일 수 있다. 키가 달라 1.6의 중복 제거로 합쳐지지 않는다.
 - 주체 열이 `—`인 변경 요청은 볼트의 노트를 쓰지 않는다. 대상은 `.labsb/`의 상태 파일, `app.sqlite`, 프로파일 폴더이고 `VaultWriter`와 Git 커밋을 거치지 않는다.
 - 테스트: `test_request_models_forbid_origin_fields`(모든 요청 모델에 `actor`, `origin`, `origin_detail` 키를 넣으면 422), `test_route_origins_match_spec_table`(위 표를 코드의 상수 표와 대조).
 
@@ -124,6 +128,9 @@
 | 2 | Origin | `/api/` 아래의 POST·PUT·PATCH·DELETE, WebSocket 핸드셰이크 | 403 `origin_not_allowed` |
 | 3 | `X-LSB-Request: 1` | `/api/` 아래의 POST·PUT·PATCH·DELETE | 403 `csrf_header_missing` |
 | 4 | 본문 크기(1.1) | 본문이 있는 요청. `Content-Length`가 없으면 읽으면서 센다 | 413 `payload_too_large` |
+| 5 | 본문의 `Content-Type`(1.1) | 본문이 있고 `application/json`을 밝히지 않은 요청 가운데, 앱이 고를 경로가 JSON 본문을 읽는 것(FastAPI의 본문 필드가 있고 폼·업로드가 아님) | 415 `unsupported_media_type` |
+
+5번은 라우팅 전에 돌므로, 앱의 경로(포함된 라우터를 펼친 것)를 라우팅 순서대로 맞춰 보고 처음으로 완전히 맞는 경로가 JSON 본문을 읽는지 본다. 이 조회는 본문이 있으면서 `application/json`을 밝히지 않은 요청에서만 한다. 4번의 선언된 크기가 먼저라서 너무 큰 `text/plain` 본문은 415가 아니라 413이다.
 
 WebSocket은 실패하면 수락하지 않고 코드 1008로 닫는다(클라이언트는 HTTP 403을 받는다). Host 검사의 실패도 WebSocket에서는 421이 아니라 이 403이다. 거부는 메서드, 경로, Host, Origin과 함께 WARNING 로그에 남긴다. 볼트 쓰기 시도가 아니므로 감사 로그에는 남기지 않는다.
 
@@ -135,7 +142,7 @@ WebSocket은 실패하면 수락하지 않고 코드 1008로 닫는다(클라이
 - **커스텀 헤더**: 값이 정확히 `1`이어야 한다. 이 헤더 때문에 교차 출처 요청은 preflight가 필요하고, 응답에 `Access-Control-*` 헤더가 없어 preflight가 실패한다. 본문 없는 POST(재스캔, 점검 실행, 알림 확인)와 multipart 업로드도 같은 검사를 받는다. 브라우저가 아닌 클라이언트(curl, `07`의 종단 테스트)도 변경 요청에는 `Origin`과 이 헤더를 둘 다 보낸다.
 - **CORS 없음**: `CORSMiddleware`는 운영과 개발 어느 쪽에도 넣지 않는다. `/api`의 OPTIONS는 있는 경로면 405(`Allow` 헤더에 그 경로의 메서드), 없는 경로면 404 `not_found`다(2.4의 4번).
 - **예외**: `/mcp`와 `/mcp/`, WebSocket 핸드셰이크는 3을 받지 않는다. MCP 클라이언트와 브라우저의 WebSocket은 이 헤더를 붙일 수 없기 때문이다(D-01). Host 검사는 둘 다 그대로 받는다. WebSocket의 Origin은 2가 검사한다. `/mcp`의 Origin은 같은 허용 목록으로 MCP SDK가 검사한다. 허용되지 않은 Origin과 `null`은 403이고, Origin 헤더가 없는 요청(CLI 클라이언트)은 통과한다. SDK는 Content-Type도 검사하고 모든 도구가 읽기 전용이다(`04` 5.3).
-- 테스트: `test_unknown_host_returns_421`(정적 파일, `/api`, `/ws`, `/mcp` 각각), `test_unsafe_request_without_lsb_header_returns_403`, `test_unsafe_request_with_foreign_origin_returns_403`, `test_ws_handshake_with_foreign_or_missing_origin_rejected`, `test_every_unsafe_api_route_enforces_origin_and_header`(`app.routes`를 돌며 확인), `test_no_response_carries_access_control_headers`.
+- 테스트: `test_unknown_host_returns_421`(정적 파일, `/api`, `/ws`, `/mcp` 각각), `test_unsafe_request_without_lsb_header_returns_403`, `test_every_json_body_route_rejects_text_plain_with_415_and_keeps_vault`, `test_json_body_route_without_content_type_returns_415`, `test_multipart_upload_route_is_not_media_checked`, `test_oversized_text_body_returns_413_before_415`, `test_unsafe_request_with_foreign_origin_returns_403`, `test_ws_handshake_with_foreign_or_missing_origin_rejected`, `test_every_unsafe_api_route_enforces_origin_and_header`(`app.routes`를 돌며 확인), `test_no_response_carries_access_control_headers`.
 
 ### 2.3 응답 헤더와 CSP (D-24)
 
@@ -276,7 +283,7 @@ PendingDetail = { id, path, reason: "stamp_missing" | "body_edited", created_at,
 | POST | `/api/templates/preview` | `B RenderRequest` | `RenderPreview`. 쓰지 않는다 | — | 422 폼 코드와 템플릿 렌더 코드(1.2), 503 `knap_unavailable`, 504 `knap_timeout` |
 | POST | `/api/templates/render` | `B RenderRequest`. `patch` 동작은 `IM` | `RenderResult`. 생성은 201, 패치는 200 | `human_edit` `api:templates.render` | `preview`의 오류, 409 `name_conflict`, `sequence_exhausted` |
 | POST | `/api/templates/batch/preview` | `MP file, entity?, format?, column_map?` | `BatchPreview`(`03` 2.3) | — | 413 `size_limit`; 422 `param_invalid`(`details.field`), `entity_not_importable`, `duplicate_column`, `too_many_render_errors`; 503 `knap_unavailable` |
-| POST | `/api/templates/batch` | `B {job_id, skip_invalid: boolean}` | `BatchCommitResult`(`03` 2.3) | `human_triggered` `api:templates.batch` | 404 `import_expired`, 422 `batch_has_errors`, 503 `knap_unavailable` |
+| POST | `/api/templates/batch` | `B {job_id, skip_invalid: boolean}` | `BatchCommitResult`(`03` 2.3) | `human_triggered` `api:templates.batch` | 404 `import_expired`, 409 `batch_partially_committed`(`details: {batch_id, created, cause}`), 422 `batch_has_errors`, 503 `knap_unavailable` |
 | POST | `/api/templates/validate` | `B {text}` | `{valid: boolean, diagnostics: KnapDiagnostic[]}`(`03` 2.1) | — | 503 `knap_unavailable`, 504 `knap_timeout` |
 
 ```ts
@@ -295,8 +302,10 @@ RenderResult = { op: "create" | "patch", path, name, sha256, filled_keys: string
 - 선언에 없는 키와 `owner`가 `plugin`·`system`인 키가 `values`에 있으면 422 `param_invalid`(`details.field`)다(`03` 2.2의 1번).
 - `patch` 동작(`set_device_status` 등)은 `target`의 노트에서 폼의 키만 `patch_frontmatter()`로 바꾼다. `target`은 볼트 경로(`/`가 있고 `.md`로 끝남) 또는 노트 이름(대괄호는 뗀다)이고 노트 하나로 풀려야 한다. 풀리지 않거나 여럿이거나 `target_filter`에 맞지 않으면 422 `param_invalid`(`details.field: "target"`)다. `If-Match`가 없으면 428, 낡았으면 409 `write_conflict`(`current` 포함)다. `fill_required()`는 생성에만 쓰이므로 기존 노트의 패치에서는 호출자가 채운다(`03` 2.2). 패치를 적용한 뒤의 값으로 `ProfileRegistry.required_keys(type, values)`를 구하고, 그 가운데 폼의 필드이면서 빈 키를 `"⟦?⟧"`로 적어 `filled_keys`에 담는다.
 - `develop.md` 5.6의 두 경로(`POST /api/templates/render`, `POST /api/templates/batch`)는 이름과 뜻을 그대로 두고 쓰지 않는 미리보기 경로 둘을 더했다. 테스트 `test_template_preview_routes_write_nothing`이 미리보기 뒤에 볼트와 Git이 그대로임을 확인한다.
-- 일괄 가져오기의 요청은 `BatchImportService.preview()`와 `commit()`(`03` 2.3)의 인자 그대로다. `format`의 기본값은 확장자(`.csv`, `.json`, `.bib`)로 정한다. `bibtex`와 `csl_json`은 `entity`를 받지 않고 `ProfileRegistry.literature()`의 `import_entity`로 만든다. `column_map`은 `{원본 열: 필드 키 | null}`의 JSON 문자열이다. `format`이나 `column_map`이 틀리면 422 `param_invalid`(`details.field`), 업로드가 5 MiB나 2,000행을 넘으면 413 `size_limit`, 글자로 풀 수 없는 업로드는 422 `validation_error`다. 미리보기의 `conflict` 행은 `Indexer.find_by_name()`(`02` 9.6)으로 미리 찾은 이름 충돌이다.
+- 일괄 가져오기의 요청은 `BatchImportService.preview()`와 `commit()`(`03` 2.3)의 인자 그대로다. `format`의 기본값은 확장자(`.csv`, `.json`, `.bib`)로 정한다. `bibtex`와 `csl_json`은 `entity`를 받지 않고 `ProfileRegistry.literature()`의 `import_entity`로 만든다. `column_map`은 `{원본 열: 필드 키 | null}`의 JSON 문자열이다. `format`이나 `column_map`이 틀리면 422 `param_invalid`(`details.field`), 업로드가 5 MiB나 2,000행이나 1,000열을 넘으면 413 `size_limit`(1.2의 세 `details` 모양), 고른 형식으로 읽을 수 없는 업로드(UTF-8이 아님, CSV·JSON 문법 오류, 너무 깊게 중첩된 JSON, 객체의 배열이 아닌 JSON)는 422 `validation_error`다. CSV는 머리 줄의 열 수를 행을 읽기 전에 보고, JSON은 객체마다 지금까지 나온 키의 합집합 크기를 본다. 미리보기의 `conflict` 행은 `Indexer.find_by_name()`(`02` 9.6)으로 미리 찾은 이름 충돌이다.
 - 여기의 `job_id`는 가져오기 미리보기의 id이고 1.6의 `Job`이 아니다. 미리보기는 만든 뒤 30분 동안 남고 그 시각이 `BatchPreview.expires_at`이다(`03` 2.3). `expires_at`이 지났거나 재시작으로 스테이징이 사라졌으면 404 `import_expired`다. 열 대응을 바꾸려면 `preview`를 다시 부른다.
+- 미리보기 하나는 한 번만 실행된다. 실행은 `batch_has_errors` 검사(이때는 미리보기를 그대로 두므로 `skip_invalid: true`로 다시 보낼 수 있다)를 통과하면 첫 쓰기 전에 미리보기를 저장소에서 꺼낸다. 그래서 이미 실행한 미리보기의 두 번째 실행이나 동시에 들어온 실행도 404 `import_expired`이고, 다시 보내도 같은 행이 두 번 만들어지지 않는다. 실행이 끝나면 성공과 실패에 상관없이 스테이징 폴더를 지우고 미리보기를 되돌려 놓지 않는다.
+- 실행이 노트 일부를 만든 뒤 멈추면 409 `batch_partially_committed`다. `details.created`는 쓴 볼트 경로를 쓴 순서대로, `batch_id`는 3.13의 롤백에 넘길 배치 id, `cause`는 멈추게 한 오류의 코드다. 아무것도 쓰기 전에 멈추면 그 오류(예: 503 `index_not_ready`)를 그대로 돌려준다. 어느 쪽이든 미리보기는 이미 쓰였으므로 남은 행은 파일을 다시 올려 미리보기부터 한다.
 - `POST /api/templates/batch`는 끝날 때까지 기다려 200으로 답한다. 만든 노트는 배치 하나로 묶여 3.13의 롤백 대상이 된다. 행 검사, 스테이징, 순번 경합의 처리는 `03` 2.3이 소유한다(D-14).
 - `validate`는 편집 중인 템플릿 텍스트에 `KnapRunner.validate_text()`를 실행한다. 활성 프로파일과 색인 없이 knap만 있으면 된다. 템플릿 오류는 HTTP 오류가 아니라 `diagnostics`다. 프로파일 전체의 검증은 3.12에 있다.
 
@@ -310,7 +319,8 @@ RenderResult = { op: "create" | "patch", path, name, sha256, filled_keys: string
 - `develop.md` 5.6의 `POST /api/clip` 하나를 `WebClipper.preview()`와 `save()`(`03` 7.1)에 맞춰 둘로 나눴다. `save`는 미리보기에서 본 추출 결과를 `clip_id`로 다시 쓴다. 페이지를 두 번 가져오지 않고, 사용자가 본 내용이 저장된다. `ClipPreview.expires_at`이 `clip_id`가 만료되는 시각이고 그 뒤의 `save`는 404 `clip_expired`다. `ClipPreview.suggested_target`은 화면이 `target`의 처음 값으로 쓴다(`03` 7.5).
 - 두 경로는 결과를 기다려 답한다(202가 아니다). 가져오기 한 번의 전체 한도가 20초이고(`03` 7.2) arXiv 주소는 두 번 가져오므로 서버 쪽 최악은 약 40초다(DNS 조회 시간은 한도 밖이다). 화면의 요청 시간 제한은 45초로 둔다. (검토 필요)
 - `ClipError.code`의 상태: 422는 `bad_input`, `blocked_address`, `not_html`(`details.detail`), `no_content`, `too_large`, 502는 `fetch_failed`, `http_error`(`details.status`), 504는 `timeout`, 503은 `bridge_unavailable`, 500은 `internal`이다. 원격 페이지가 큰 것은 요청 본문의 413과 구분해 422로 둔다. 웹 클리퍼 서비스가 없으면 두 경로 모두 503 `bridge_unavailable`이다.
-- `save`의 `target`에 해당하는 폴더 역할(`literature`, `inbox`)이 프로파일에 선언되어 있지 않으면 422 `param_invalid`(`details.field: "target"`)다.
+- 해석할 수 없는 주소(잘못된 포트, 잘못된 IPv6 표기 등)는 422 `bad_input`이다. 리다이렉트의 `Location`을 해석할 수 없으면 페이지 쪽 문제로 보아 502 `fetch_failed`이고, 해석은 되지만 규칙을 어기는 `Location`은 그 단계의 코드(`http`·`https`가 아닌 주소는 `bad_input`, 막힌 주소는 `blocked_address`)다(`03` 7.2).
+- `save`의 `target`에 필요한 프로파일 설정(`literature`는 문헌 블록과 그 가져오기 엔티티, `inbox`는 `{inbox}` 폴더 역할)은 활성 프로파일의 것을 먼저 쓰고, 활성 프로파일에 없으면 그것을 선언한 설치된 다른 프로파일의 것을 쓴다. 어느 프로파일에도 없으면 422 `param_invalid`(`details.field: "target"`)다.
 - `target: "literature"`는 `{literature}/@<citekey>.import.md`, `"inbox"`는 `{inbox}` 아래에 만든다(D-15). `@citekey.md`를 만드는 값은 없다. 가져오기 가드, 추출 필드, citekey 규칙, 노트 형식은 `03` 7장이 소유한다.
 
 ### 3.6 승인 큐 (`approvals.py`)
@@ -321,7 +331,7 @@ RenderResult = { op: "create" | "patch", path, name, sha256, filled_keys: string
 | GET | `/api/approvals/detail` | `Q path` | `CandidateDetail` | — | 404 `path_not_found`, 422 `validation_error`(후보 파일이 아님) |
 | POST | `/api/approvals/decide` | `IM`, `B {path, decision: "approved" \| "rejected"}` | `{candidate: Candidate, sync: Job \| null}` | `human_edit` `api:approvals.decide` | `detail`의 오류, 409 `evidence_not_found`(`details.path`) |
 | POST | `/api/approvals/suggest` | `B {source_path}` | 202 `{job}` | `human_triggered` `llm:track_b` | 404 `deck_not_found`(`details.source_path`), 409 `claude_disabled`, 503 `workers_unavailable` |
-| POST | `/api/approvals/unlink` | `B {import_path, slide_number, target_note}` | 201 `{candidate: Candidate, sync: Job \| null}` | `human_edit` `api:approvals.unlink` | 404 `deck_not_found`(`details.import_path`); 409 `auto_link_not_found`(`details: {import_path, slide_number, target_note}`), `note_exists` |
+| POST | `/api/approvals/unlink` | `B {import_path, slide_number, target_note}` | 201 `{candidate: Candidate, sync: Job \| null}` | `human_edit` `api:approvals.unlink` | 404 `deck_not_found`(`details.import_path`); 409 `auto_link_not_found`(`details: {import_path, slide_number, target_note}`), `note_exists`; 422 `param_invalid`(`details.role`) |
 
 ```ts
 Candidate = { path, sha256, decision, link_method, slide_number: number, evidence_sentence, target_note, reason, confidence: number | null, invalidated: boolean, slide_hash, source_path, source_sha256, content_hash, target: { name, path: string | null, title: string | null, type: string | null }, slide_image_path: string | null, import_path: string | null }
@@ -329,12 +339,14 @@ CandidateDetail = Candidate & { slide_text: string | null, evidence_span: [numbe
 ```
 
 - `decision`부터 `content_hash`까지는 후보 파일의 frontmatter 값 그대로다(개요 6장, `03` 5.3). 목록은 색인에서 `type: ppt_link_candidate` 노트를 읽는다. `invalidated: true`인 후보는 기본으로 빠지고 `counts.invalidated`로 따로 센다(`03` 5.5). 쿼리 `invalidated=true`는 "무효가 된 `pending` 후보도 함께 보이기"이고, 무효가 된 것만 거르는 뜻이 아니다. `counts`는 `link_method`, `source_path`, `q`를 적용한 뒤 `decision`과 `invalidated`와 상관없이 센다(무효가 된 `pending`은 `pending`이 아니라 `invalidated`로 센다). 정렬은 `confidence` 내림차순(`null`은 맨 뒤), 경로 순이다. `q`는 근거 문장과 대상 이름의 부분 일치(NFC, 대소문자 무시)다.
+- 후보 파일은 심볼릭 링크를 따라가지 않고(`O_NOFOLLOW`) 읽는다. 앱이 읽을 수 없는 파일(읽기 권한이 없음, UTF-8이 아님 등)은 후보가 아닌 것으로 본다. 목록에서 빠지고, `detail`과 `decide`는 422 `validation_error`다. 요청한 경로가 폴더이면 경로 규칙(`02` 1.1)대로 400 `path_is_directory`다. 대상 노트를 읽을 수 없으면 `detail`은 200이고 `target_excerpt`와 `target_sha256`이 `null`이다.
 - `evidence_span`은 조회할 때 `find_evidence_span(slide_text, evidence_sentence)`로 구한다(`04` 2.4). 값은 `slide_text`의 코드 포인트 오프셋 `[start, end)`이고 UTF-16 인덱스가 아니다. `slide_text`는 가져오기 노트에 있는 그 슬라이드의 지금 텍스트를 NFC로 바꾼 것이고 오프셋도 이 NFC 텍스트 기준이다. 가져오기 노트나 그 슬라이드가 없으면 `slide_text`와 `evidence_span`이 `null`이다. `target_excerpt`는 대상 노트 본문의 앞 1,200자이고 모델이 쓴 요약이 아니다. (검토 필요)
 - `decide`는 후보 파일의 `decision` 줄만 `patch_frontmatter()`로 바꾼 뒤 `KnowledgeLinker.sync(source_path)` 작업을 넣어 돌려준다(`03` 5.1의 즉시 요청). 작업을 넣지 못하면(감독자가 없거나 거부) 결정은 저장된 채로 `sync`가 `null`이다. 받는 값은 `approved`와 `rejected`뿐이고, `pending`으로 되돌리려면 에디터에서 고친다.
 - 근거 문장이 지금의 슬라이드에 없으면(`evidence_span`이 `null`) `approved`는 409 `evidence_not_found`다. `invalidated`만으로는 막지 않는다. 슬라이드의 다른 부분만 바뀐 후보는 승인할 수 있어야 하고 그 연결은 `stale`로 표시된다(`03` 5.5). `rejected`는 항상 받는다. (검토 필요)
 - `suggest`는 승인 화면의 "추천 실행" 버튼이고 `KnowledgeLinker.run_track_b(source_path, origin=human_triggered)`를 넣는다(`03` 5.4). 검사는 이 순서다: `source_path`의 가져오기 노트가 없으면 404, `ClaudeStatus.enabled`가 거짓이면 아무것도 넣지 않고 409 `claude_disabled`, 작업을 넣지 못하면 503 `workers_unavailable`이다.
-- `unlink`는 Workspace 관련 슬라이드 패널의 "연결 해제"이고(`06` 6.2), 후보 파일이 없는 Track A 자동 연결 하나를 푼다(D-17, `03` 5.2). 승인 화면의 목록은 후보 파일만 읽으므로 자동 연결은 거기에 나오지 않는다. `import_path`는 `ppt_import` 노트의 경로, `slide_number`는 0을 채우지 않은 1 이상의 정수, `target_note`는 대상 노트의 이름이나 경로다. 세 값은 3.2의 `RelatedSlide` 가운데 `link_method`가 있고 `candidate_path`가 `null`인 항목에 있다(대상은 조회한 노트다). 서버는 `import_path`의 가져오기 노트에서 그 슬라이드의 자동 연결을 다시 계산해(`03` 5.2) 대상이 같은 것을 찾는다. `target_note`는 볼트에서 노트 하나로 풀려야 하고, 같은 슬라이드와 대상에 이미 승인이나 거절된 후보가 있으면 자동 연결로 보지 않는다. 가져오기 노트가 없으면 404 `deck_not_found`, 그런 자동 연결이 없으면(이미 해제한 경우 포함) 409 `auto_link_not_found`다.
+- `unlink`는 Workspace 관련 슬라이드 패널의 "연결 해제"이고(`06` 6.2), 후보 파일이 없는 Track A 자동 연결 하나를 푼다(D-17, `03` 5.2). 승인 화면의 목록은 후보 파일만 읽으므로 자동 연결은 거기에 나오지 않는다. `import_path`는 `ppt_import` 노트의 경로, `slide_number`는 0을 채우지 않은 1 이상의 정수, `target_note`는 대상 노트의 이름이나 경로다. 세 값은 3.2의 `RelatedSlide` 가운데 `link_method`가 있고 `candidate_path`가 `null`인 항목에 있다(대상은 조회한 노트다). 서버는 `import_path`의 가져오기 노트에서 그 슬라이드의 자동 연결을 다시 계산해(`03` 5.2) 대상이 같은 것을 찾는다. `target_note`는 볼트에서 노트 하나로 풀려야 하고, 같은 슬라이드와 대상에 이미 승인이나 거절된 후보가 있으면 자동 연결로 보지 않는다. 가져오기 노트가 없거나 앱이 읽을 수 없으면 404 `deck_not_found`, 그런 자동 연결이 없으면(이미 해제한 경우 포함) 409 `auto_link_not_found`다. 후보 파일을 쓸 `{ppt_review}` 폴더는 활성 프로파일의 것을 먼저 쓰고, 없으면 그 역할을 선언한 설치된 다른 프로파일의 것을 쓴다. 어느 프로파일에도 없으면 422 `param_invalid`(`details: {role: "ppt_review"}`)다. 링커가 낸 그 밖의 실패는 1.2 표에 있는 코드면 그 코드(예: 색인이 준비되지 않으면 503 `index_not_ready`)이고, 표에 없는 코드는 결함으로 보아 500 `internal`이다.
 - 찾으면 `decision: rejected`인 후보 파일을 `human_edit` 배치에서 배타 생성한다. `link_method`, 근거 문장, 대상 이름, 해시는 요청이 아니라 찾은 연결에서 가져오고, 파일 이름과 키는 `03` 5.2와 5.3이 소유한다. 이어서 `decide`처럼 동기화 작업을 넣어 만든 후보와 함께 돌려준다. 같은 이름의 후보 파일이 이미 있으면 409 `note_exists`(`details.path`)이고, 그 후보를 `decide`로 거절하면 같은 결과가 된다. 지식 노트는 다음 동기화에서 이 연결을 빼고 다시 생성되며 지워지는 파일은 없다. 만든 후보는 승인 화면의 `rejected` 탭에 나오고, "다시 승인"(`decide`의 `approved`)이 연결을 되돌린다.
+- `decide`와 `unlink`는 `human_edit`이므로 롤백 보류(`02` 7.4) 중인 후보 경로에도 쓸 수 있고, 쓴 뒤에도 보류는 그대로다. 보류를 푸는 것은 `human_triggered` 쓰기다.
 
 ### 3.7 측정 분석 (`measurements.py`)
 
@@ -509,7 +521,7 @@ Settings = { claude: ClaudeStatus, mcp: { http_path: "/mcp", snippets: [{ id: "c
 
 - `summary`는 `VaultAuditor.summary()`(`03` 6.1)를 요청마다 계산한 값이고 쓰지 않는다. Overview의 KPI 카드가 쓰고, 화면은 `vault.changed`를 받으면 다시 부른다. 점검 보고서 목록은 색인에서 `type: weekly_audit` 노트를 찾은 것이고 내용은 3.2로 읽는다. `date`, `profile`은 보고서의 frontmatter에 없으면, `sha256`은 파일을 읽지 못하면 `null`이다. 재스캔과 점검의 동작, 작업 결과는 `03` 4장과 6장이 소유한다. 두 POST는 날짜와 상관없이 사람의 작업으로 넣고, 작업을 넣지 못하면 503 `workers_unavailable`이다(1.6).
 - `rules`는 `EffectivePolicy.describe()`(`02` 3.4)의 결과다: 읽기 전용 루트, 펼친 패턴별 허용 연산, 보호 클래스. `audit-log`는 `AuditLog.tail()`(`02` 5장)의 인자와 레코드를 그대로 쓴다. `rules.yaml`이나 감사 로그를 고치거나 지우는 경로는 없다.
-- 알림의 종류, `params`, 저장된 동작은 `03` 8장이 소유한다. `confirm`은 본문을 받지 않는다. 실행할 동작은 알림을 만들 때 서버가 저장한 것이고 클라이언트가 고르거나 바꿀 수 없다. `actions`에 `confirm`이 없는 알림은 422 `no_action`이다. 면제할 수 없는 조건이 남으면 200이고 알림은 `open`으로 남으며 이유는 `result`에 있다. 작업을 받을 워커가 없으면 `result`는 `{executed: false, reason: "workers_unavailable"}`이다. 넣은 작업이 `succeeded`로 끝나야 알림이 `resolved`로 닫히고, `failed`나 `suspended`로 끝나면 `open`으로 남는다.
+- 알림의 종류, `params`, 저장된 동작은 `03` 8장이 소유한다. `confirm`은 본문을 받지 않는다. 실행할 동작은 알림을 만들 때 서버가 저장한 것이고 클라이언트가 고르거나 바꿀 수 없다. `actions`에 `confirm`이 없는 알림은 422 `no_action`이다. 면제할 수 없는 조건이 남으면 200이고 알림은 `open`으로 남으며 이유는 `result`에 있다. 작업을 받을 워커가 없으면 `result`는 `{executed: false, reason: "workers_unavailable"}`이다. 넣은 작업이 `succeeded`로 끝나야 알림이 `resolved`로 닫히고, `failed`나 `suspended`로 끝나면 `open`으로 남는다. 열려 있는 알림이므로 원인을 고친 뒤 같은 `confirm`을 다시 보낼 수 있고, 그때 저장된 동작의 작업을 새로 넣는다.
 - `generated_blocked`의 `confirm`은 `adopt_pending(pending_id, if_match=…)`이고 화면은 그 전에 `GET /api/pending/{pending_id}`로 차이를 보여 준다. `If-Match`가 없으면 428(`details.path`), 낡았으면 409 `write_conflict`(`current` 포함), 볼트에 쓸 수 없으면 503 `writes_suspended`다. 채택에 성공하면 알림은 바로 `resolved`다. `dismiss`는 `PendingStore.dismiss()`까지 부른다(`03` 8.2). 이미 닫힌 알림의 `dismiss`는 오류 없이 그 알림을 그대로 돌려준다.
 - `snippets`는 `04` 5.5의 세 개다. 주소 자리에 `{origin}`을 두고 화면이 `window.location.origin`으로 바꾼다. `paths`의 네 값은 `VAULT_HOST_PATH`, `RAW_DATA_HOST_PATH`, `PPT_WATCH_HOST_PATH`, `USER_PROFILES_HOST_PATH`다(D-13, `07` 2장). `.env`에 적힌 문자열 그대로라서 상대 경로일 수 있고 화면은 받은 대로 보여 준다. 변수가 없으면(로컬 실행) 그 폴더의 절대 경로다. `raw`와 `ppt_watch`는 3.1의 `roots[].host_display`와 같은 값이다. 설정을 바꾸는 경로는 없다(`04` 1.2).
 
@@ -659,3 +671,11 @@ def build_lineage_canvas(graph: LineageGraph, positions: Mapping[str, Box] | Non
 | 4 | `job.updated` 대상, 기동 빌드의 `vault.changed`, `status.changed`의 비교 주기를 적음 | `api/ws.py`; wave-3-preface |
 | 5.2 | `schema` 위반의 `key` 구성과 `required` 위반의 `value: null`을 적음 | `jsoncanvas.py`의 `_schema_violation` |
 | 5.4 | 기존 경로 검사가 그래프 계산보다 먼저임, 테스트 파일 위치를 셋으로 나눠 적음 | `canvas.py`, `backend/tests/test_api_canvas.py`, `test_jsoncanvas_lineage.py` |
+| 1.1 | 415의 판정 규칙(본문이 있음의 뜻, JSON 본문을 읽는 경로, 받는 `Content-Type`과 거절하는 것, 검사하지 않는 요청)을 적음 | wave-3E G3; `security.py` `_has_body()`, `_declares_json()`, `_reads_json_body()`, `tests/test_api_security.py` |
+| 1.2 | 409 표에 `batch_partially_committed`를 더하고, `bad_request`가 되는 본문 오류(UTF-8 아님)와 JSON 문법 오류의 422, 깊은 중첩의 `json_too_deep`, `size_limit`의 `{limit_columns, columns}`와 가드레일 모양, `param_invalid`의 `details` 모양(`{role}` 포함), `batch_partially_committed`의 `details`를 적음. 상태 표는 `STATUS_BY_CODE`의 135개 코드와 다시 맞춰 봄 | wave-3D F7, wave-3E G2; `errors.py` `too_deep_error()`, `_from_http_exception()`, `batch_import.py` `_partially_committed()`, `_check_column_count()`, `guardrails.py` |
+| 1.5 | `decide`·`unlink`의 배치가 색인 구독을 거쳐 모든 덱의 동기화 작업을 하나 더 넣음을 적음 | wave-3E G2; `knowledge_linker.py` `SYNC_ON_ORIGINS`, `_on_index_change()` |
+| 2.1 | 다섯째 검사(본문의 `Content-Type`, 415)와 경로를 찾는 방식, 413이 415보다 먼저임, 415 테스트를 더함 | wave-3E G3; `security.py` `_body_rejection()`, `_matched_route_reads_json_body()` |
+| 3.4 | 실행 오류에 409 `batch_partially_committed`, 이미 실행한 미리보기의 404 `import_expired`(한 번만 실행), 1,000열 한도와 업로드를 읽지 못하는 경우들을 더함 | wave-3D F7; `batch_import.py` `commit()`, `BatchPreviewStore.take()`, `MAX_COLUMNS`, `_json_array()`, `api/templates.py` `batch_commit()` |
+| 3.5 | 해석할 수 없는 주소와 리다이렉트의 코드, `target`의 프로파일 설정을 활성 프로파일 먼저, 없으면 다른 설치 프로파일에서 찾음을 적음 | wave-3D F4; `safe_fetch.py` `check_url()`, `_redirect_target()`, `web_clipper.py` `_inbox_folder()`, `ProfileRegistry.literature()` |
+| 3.6 | `unlink`의 422 `param_invalid`(`details.role`), 역할 폴더의 대체 순서, 링커 실패의 매핑, 읽을 수 없는 가져오기 노트의 404, 읽을 수 없는 후보·대상 노트의 처리, 폴더 경로의 400, 롤백 보류 중인 경로의 `decide`·`unlink`를 적음 | wave-3E G2; `approvals.py` `_unlink_error()`, `knowledge_store.py` `read_note_file()`, `role_folder()`, `vault_writer.py`의 보류 해제 조건 |
+| 3.14 | 작업이 실패해 열린 채 남은 알림을 다시 확인할 수 있음을 적음 | `core/notifications.py` `confirm()`, `_require_open()` |

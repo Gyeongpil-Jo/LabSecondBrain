@@ -75,7 +75,7 @@ flowchart LR
 - **ProfileRegistry**: 내장 프로파일과 사용자 프로파일을 읽어 검증하고, 폴더 역할, 엔티티, 계보, 프리셋, 플러그인을 코어에 제공한다.
 - **워커**: 측정 분석, PPT 수집, 지식 연결, 볼트 점검, 웹 클리퍼. 모두 VaultWriter로만 쓴다. 워커 4종은 `WorkerSupervisor`가 60초 틱과 작업 스레드 하나로 돌린다. 웹 클리퍼와 일괄 가져오기는 작업 큐를 거치지 않고 요청 안에서 실행한다.
 - **ClaudeService**: Claude API 호출을 한곳에 모은다. 키가 없으면 비활성 상태로 응답한다.
-- **서비스 조립**: 알림, 작업 감독자, 워커, 어시스턴트, MCP는 각 모듈의 `install(ctx)`가 만들어 `AppContext.services`에 `ServiceKey`로 등록한다. 키는 그 서비스 모듈의 상수이고, 상태 응답이 읽는 `WORKERS`와 `NOTIFICATIONS`만 `backend/app_context.py`에 있다. 다른 서비스가 필요한 모듈은 `ctx.services.find()`로 찾고, 없으면 그 연결만 건너뛴다. 실행되는 앱(`backend/main.py`)의 설치 순서는 알림, 작업 감독자(작업 기록 포함), 측정 분석, PPT 수집, 지식 연결, 볼트 점검, 웹 클리퍼, 어시스턴트, MCP다. 설치는 색인 구축을 시작하기 전에 하고, 수명 주기가 있는 서비스는 색인이 준비된 뒤 이 순서로 시작해 종료 때 거꾸로 멈춘다. 볼트가 준비되지 않아 `ctx.writer`가 없어도 설치는 성공하고, 경로가 503으로 답한다.
+- **서비스 조립**: 알림, 작업 감독자, 워커, 어시스턴트, MCP는 각 모듈의 `install(ctx)`가 만들어 `AppContext.services`에 `ServiceKey`로 등록한다. 키는 그 서비스 모듈의 상수이고, 상태 응답이 읽는 `WORKERS`와 `NOTIFICATIONS`만 `backend/app_context.py`에 있다. `ServiceKey`와 레지스트리(`ServiceRegistry`)는 앱의 다른 모듈을 import하지 않는 `backend/services.py`에 정의하고 `backend/app_context.py`가 다시 내보낸다. 키만 필요한 어시스턴트와 MCP 쪽 모듈이 쓰기 모듈과 Git을 불러오지 않게 하기 위해서다(D-05, `04` 1.1). 다른 서비스가 필요한 모듈은 `ctx.services.find()`로 찾고, 없으면 그 연결만 건너뛴다. 실행되는 앱(`backend/main.py`)의 설치 순서는 알림, 작업 감독자(작업 기록 포함), 측정 분석, PPT 수집, 지식 연결, 볼트 점검, 웹 클리퍼, 어시스턴트, MCP다. 설치는 색인 구축을 시작하기 전에 하고, 수명 주기가 있는 서비스는 색인이 준비된 뒤 이 순서로 시작해 종료 때 거꾸로 멈춘다. 볼트가 준비되지 않아 `ctx.writer`가 없어도 설치는 성공하고, 경로가 503으로 답한다.
 
 ## 4. 전역 결정 사항
 
@@ -98,7 +98,7 @@ flowchart LR
   - 기존 파일 덮어쓰기는 기계 소유 파일만, 사람이 고치지 않았을 때만(D-08의 해시 비교).
   - 측정·런 노트의 frontmatter는 프로파일이 선언한 플러그인 출력 필드와 상태·품질 필드만, 줄 단위로 바꾼다.
   - 사람 해석 영역(`{literature}/@*.md` 중 `.import.md`가 아닌 것, `{projects}` 아래 노트 전체(frontmatter와 새 파일 생성 포함), 분석 노트의 사람 작성 구역)은 쓰지 않는다.
-  - LLM 출력이 측정·런 노트의 frontmatter 기록 경로에 닿는 코드 경로를 두지 않는다. 테스트로 고정한다.
+  - LLM 출력이 측정·런 노트의 frontmatter 기록 경로에 닿는 코드 경로를 두지 않는다. 테스트로 고정한다. 어시스턴트(`backend/core/assistant.py`)와 MCP 서버의 읽기 쪽 모듈(`server.py`, `readers.py`, `schemas.py`)은 `vault_writer`와 `git_manager`를 불러오지 않으며, 새 인터프리터에서 import 그래프 전체를 보는 테스트가 이를 확인한다. `/mcp`를 앱에 붙이는 `mount.py`는 앱의 오류 모듈을 거쳐 둘을 불러오므로 이 검사에서 빠진다(`04` 1.1).
   - 필수 메타데이터가 비면 백엔드가 `⟦?⟧`를 넣는다(템플릿에 맡기지 않는다). 사람이 폼에서 필수 필드를 비워도 저장을 막지 않고 `⟦?⟧`로 채운 뒤, 채운 키를 응답으로 알려 준다.
   - 위반은 `GuardrailViolationError`로 막고 감사 로그에 남긴다. 허용된 쓰기도 감사 로그에 남긴다.
 
@@ -107,7 +107,7 @@ flowchart LR
 - **D-06 프로파일은 역할과 엔티티를 선언한다.** 코어는 폴더 이름을 모른다.
   - 모든 프로파일이 선언하는 폴더 역할: `inbox`, `ppt_review`, `analysis`, `ppt_imports`, `ppt_knowledge`, `literature`, `concepts`, `projects`, `dashboards`, `templates`, `attachments`. 프로파일에 따라 `instruments`, `ideas` 등을 더 둔다.
   - 엔티티 폴더는 각 엔티티 정의에 둔다(`20_Measurements/{technique}`처럼 필드로 하위 폴더를 나눌 수 있다).
-  - 볼트 하나에 여러 프로파일의 노트가 함께 있을 수 있다. 보호 규칙은 설치된 모든 프로파일의 합집합으로 항상 적용한다. 검증에 실패한 사용자 프로파일도 `folders` 블록을 읽을 수 있으면 그 역할 폴더를 합집합에 넣는다. 활성 프로파일은 Quick-Capture 템플릿, 프리셋, 계보 뷰, 분석·점검 대상만 바꾼다. 전환은 파일을 옮기거나 고치지 않는다.
+  - 볼트 하나에 여러 프로파일의 노트가 함께 있을 수 있다. 보호 규칙은 설치된 모든 프로파일의 합집합으로 항상 적용한다. 검증에 실패한 사용자 프로파일도 `folders` 블록을 읽을 수 있으면 그 역할 폴더를 합집합에 넣는다. 활성 프로파일은 Quick-Capture 템플릿, 프리셋, 계보 뷰, 분석·점검 대상만 바꾼다. 전환은 파일을 옮기거나 고치지 않는다. 지식 연결(후보와 지식 노트)과 웹 클리퍼(`{inbox}`)는 새 파일의 역할 폴더를 활성 프로파일에서 먼저 찾고, 활성 프로파일에 그 역할이 없으면 그 역할을 선언한 설치된 프로파일의 폴더를 쓴다. 어느 프로파일도 선언하지 않았을 때만 `role_folder_missing`이다. PPT 가져오기와 볼트 점검은 활성 프로파일의 폴더만 쓴다.
   - 문헌, 개념, 프로젝트 같은 공통 엔티티는 내장 3종이 같은 선언으로 함께 갖는다(어느 프로파일이 활성이어도 Quick-Capture로 만들 수 있다). 그 밖의 `type` 값과 엔티티 폴더는 내장 3종 사이에서 겹치지 않게 한다.
   - 같은 `type`을 여러 프로파일이 선언하면(복제본 포함) 활성 프로파일, 내장 프로파일, 사용자 프로파일 순서로 먼저 찾은 선언을 쓴다.
   - 활성 프로파일은 볼트의 `.labsb/vault.yaml`에 저장한다. `ACTIVE_PROFILE`은 처음 한 번의 기본값이다.
@@ -135,6 +135,8 @@ flowchart LR
   - 추적 제외는 `.git/info/exclude`의 앱 관리 구역(`# >>> labsb` … `# <<< labsb`)으로 한다: `.labsb/`, `.trash/`, `.obsidian/workspace*.json`, 앱의 임시 파일 `.lsb-*.tmp`, `.DS_Store`, 그리고 기본값으로 보호 규칙과 같은 합집합(D-06)의 모든 프로파일의 `{attachments}/PPT_Imports/`, `{attachments}/Analysis_Plots/`(내장 프로파일에서는 `_attachments/…`. `.labsb/vault.yaml`의 `git.track_generated_attachments: false`, 9장 검토 항목). 프로파일을 다시 읽거나 프로파일 파일을 저장·복제하거나 활성 프로파일을 바꾸면 이 폴더 목록을 다시 구하고 관리 구역을 바로 다시 쓴다.
   - 볼트가 이미 Git 저장소면 그 저장소의 현재 브랜치에 커밋한다. 원격은 건드리지 않는다. 이런 볼트는 작업 트리가 깨끗할 때만 편입한다(커밋하지 않은 변경이 첫 스냅샷에 섞이지 않게). 판정할 때 앱의 제외 목록을 임시 파일로 적용하므로(`-c core.excludesFile`, 저장소에는 아무것도 쓰지 않는다) 앱이 어차피 제외할 추적되지 않은 파일은 변경으로 세지 않고, 추적 중인 파일의 수정은 센다.
   - 저장소 자체 설정(local, worktree)에 `git`이 명령을 실행하거나 저장소가 지정한 파일을 읽게 하는 키(`filter.*`, `diff.*.textconv`·`diff.*.command`, `diff.external`, `include.*`, `includeIf.*`, `core.attributesFile`·`sshCommand`·`pager`·`editor`·`askPass`)가 있으면, 첫 `git status`보다 먼저(`config --list --no-includes`로 읽는다) 편입 미리보기와 편입을 409 `adoption_unsafe_git_config`(`details.keys`)로 거부한다. 이미 편입한 볼트에 이런 키가 생기면 Git 상태가 `unsafe_config`가 되고, 사람이 아닌 쓰기는 `writes_suspended`(사유 `git_unsafe_config`)로 멈춘다. Git 상태가 `ok`가 아닐 때도 사람의 저장은 막지 않는다. 다만 그동안 `[human]` 커밋은 실패하고 로그에만 남으며, 그 편집은 상태가 `ok`로 돌아온 뒤 다음 저장이 다시 건 유휴 타이머나 종료 때 커밋된다.
+  - 쓰기와 Git의 실패 알림은 원인이 사라졌다는 증거가 있을 때 닫는다. `writes_suspended`는 사람이 아닌 배치가 멈춤 사유 없이 열릴 때와, 작업 감독자의 틱이 쓰기가 다시 정상인 것을 볼 때 닫힌다(사람의 배치는 Git, 감사 로그, 정책을 보지 않으므로 닫지 않는다). `snapshot_failed`는 다음 `[agent-snapshot]`이 성공하거나 롤백이 성공할 때, `batch_commit_failed`는 배치나 롤백이 실제로 커밋을 만들었을 때 닫힌다. Git 상태가 `ok`라는 것만으로는 커밋이 된다는 증거가 아니므로 상태 `ok`로는 닫지 않는다.
+  - 앱이 읽을 수 없는 파일(권한이 없는 파일 등)이 볼트에 있으면 `[agent-snapshot]`의 `git add`가 실패해, 그 뒤의 에이전트 배치가 모두 `snapshot_failed` 알림과 함께 실패한다. 스냅샷에서 그 파일을 몰래 빼지 않고, 사람이 파일을 고칠 때까지 이렇게 눈에 보이게 멈추는 것이 설계다.
 - **D-11 상태 저장 위치.**
 
   | 위치 | 내용 | 성격 |
@@ -148,11 +150,11 @@ flowchart LR
 
 ### 외부 도구
 
-- **D-14 knap은 CLI로, 볼트에는 직접 쓰지 않게.** 호출마다 자식 프로세스를 띄운다. 단일 노트는 표준 출력으로 받아 VaultWriter가 쓰고, 일괄 생성은 임시 폴더에 만든 뒤 VaultWriter가 하나씩 옮긴다. `--overwrite`는 쓰지 않는다. CSV 해석, 타입 변환, 헤더 매핑, 파일명 생성, 행 단위 사전 검증은 Python이 한다. 렌더 결과의 frontmatter는 다시 파싱해 평면 YAML인지 확인한 뒤 쓴다. 템플릿 확장자는 `.knap.md`다.
+- **D-14 knap은 CLI로, 볼트에는 직접 쓰지 않게.** 호출마다 자식 프로세스를 띄운다. 단일 노트는 표준 출력으로 받아 VaultWriter가 쓰고, 일괄 생성은 임시 폴더에 만든 뒤 VaultWriter가 하나씩 옮긴다. 일괄 가져오기의 미리보기는 한 번만 실행할 수 있다. 실행이 첫 쓰기 전에 미리보기를 꺼내 가므로 두 번째 실행과 동시 실행은 404 `import_expired`이고, 다시 시도해도 같은 행이 두 번 생기지 않는다. 실행이 몇 행을 만든 뒤 멈추면 만든 노트를 그대로 두고 409 `batch_partially_committed`로 배치 id, 만든 경로, 멈춘 원인 코드를 알린다. 사람이 그 배치를 롤백하거나 남기고, 나머지는 파일을 다시 올려 미리보기부터 한다(`03` 2.3). `--overwrite`는 쓰지 않는다. CSV 해석, 타입 변환, 헤더 매핑, 파일명 생성, 행 단위 사전 검증은 Python이 한다. 렌더 결과의 frontmatter는 다시 파싱해 평면 YAML인지 확인한 뒤 쓴다. 템플릿 확장자는 `.knap.md`다.
 - **D-15 웹 클리퍼는 가져오기와 파싱을 나눈다.** 페이지는 Python이 가져온다(http/https만, 사설·루프백 주소 거부, 리다이렉트마다 재검사, 시간·크기 제한). 가져온 HTML은 Node 브리지(`defuddle/node` + `linkedom`, `useAsync: false`)가 표준 입력으로 받아 파싱한다. 가져오기와 파싱은 미리보기(`POST /api/clip/preview`)에서 한 번만 하고 그 결과를 메모리에 15분 둔다. 저장(`POST /api/clip/save`)은 페이지를 다시 가져오지 않고 사람이 미리보기에서 본 결과를 쓴다. 결과는 `{literature}/@<citekey>.import.md`(상태 `imported`) 또는 `{inbox}`에 저장한다. `@citekey.md`는 만들지 않는다. Zotero에는 직접 접속하지 않고, Zotero 내보내기 파일(BibTeX, CSL-JSON)을 일괄 가져오기로 받는다(9장 검토 항목).
 - **D-16 PPT 수집.** 감시 폴더의 파일이 안정되면 컨테이너 안 임시 폴더로 복사해 그 사본으로 처리한다. 해시는 둘이다: 파일 바이트의 `source_sha256`(이미 처리했는지 판단)과 슬라이드 내용의 `content_hash`(버전 판단, 첨부 폴더 이름). 텍스트 추출은 항상 하고, 이미지 렌더링(LibreOffice → PDF → `pdftoppm`)은 도구가 있을 때만 한다. 없으면 가져오기 노트에 `slides_rendered: false`를 적는다. 슬라이드 번호는 슬라이드마다 두 자리 이상으로 채워 적는다(`slide-07.png`, `## Slide 07`, 100번째부터는 `slide-100.png`). 프로젝트는 감시 폴더의 첫 하위 폴더 이름, 대상 ID는 프로파일의 `ppt_target_entities` 패턴 중 볼트에 실제로 있는 것이다. 정하지 못하면 `_Unassigned`와 `⟦?⟧`로 표시한다.
 - **D-17 지식 연결.** 후보는 파일 하나가 하나다(`{ppt_review}`에 저장, 사람은 `decision`만 바꾼다). PPT마다 지식 노트 하나를 `{ppt_knowledge}`에 두고, 자동 연결(명시 링크, DOI·제목 정확 일치)과 승인된 후보로 다시 생성한다. 자동 연결은 파일로 저장하지 않고 동기화할 때마다 다시 계산한다. 자동 연결을 풀 때는 사람이 그 연결에 대한 `decision: rejected` 후보 레코드를 만들고(Workspace의 관련 슬라이드 패널의 "연결 해제"), 지식 노트는 거절된 연결을 빼고 다시 생성된다. 이 후보는 승인 화면의 `rejected` 탭에 나오고 "다시 승인"으로 연결을 되돌린다. 파일 삭제는 필요 없다. 슬라이드 내용이 바뀌면 그 슬라이드의 `pending` 후보에 `invalidated: true`를 적는다.
-- **D-18 측정 분석.** 플러그인(`BaseAnalysisPlugin`)이 `{fields, plots, quality, quality_reasons}`를 반환한다. 품질 기준은 플러그인이 정하고 임계값은 프로파일에 적는다. 분석기는 선언된 출력 필드 중 유한한 숫자와 상태·품질 필드만 노트에 기록한다. 분석 출처(플러그인 id와 코드 해시, 입력 해시, 실행 시각)는 `app.sqlite`의 `analysis_runs` 표, 감사 로그, 커밋 트레일러에 남기고 노트에는 쓰지 않는다(`schema.md`의 측정 노트 키를 그대로 유지한다). 플롯은 `{attachments}/Analysis_Plots/<노트 이름>.<플롯 이름>.png`에 저장하고 노트 본문은 고치지 않는다. 경로 누락이나 이미 `processed`인 노트는 자동 실행하지 않고 알림에 확인 요청을 올린다.
+- **D-18 측정 분석.** 플러그인(`BaseAnalysisPlugin`)이 `{fields, plots, quality, quality_reasons}`를 반환한다. 품질 기준은 플러그인이 정하고 임계값은 프로파일에 적는다. 분석기는 선언된 출력 필드 중 유한한 숫자와 상태·품질 필드만 노트에 기록한다. 분석 출처(플러그인 id와 코드 해시, 입력 해시, 실행 시각)는 `app.sqlite`의 `analysis_runs` 표, 감사 로그, 커밋 트레일러에 남기고 노트에는 쓰지 않는다(`schema.md`의 측정 노트 키를 그대로 유지한다). 플롯은 `{attachments}/Analysis_Plots/<노트 이름>.<플롯 이름>.png`에 저장하고 노트 본문은 고치지 않는다. 경로 누락이나 이미 `processed`인 노트는 자동 실행하지 않고 알림에 확인 요청을 올린다. 알림의 확인으로 넣은 작업이 성공하면 그 알림이 닫힌다. 작업이 실패하거나 멈추면 알림은 열린 채로 남고 다시 확인할 수 있다(`03` 8.2).
 
 ### Claude와 MCP
 
@@ -168,7 +170,7 @@ flowchart LR
 
 ### 패키징, 개발 환경, 검증
 
-- **D-25 Docker.** `python:3.11-slim-trixie`(배포판 이름까지 고정한 태그) 기반에 Node 24를 넣는다. `knap`, `defuddle`, `linkedom`은 `backend/node_tools/`의 lockfile로 고정 설치한다(`npm ci --ignore-scripts`). LibreOffice, `poppler-utils`, 한글 폰트, `git`을 넣고 비루트 사용자로 실행한다. 원본 데이터와 PPT 폴더는 읽기 전용으로 마운트한다. compose는 `stop_grace_period: 30s`를 두어 종료 때의 워커 대기와 `[human]` 커밋이 잘리지 않게 한다. 종료 때 작업 감독자는 실행 중인 작업을 20초 기다린 뒤 그 작업 스레드가 띄운 자식 프로세스 그룹을 끝내고 작업을 버린다. 버린 작업이 VaultWriter의 배치 잠금을 쥐고 있으면 마지막 `[human]` 커밋은 그 잠금이 풀릴 때까지 기다리므로, 이 경우에는 30초 안에 끝난다는 보장이 없다.
+- **D-25 Docker.** `python:3.11-slim-trixie`(배포판 이름까지 고정한 태그) 기반에 Node 24를 넣는다. `knap`, `defuddle`, `linkedom`은 `backend/node_tools/`의 lockfile로 고정 설치한다(`npm ci --ignore-scripts`). LibreOffice, `poppler-utils`, 한글 폰트, `git`을 넣고 비루트 사용자로 실행한다. 원본 데이터와 PPT 폴더는 읽기 전용으로 마운트한다. compose는 `stop_grace_period: 30s`를 두어 종료 때의 워커 대기와 `[human]` 커밋이 잘리지 않게 한다. 종료 때 작업 감독자는 실행 중인 작업을 20초 기다린 뒤, 그 작업 스레드가 띄운 자식 프로세스 그룹에 SIGTERM을 보내고 2초 뒤에도 남은 것에 SIGKILL을 보내며 작업을 버린다. 마지막 `[human]` 커밋은 VaultWriter의 배치 잠금을 3초까지(`FINAL_HUMAN_COMMIT_WAIT_S`) 기다린다. 버린 작업이 그때도 잠금을 쥐고 있으면 경고 한 줄을 남기고 커밋을 건너뛴다. 그 편집은 작업 트리에 남고, 다음 기동이 거는 유휴 타이머나 그보다 먼저 오는 `[agent-snapshot]`이 커밋한다. 그래서 종료의 기다림은 모두 합쳐 25초이고 나머지는 커밋 한 번이다.
 - **D-26 로컬 개발.** 저장소 루트에 `uv venv --python 3.11`로 `.venv`를 만들어 쓴다. 의존성은 `backend/requirements.in`에서 `uv pip compile`로 고정한 `backend/requirements.txt`와 `requirements-dev.txt`로 관리한다.
 - **D-27 샘플 볼트는 시드다.** `sample_vault/` 안에서는 `git init`을 하지 않는다. `VAULT_PATH`가 빈 폴더일 때 시드를 그곳으로 복사하고 거기서 저장소를 만든다. 기본 경로는 `./data/vault`이고 앱 저장소의 `.gitignore`에는 루트의 `data/`만 걸리도록 `/data/`로 넣는다(`backend/tests/data/`의 픽스처는 추적한다). 샘플 볼트에는 세 프로파일의 노트를 모두 넣는다.
 - **D-28 검증은 세 층이다.** (1) pytest·vitest 단위·통합 테스트(실제 knap CLI와 클립 브리지 사용, Claude는 모의), (2) 기동한 컨테이너에 대한 API 수준 종단 테스트로 Step 5의 여섯 시나리오 확인(키 없이 돌리므로 ③의 추론 후보는 샘플 볼트에 넣어 둔 `llm_inferred` 대기 후보 한 건으로 검토·승인 경로를 확인한다), (3) Playwright 헤드리스 스모크 테스트와 화면 캡처. 사람이 눈으로 볼 항목은 체크리스트로 남긴다.
@@ -284,3 +286,11 @@ flowchart LR
 | 6. 공통 이름 규칙(불확실성 표기) | 색인, 표 조회 결과 행, SQL 뷰에서 `⟦?⟧`가 어떻게 보이는지 적었다 | `table_service.py`가 결과 행에 `⟦?⟧`를 넣는다(`Indexer.raw_properties_of()`) |
 | 9. 기본값으로 진행하는 항목(2번) | 바꾸는 곳이 `.labsb/vault.yaml`의 `git.track_generated_attachments`라고 적었다 | `vault_state.py`의 `new_vault_mapping` |
 | 머리말 | 요구 사항 원문과 스키마 기준의 링크를 `docs/requirements/`의 파일로 바꿨다 | Step 6에서 `develop.md`, `schema.md`를 `docs/requirements/`로 옮긴다(9장 5) |
+| D-05 | 어시스턴트와 MCP 읽기 쪽 모듈의 import 그래프 테스트와, 그 검사에서 빠지는 `mount.py`를 적었다 | 새 인터프리터로 확인하는 테스트(`test_importing_assistant_loads_no_vault_writer_or_git_manager`, `test_mcp_reader_modules_load_neither_vault_writer_nor_git_manager`). `mount.py`는 `backend.api.errors`를 거쳐 두 모듈을 불러온다 |
+| D-06 | 새 파일의 역할 폴더를 활성 프로파일에서 먼저 찾고 없으면 그 역할을 선언한 설치된 프로파일에서 찾는다는 문장을 더했다 | 코드가 그렇게 한다(`knowledge_store.role_folder()`, `web_clipper.py`의 `_inbox_folder()`). 소유자 쪽 결정으로 이 동작을 설계로 둔다 |
+| D-10(실패 알림) | `writes_suspended`, `snapshot_failed`, `batch_commit_failed`가 닫히는 때를 적은 항목을 새로 넣었다 | `vault_writer.py`의 `resolve()` 호출과 `WorkerSupervisor`의 `on_writes_recovered`(Step 3 수정 3E의 G1) |
+| D-10(읽을 수 없는 파일) | 읽을 수 없는 볼트 파일이 `[agent-snapshot]`을 실패시키고 `snapshot_failed`로 보이게 멈추는 것을 설계로 적었다 | 스냅샷이 파일을 건너뛸지 정해지지 않았다(3E 열린 문제 2). 소유자 쪽 결정으로 눈에 보이는 실패를 설계로 둔다 |
+| D-14 | 일괄 가져오기 미리보기는 한 번만 실행되고(404 `import_expired`), 중간에 멈추면 409 `batch_partially_committed`로 알린다는 문장을 더했다 | `batch_import.py`의 `BatchPreviewStore.take()`와 `BatchPartiallyCommittedError`(Step 3 수정 3D의 F7) |
+| D-18 | 확인으로 넣은 작업이 실패하거나 멈추면 알림이 열린 채 남고 다시 확인할 수 있다는 문장을 더했다 | `NotificationService.job_finished()`는 성공만 알림을 닫는다. 소유자 쪽 결정으로 이 동작을 설계로 둔다 |
+| D-25(종료 시간) | 자식 프로세스 그룹의 2초 SIGKILL 유예, 마지막 `[human]` 커밋의 3초 잠금 대기와 건너뛴 편집의 다음 기동 커밋을 적고, "30초 보장이 없다"를 지웠다 | `proc.py`의 `KILL_GRACE_S`, `app_context.py`의 `FINAL_HUMAN_COMMIT_WAIT_S`, `VaultWriter.commit_human_edits(wait_s=…)`, `arm_human_commit_timer()`(3D의 F5) |
+| 3. 전체 구조(서비스 조립, `ServiceKey`의 위치) | `ServiceKey`와 `ServiceRegistry`가 `backend/services.py`에 있고 `app_context.py`가 다시 내보낸다고 적었다 | Step 3 수정(3D)에서 키를 쓰기 모듈 없이 불러오도록 모듈을 나눴다(`backend/services.py`의 docstring) |

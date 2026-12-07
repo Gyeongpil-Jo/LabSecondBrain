@@ -10,9 +10,9 @@
 | 파일 | 내용 |
 |---|---|
 | `backend/core/claude_client.py` | `ClaudeService`, 요청 조립(`link_payload()`, `build_link_request()`, `link_output_schema()`, `build_answer_request()`), 오류 매핑(`ClaudeErrorCode`, `ClaudeError`, `to_claude_error()`). Track B 입출력 타입(`SlideInput`, `CandidateNote`, `LinkSuggestionRequest`, `LinkCandidate(s)`, `VerifiedCandidate`, `RejectedCandidate`, `LinkSuggestionResult`)과 스트림 이벤트 타입(`ClaudeTextEvent`, `ClaudeCitationEvent`, `ClaudeFinalEvent`)도 여기 있다. 키 도우미 `take_api_key_from_environ()`, `resolve_model()`, `ApiKeyMaskingFilter`, `mask_secrets()`(6장). `anthropic`을 import하는 유일한 모듈이다. |
-| `backend/core/claude_prompts.py` | 상수 `LINK_SYSTEM_PROMPT`, `QA_SYSTEM_PROMPT`, `PROMPT_VERSION`(`"qa-"`와 `QA_SYSTEM_PROMPT`의 SHA-256 앞 12자). Q&A 발췌 모델 `Excerpt(source, title, blocks)`와 발췌 도우미 `excerpt_source()`, `slide_source()`, `split_source()`, `note_title()`, `slide_title()`, `split_blocks()`, `fit_excerpts()`, `search_result_block()`, `question_content()` |
+| `backend/core/claude_prompts.py` | 상수 `LINK_SYSTEM_PROMPT`, `QA_SYSTEM_PROMPT`, `PROMPT_VERSION`(`"qa-"`와 `QA_SYSTEM_PROMPT`의 SHA-256 앞 12자). Q&A 발췌 모델 `Excerpt(source, title, blocks)`와 발췌 도우미 `excerpt_source()`, `slide_source()`, `split_source()`, `note_title()`, `slide_title()`, `split_blocks()`, `cap_text()`, `cap_block()`, `fit_excerpts()`, `search_result_block()`, `question_content()`. 한도 상수 `BLOCK_MAX_CHARS`(500), `EXCERPT_TITLE_MAX_CHARS`(200) |
 | `backend/core/link_verification.py` | `normalize_evidence()`, `find_evidence_span()`, `verify_candidates()`, 거절 코드 `RejectionCode`. 순수 함수다. |
-| `backend/core/assistant.py` | `NoteLookup`(색인 뷰와 노트 파일 읽기), `AssistantRetriever`(검색), `BadgeMaker`(배지), `ConversationStore`(대화 표), `AssistantService`(턴 진행, 브라우저 이벤트 변환), 서비스 설치 함수 `install(ctx)` |
+| `backend/core/assistant.py` | `read_note_text()`(노트 파일 읽기, 3.1), `NoteLookup`(색인 뷰와 노트 파일 읽기), `AssistantRetriever`(검색), `BadgeMaker`(배지), `ConversationStore`(대화 표), `AssistantService`(턴 진행, 브라우저 이벤트 변환), 서비스 설치 함수 `install(ctx)` |
 
 ```python
 class ClaudeService:
@@ -26,7 +26,10 @@ class ClaudeService:
 
 - `stream_answer()`의 실패는 `ClaudeError(code, retryable, request_id)`다. 메시지는 `code`뿐이다. `refusal`은 예외가 아니라 `stop_reason="refusal"`인 `final` 이벤트로 넘어온다. 키가 없을 때 부르면 `ClaudeError("disabled")`다. `AssistantService.ask(conversation_id: str | None, question: str, *, cancelled: Callable[[], Awaitable[bool]] | None = None) -> AsyncGenerator[AssistantEvent, None]`가 이를 3.3의 다섯 이벤트로 바꾼다.
 - 의존성은 `backend/requirements.in`에 `anthropic>=2.17,<3`, `mcp>=2.3,<3`과 `httpx2`로 적는다. `anthropic` 2.x의 HTTP 계층은 `httpx`가 아니라 `httpx2`다.
-- 위 네 모듈과 `backend/mcp_server/`는 `backend.core.vault_writer`와 측정 분석 워커를 import하지 않는다. import 그래프 테스트로 고정한다(D-05). `ClaudeService`는 볼트에 쓰지 않는다. Track B 결과는 워커가 `origin_detail="llm:track_b"`로 쓰고(`WriteOrigin`은 자동 실행이면 `agent`, 승인 화면의 "추천 실행"이면 `human_triggered`다. `03` 5.1), Q&A는 `app.sqlite`에만 쓴다.
+- 위 네 모듈과 `backend/mcp_server/`의 파일은 `backend.core.vault_writer`를 직접 import하지 않고, `assistant.py`는 `backend.workers`(측정 분석 워커 포함)도 직접 import하지 않는다. 소스의 import 문을 읽는 테스트로 고정한다(D-05).
+- import 그래프 전체는 새 인터프리터에서 모듈을 불러온 뒤 `sys.modules`를 보는 테스트로 고정한다. `backend.core.assistant`와 MCP 서버의 읽기 쪽 모듈(`server.py`, `readers.py`, `schemas.py`)은 `backend.core.vault_writer`와 `backend.core.git_manager`를 불러오지 않는다. 서비스 키 `ServiceKey`는 앱의 어떤 모듈도 import하지 않는 `backend/services.py`에 있어서 이 그래프에 쓰기 모듈이 들어오지 않는다.
+- `backend/mcp_server/mount.py`는 읽기 도구가 아니라 `/mcp`를 앱에 붙이는 앱 쪽 연결 코드다(5.3). 앱의 오류 봉투를 쓰려고 `backend.api.errors`를 import하고, 그 모듈이 `vault_writer`와 `git_manager`를 불러오므로 그래프 검사에서 빠진다. 같은 테스트 파일이 `mount.py`를 불러오면 두 모듈이 잡히는 것도 확인해, 검사가 간접 import를 볼 수 있음을 보인다. stdio 진입점은 `mount.py`를 import하지 않는다(5.4).
+- `ClaudeService`는 볼트에 쓰지 않는다. Track B 결과는 워커가 `origin_detail="llm:track_b"`로 쓰고(`WriteOrigin`은 자동 실행이면 `agent`, 승인 화면의 "추천 실행"이면 `human_triggered`다. `03` 5.1), Q&A는 `app.sqlite`에만 쓴다.
 
 ### 1.2 설정과 비활성 상태
 
@@ -200,19 +203,19 @@ def verify_candidates(candidates: list[LinkCandidate], slides: list[SlideInput],
 
 ### 3.1 검색 입력과 예산
 
-`AssistantRetriever.retrieve(question) -> list[Excerpt]`가 턴마다 한 번 실행된다. `Excerpt`는 `source`, `title`, `blocks: list[str]`이다(`claude_prompts.py`). Q&A 검색은 MCP의 `LocalVaultReader`(5.1)를 거치지 않고 `assistant.py`의 `NoteLookup`으로 읽는다. `NoteLookup`은 색인의 `notes`·`props` 뷰, `Indexer.search()`·`resolve_link()`·`find_by_name()`, `LineageService`를 부르고, 노트 파일은 볼트 경로에서 바이트로 읽어 UTF-8로 디코드한다. 색인에 `.md`로 있는 노트만 고른다.
+`AssistantRetriever.retrieve(question) -> list[Excerpt]`가 턴마다 한 번 실행된다. `Excerpt`는 `source`, `title`, `blocks: list[str]`이다(`claude_prompts.py`). Q&A 검색은 MCP의 `LocalVaultReader`(5.1)와 읽기 계층을 공유하지 않는다. `LocalVaultReader`의 공개 인터페이스는 본문을 잘라 돌려주는 비동기 MCP 도구 메서드라서, Q&A는 `assistant.py`의 `NoteLookup`으로 읽는다. `NoteLookup`은 색인의 `notes`·`props` 뷰, `Indexer.search()`·`resolve_link()`·`find_by_name()`, `LineageService`를 부르고, 노트 파일은 `read_note_text()`로 읽는다. 이 함수는 MCP 읽기 계층과 같은 방식으로 읽는다: `resolve_vault_path(purpose="read")`(`02` 1.1)가 점으로 시작하는 폴더(`.git`, `.labsb`, `.obsidian`, `.trash`)와 경로 중간의 심볼릭 링크를 거부하고, 파일을 `O_RDONLY | O_NOFOLLOW`로 열어 확인 뒤에 마지막 성분이 심볼릭 링크로 바뀐 경우도 거부한 다음 UTF-8로 디코드한다. 열 수 없거나 UTF-8이 아닌 노트는 본문과 슬라이드 발췌를 만들지 않는다(속성과 계보 발췌는 색인에서 만들므로 그대로다). 색인에 `.md`로 있는 노트만 고른다.
 
 | 입력 | 내용 | 한도 |
 |---|---|---|
 | 명시 참조 | 질문 속 `[[이름]]`을 색인의 링크 해석(`resolve_link`)으로 찾은 노트, 그다음 활성 프로파일의 `id_pattern`(`ProfileRegistry.id_patterns()`, `01` 1.2)에 맞는 토큰을 이름으로 찾은 노트(`find_by_name`이 정확히 하나를 돌려줄 때만). 토큰은 질문을 공백으로 나누고 양 끝의 구두점과 괄호·따옴표를 뗀 것이고, 패턴과 전체가 일치해야 한다(`S-261006-01의`처럼 조사가 붙은 토큰은 맞지 않는다). 가장 먼저 채운다. | 노트 4개 (검토 필요) |
 | 색인 검색 | 질문을 NFKC·소문자로 만들고 단어 문자가 아닌 문자(공백, 구두점, 기호)와 `_`에서 나눈 2자 이상 토큰(중복 제외, 최대 12개)으로 `02`의 전문 검색을 "하나라도 일치"(`mode="any"`) 방식으로 부른다. 명시 참조로 고른 노트는 뺀다. | 상위 노트 8개 (검토 필요) |
-| 속성 | 선택된 노트마다 `props` 뷰의 값을 `key: value` 줄로 만든 발췌 하나. 목록 값은 `, `로 잇고 빈 값은 뺀다. | 키 40개 (검토 필요) |
-| 계보 이웃 | 활성 프로파일이 있으면 선택된 노트의 깊이 1의 부모·자식(`LineageService.trace(path, "both", 1)`)을 `parent (stack): STK-A, via stack` 같은 줄로 만든 발췌 하나. 계보 엣지가 없는 노트에는 만들지 않는다. | 엣지 20개 (검토 필요) |
+| 속성 | 선택된 노트마다 `props` 뷰의 값을 `key: value` 줄로 만든 발췌 하나. 목록 값은 `, `로 잇고 빈 값은 뺀다. 키 하나가 블록 하나이고, 500자를 넘는 줄은 나누지 않고 끝을 `…`로 해 500자에서 자른다(`cap_block()`). | 키 40개 (검토 필요) |
+| 계보 이웃 | 활성 프로파일이 있으면 선택된 노트의 깊이 1의 부모·자식(`LineageService.trace(path, "both", 1)`)을 `parent (stack): STK-A, via stack` 같은 줄로 만든 발췌 하나. 계보 엣지가 없는 노트에는 만들지 않는다. 엣지 하나가 블록 하나이고 긴 줄은 속성 줄처럼 500자에서 자른다(`lineage_line()`). | 엣지 20개 (검토 필요) |
 | 본문 | frontmatter를 뺀 본문에서 빈 줄이 아닌 줄을 고른다. 12줄 이하면 전체, 넘으면 검색어가 걸린 줄과 앞뒤 한 줄이다. 걸린 줄이 없으면 앞에서부터 채운다. | 노트당 12블록 (검토 필요) |
 | PPT 슬라이드 | 선택된 노트가 PPT 가져오기 노트(`type: ppt_import`)면 본문 대신 일치 용어가 많은 슬라이드 구역(`## Slide 07`처럼 두 자리 이상으로 채운 제목)의 텍스트와 발표자 노트. 고른 슬라이드는 번호 순서로 보낸다. 일치하는 슬라이드가 없으면(덱 제목으로 찾았거나 질문에서 이름으로 가리킨 경우) 앞의 슬라이드를 보낸다. | 덱당 4장, 장당 12블록 (검토 필요) |
 
 - 가져오기 노트는 `03` 4.5의 `parse_import_note()`(`backend/core/ppt_format.py`)로만 슬라이드로 나눈다. Q&A 검색과 MCP의 읽기 계층은 `## Slide NN` 구역을 따로 파싱하지 않는다. 슬라이드 번호는 `SlideSection.number`의 정수를 쓰고, 텍스트는 `text`와 `notes`를 줄바꿈으로 이은 것이다(`SlideInput.text`와 같다). `ImportNoteFormatError`가 나면 그 노트는 슬라이드로 나누지 않고 일반 노트의 본문 규칙으로 발췌한다.
-- 블록 하나는 빈 줄이 아닌 줄 하나다. 500자를 넘는 줄은 문장 끝(`.`, `!`, `?`, `。`, `！`, `？` 뒤의 공백)에서 나누고, 한 문장이 500자를 넘으면 500자에서 자른다(`split_blocks()`). (검토 필요)
+- 블록 하나는 빈 줄이 아닌 줄 하나다. 본문과 슬라이드 텍스트에서 500자를 넘는 줄은 문장 끝(`.`, `!`, `?`, `。`, `！`, `？` 뒤의 공백)에서 나누고, 한 문장이 500자를 넘으면 500자에서 자른다(`split_blocks()`). 속성과 계보 줄은 위 표처럼 나누지 않고 자르므로, 값이 아주 큰 속성 하나가 턴의 예산을 다 쓰지 못한다. (검토 필요)
 - 턴당 발췌 총량은 블록 글자 수로 40,000자다. 명시 참조, 검색 순위 순서로(노트 안에서는 속성, 계보, 본문·슬라이드 순서로) 채우고, 처음으로 넘치는 블록에서 멈춰 그 블록과 그 뒤의 발췌를 모두 버린다(`fit_excerpts()`). 블록이 남지 않은 발췌는 보내지 않는다. (검토 필요)
 - 대화 하나가 다시 보내는 총량은 400,000자, 30턴까지다. 문자 수는 저장된 턴들의 `user_content_json`과 `assistant_content_json` 길이에 새 사용자 턴의 JSON 길이를 더한 값이다. 저장된 턴이 이미 30개이거나 합이 400,000자를 넘으면 호출하지 않고 `conversation_too_long`을 보낸다. 문자 수 예산이 1M 컨텍스트 안에 들어오므로 `count_tokens` 호출은 하지 않는다. (검토 필요)
 - 질문은 1자 이상 4,000자 이하다(요청 모델이 422로 거절하고 `ask()`도 `ValueError`를 낸다). 검색 결과가 없어도 호출한다(이전 턴의 발췌로 답할 수 있다).
@@ -234,6 +237,7 @@ def verify_candidates(candidates: list[LinkCandidate], slides: list[SlideInput],
 - `source`는 네 형식이다: `vault://<경로>`(본문), `vault://<경로>#props`(속성), `vault://<경로>#lineage`(계보 이웃), `vault://<경로>#slide-<n>`(PPT 가져오기 노트의 n번 슬라이드. `<n>`은 0을 채우지 않은 정수다).
 - `<경로>`는 볼트 기준 NFC 경로이고 인코딩하지 않는다. 끝의 `#(props|lineage|slide-\d+)$`만 조각으로 해석한다. 색인 id가 아니라 경로를 쓰는 이유는 색인을 다시 만들어도 저장된 대화의 인용이 유효해야 하기 때문이다.
 - `title`은 `<제목> [<type>]`(`<제목>`은 색인의 `title`, 없으면 노트 이름. `type`이 없으면 `[<type>]`을 붙이지 않는다)이고 슬라이드는 `<덱 이름>, Slide <NN>`(`<덱 이름>`은 `parse_import_note()`가 돌려준 `deck_name`)이다. `<NN>`은 가져오기 노트의 구역 제목 `## Slide NN`과 같이 슬라이드마다 두 자리 이상으로 채운 번호다(`Slide 07`, 100번째부터 `Slide 100`). frontmatter에 `generated_by`가 있는 노트(기계 소유 노트와 인박스의 웹 클립)에는 ` [generated: <generated_by 값>]`을 붙여 모델이 웹 클립과 PPT 추출물을 구분하게 한다.
+- `title`은 200자 이하다(`EXCERPT_TITLE_MAX_CHARS`). 넘으면 `<제목>`이나 `<덱 이름>`을 먼저 잘라 끝을 `…`로 하고, 뒤의 표시(` [<type>]`, `, Slide <NN>`, ` [generated: …]`)는 남긴다. 표시만으로 200자를 넘을 때만 전체를 200자에서 자른다. 한도 안의 제목은 바뀌지 않는다.
 - 답변의 텍스트 블록에는 `search_result_location` 인용(`source`, `title`, `cited_text`, `search_result_index`, `start_block_index`, `end_block_index`)이 붙어 온다. `cited_text`가 넘긴 블록의 내용이라는 것은 API가 보장한다.
 
 ### 3.3 스트리밍 이벤트
@@ -307,9 +311,16 @@ type Badge =
 - **소켓 차단.** `backend/tests/conftest.py`의 autouse 픽스처가 `socket.socket.connect`와 `connect_ex`를 감싸, 루프백(IP 리터럴과 이름 `localhost`)과 `AF_UNIX`가 아닌 주소로의 연결에 `RuntimeError`를 던진다. 다른 호스트 이름은 DNS 조회 없이 거절한다. `live` 마커가 붙은 테스트만 예외다.
 - **환경과 시계.** 같은 파일의 autouse 픽스처가 `TZ`를 `Asia/Seoul`로 두고 `ANTHROPIC_API_KEY`와 `ANTHROPIC_AUTH_TOKEN`을 환경에서 지운다(`live` 테스트 제외). 자격 증명 변수가 필요한 테스트는 `monkeypatch.setenv`로 직접 넣는다. 시계는 `frozen_clock`(2026-10-06 09:00 KST, `advance()`와 `set()`)으로 고정되므로 대화 기록의 `created_at`, `updated_at`은 테스트에서 정해진 값이다.
 - **비동기 테스트.** anyio pytest 플러그인(`@pytest.mark.anyio`, `anyio_backend`는 `"asyncio"`)을 쓴다. `pytest-asyncio`는 넣지 않는다.
-- **실호출 스모크.** `backend/tests/live/test_claude_live.py`(`live` 마커)는 `LSB_LIVE_CLAUDE=1`이고 키가 있을 때만 돈다(아니면 `conftest.py`의 `pytest_runtest_setup`이 건너뛴다). CI에서는 돌지 않는다. Track B 요청 한 번과 한국어 발췌를 넣은 Q&A 요청 한 번이 400 없이 받아들여지고, 스키마에 맞는 JSON과 `citation` 이벤트가 오는지 본다. 비용이 드므로 사용자가 직접 실행한다.
+- **실호출 스모크.** `backend/tests/live/test_claude_live.py`(모듈 전체에 `live` 마커)의 테스트 네 개가 실제 API를 부른다. 서비스는 앱과 같은 방식으로 만든다: 환경의 사본에서 `take_api_key_from_environ()`으로 키를, `resolve_model()`로 `CLAUDE_MODEL`을 읽어 기본 재시도의 `ClaudeService`를 만든다. 확인하는 것:
+  1. Track B 요청(`document` 블록과 `output_config.format`) 하나가 `ok`로 끝나고, 검증(2.4)에서 거절된 후보가 없고, 통과한 후보가 하나 이상이며, 그 근거가 보낸 슬라이드에 있고 대상이 보낸 후보 노트다. `bad_request`로 실패하면 실패 메시지가 2.2의 `LINK_PAYLOAD_BLOCK` 전환을 가리킨다.
+  2. 한국어 발췌 두 개를 보낸 Q&A 스트림(`stream_answer()`)이 `stop_reason`이 `end_turn`인 `final` 이벤트 하나로 끝나고, 텍스트가 있고, 인용 이벤트(`ClaudeCitationEvent`, 브라우저의 `citation` 이벤트가 되는 값)가 하나 이상이며, 모든 인용이 보낸 발췌의 `source`와 블록 범위 안을 가리킨다.
+  3. 거부되는 키로 보낸 Track B 요청은 `status: "error"`, `detail: "invalid_api_key"`이고 `ClaudeStatus.last_error`도 `invalid_api_key`다.
+  4. 없는 모델로 보낸 Q&A 스트림은 `ClaudeError("unknown_model")`이고 다시 시도하지 않는다(1.4).
+- **실호출 켜는 법.** 키가 있는 셸에서 `LSB_LIVE_CLAUDE=1`과 `ANTHROPIC_API_KEY`(필요하면 `CLAUDE_MODEL`)를 두고 `pytest backend/tests/live -rs`를 실행한다. `conftest.py`의 `pytest_runtest_setup`은 `LSB_LIVE_CLAUDE`가 `1`이 아니거나 `ANTHROPIC_API_KEY`와 `ANTHROPIC_AUTH_TOKEN`이 모두 비어 있으면 건너뛰고, 테스트의 픽스처는 `ANTHROPIC_API_KEY`가 비어 있으면 한 번 더 건너뛴다(앱은 `ANTHROPIC_AUTH_TOKEN`을 쓰지 않는다, 1.2). CI에서는 돌지 않는다. 요청 하나가 수백 토큰이고 비용이 들므로 사용자가 직접 실행한다. 테스트는 키를 출력하거나 기록하지 않고 `.env` 파일을 읽지 않는다.
+- **실호출 검사의 오프라인 시험.** 요청과 검사 함수는 `backend/tests/live/claude_live_cases.py`에 있고, `backend/tests/test_claude_live_helpers.py`(28개)가 같은 함수를 모의 전송 계층으로 네트워크 없이 돌린다. 실호출 요청의 사용자 턴 JSON이 1,500자 이하인지도 여기서 확인한다.
+- 실호출 테스트는 빌드한 컴퓨터에 API 키가 없어 실제 API로 실행된 적이 없다. 그래서 2.2의 `document` 블록과 `output_config.format` 조합은 아직 실제 API로 확인되지 않았고, 처음 실행에서 1번이 `bad_request`로 실패하면 `LINK_PAYLOAD_BLOCK`을 `"text"`로 바꾼다.
 
-반드시 두는 테스트: `test_service_without_key_is_disabled_and_builds_no_client`(`ANTHROPIC_AUTH_TOKEN`이 있어도 같다), `test_suggest_links_refusal_returns_refused_status`, `test_suggest_links_truncated_batch_is_split_once`, `test_verify_candidates_rejects_empty_short_and_missing_evidence`(`""`, `" "`, 7자 이하, 다른 슬라이드의 문장), `test_verify_candidates_rejects_target_outside_retrieved_set`, `test_find_evidence_span_matches_across_soft_line_breaks`, `test_ask_without_key_emits_single_disabled_event`, `test_ask_midstream_overload_emits_error_and_persists_nothing`, `test_ask_refusal_emits_error_with_discard_partial`, `test_citation_with_unknown_source_is_dropped`, `test_badges_use_index_values_not_model_text`, `test_claude_and_mcp_modules_do_not_import_vault_writer`, `test_log_filter_masks_api_key_pattern`.
+반드시 두는 테스트: `test_service_without_key_is_disabled_and_builds_no_client`(`ANTHROPIC_AUTH_TOKEN`이 있어도 같다), `test_suggest_links_refusal_returns_refused_status`, `test_suggest_links_truncated_batch_is_split_once`, `test_verify_candidates_rejects_empty_short_and_missing_evidence`(`""`, `" "`, 7자 이하, 다른 슬라이드의 문장), `test_verify_candidates_rejects_target_outside_retrieved_set`, `test_find_evidence_span_matches_across_soft_line_breaks`, `test_ask_without_key_emits_single_disabled_event`, `test_ask_midstream_overload_emits_error_and_persists_nothing`, `test_ask_refusal_emits_error_with_discard_partial`, `test_citation_with_unknown_source_is_dropped`, `test_badges_use_index_values_not_model_text`, `test_claude_and_mcp_modules_do_not_import_vault_writer`, `test_importing_assistant_loads_no_vault_writer_or_git_manager`, `test_retrieve_note_swapped_for_symlink_is_not_read`, `test_retrieve_note_with_huge_title_property_keeps_other_excerpts`, `test_log_filter_masks_api_key_pattern`.
 
 ## 5. MCP 서버
 
@@ -368,10 +379,11 @@ type Badge =
 
 ### 5.4 stdio 진입점
 
-명령은 `python -m backend.mcp_server.server [--app-url http://127.0.0.1:8080]`이다. 로컬 개발(D-26)에서는 `.venv/bin/python`으로 실행한다.
+명령은 `python -m backend.mcp_server.server [--app-url http://127.0.0.1:8080] [--allow-remote-app]`이다. 로컬 개발(D-26)에서는 `.venv/bin/python`으로 실행한다.
 
-- `logging.basicConfig(stream=sys.stderr, level="WARNING")` 뒤에 `build_mcp_server(RemoteVaultReader(app_url)).run()`을 실행한다(전송 방식 기본값이 stdio다). 볼트, SQLite, `ANTHROPIC_API_KEY`를 읽지 않고 쓰기 모듈(`vault_writer`)과 `claude_client`를 import하지 않는다. 다만 `RemoteVaultReader`가 `LocalVaultReader`와 같은 `readers.py`에 있으므로 색인·표·계보 모듈(`vault_indexer`, `table_service`, `lineage_service`)의 코드는 import된다. 그 코드를 부르지는 않는다.
-- `RemoteVaultReader`는 도구 호출마다 `mcp.Client(streamable_http_client(f"{app_url}/mcp", http_client=...))`를 열어 같은 이름의 도구를 부르고, `structured_content`를 같은 출력 모델로 검증해 돌려준다. `http_client`는 생성자의 `http_client_factory`가 있을 때만 그것으로 만들고, 없으면 SDK 기본 클라이언트다. 앱이 `is_error`로 답하면 앞의 `Error executing tool <name>: `를 떼고 같은 메시지로 `ToolError`를 올린다. `structured_content`가 없거나 출력 모델에 맞지 않으면 `The app returned no structured result for <tool>.`이다.
+- `--app-url`은 호스트가 있는 `http://` 또는 `https://` 주소여야 한다. 호스트가 이 컴퓨터(`localhost`(대소문자 무시), `127.0.0.0/8`, `::1`, IPv4 루프백에 대응한 IPv6 주소)가 아니면 `--allow-remote-app`을 함께 줘야 한다. 이름은 DNS로 풀지 않으므로 `localhost.example`과 `0.0.0.0`도 이 컴퓨터로 보지 않는다. 어긴 인자는 argparse가 표준 오류에 이유를 쓰고 종료 코드 2로 끝낸다(표준 출력에는 아무것도 쓰지 않는다). stdio 서버는 같은 컴퓨터의 앱을 대신 부르는 것이 기본이고, 다른 호스트는 명시적으로 골라야 한다.
+- `logging.basicConfig(stream=sys.stderr, level="WARNING")` 뒤에 인자를 검사하고 `build_mcp_server(RemoteVaultReader(app_url)).run()`을 실행한다(전송 방식 기본값이 stdio다). 볼트, SQLite, `ANTHROPIC_API_KEY`를 읽지 않고 쓰기 모듈(`vault_writer`)과 `claude_client`를 import하지 않는다. 다만 `RemoteVaultReader`가 `LocalVaultReader`와 같은 `readers.py`에 있으므로 색인·표·계보 모듈(`vault_indexer`, `table_service`, `lineage_service`)의 코드는 import된다. 그 코드를 부르지는 않는다.
+- `RemoteVaultReader`는 도구 호출마다 `mcp.Client(streamable_http_client(f"{app_url}/mcp", http_client=...))`를 열어 같은 이름의 도구를 부르고, `structured_content`를 같은 출력 모델로 검증해 돌려준다. `http_client`는 생성자에 `http_client_factory`가 있으면 그것으로, 없으면 `readers.direct_http_client()`로 만든다. 이 클라이언트는 `trust_env=False`라서 `HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY`, `NO_PROXY` 같은 환경 변수와 시스템 프록시 설정을 무시하고, 시간 제한은 SDK 기본값(`MCP_DEFAULT_TIMEOUT`, 읽기는 `MCP_DEFAULT_SSE_READ_TIMEOUT`)을 쓴다. `--allow-remote-app`을 준 경우에도 마찬가지라서 질의, 노트 경로, 노트 본문이 프록시를 거치지 않는다. 프록시 설정을 따르는 SDK 기본 클라이언트(`create_mcp_http_client()`)는 쓰지 않는다. 앱이 `is_error`로 답하면 앞의 `Error executing tool <name>: `를 떼고 같은 메시지로 `ToolError`를 올린다. `structured_content`가 없거나 출력 모델에 맞지 않으면 `The app returned no structured result for <tool>.`이다.
 - 앱에 연결하지 못하면(`OSError`, `httpx2.HTTPError`, `MCPError`, 그리고 `ExceptionGroup`으로 올라오는 예외) `ToolError("Lab Second Brain is not reachable at <app_url>. Start it with: docker compose up -d")`를 올린다. 앱이 꺼져 있어도 도구 목록에는 답한다. `app_url` 끝의 `/`는 뗀다.
 - stdio 서버를 실행 중인 앱의 `/mcp`를 대신 호출하는 얇은 프록시로 두는 이유(D-20): 색인과 경로 규칙을 가진 프로세스가 하나뿐이어야 SQLite를 두 프로세스가 열지 않고, 읽을 수 있는 범위가 `/mcp`와 항상 같다.
 - 표준 출력에는 JSON-RPC만 쓴다. `print()`와 시작 배너를 쓰지 않고 로그는 표준 오류로 보낸다.
@@ -397,9 +409,9 @@ claude mcp add lab-second-brain-stdio -- docker exec -i lab-second-brain python 
 - `docker exec`에는 `-i`가 필요하고 `-t`를 붙이면 안 된다(TTY가 바이트 흐름을 바꾼다). 컨테이너가 실행 중이어야 한다.
 - **Claude Desktop은 `http://localhost:8080/mcp`를 쓸 수 없다.** Desktop과 claude.ai의 커스텀 커넥터는 Anthropic 클라우드에서 접속하므로 공개 HTTPS 서버만 연결된다. 그래서 Desktop용 HTTP 스니펫은 제공하지 않고, 비공식 브리지도 안내하지 않는다.
 - Claude Code의 JSON 설정(`.mcp.json`)으로 적을 때는 `{"type": "http", "url": "http://localhost:8080/mcp"}`처럼 `type`을 반드시 넣는다. `url`만 있으면 stdio로 해석되어 오류가 난다.
-- docker를 거친 stdio 실행은 조사 단계에서 Docker 데몬이 꺼져 있어 접속까지 확인하지 못했다. Step 5의 종단 검증에 "`docker exec -i`로 띄운 서버가 `initialize`와 `tools/list`에 답한다"를 넣는다(`07`).
+- docker를 거친 stdio 실행은 종단 테스트 P3(`e2e/test_api_07_packaging.py`의 `test_p3_stdio_and_http_mcp_list_the_same_five_tools`)가 확인한다. 실행 중인 컨테이너에서 `docker exec -i <컨테이너 이름> python -m backend.mcp_server.server`로 띄운 서버가 `initialize`와 `tools/list`에 답하고, 도구 다섯 개의 이름이 `/mcp`가 돌려주는 목록과 같다(`07`).
 
-MCP 테스트: `test_list_tools_exposes_exactly_five_read_only_tools`, `test_read_note_outside_index_returns_tool_error`, `test_mcp_route_rejects_unknown_host_with_421`, `test_mcp_route_rejects_cross_site_origin_with_403`, `test_mcp_post_works_without_lsb_request_header`, `test_spa_fallback_still_served_after_mcp_routes`, `test_remote_reader_matches_local_reader_output`, `test_remote_reader_app_down_returns_tool_error`. 도구 테스트는 메모리 안 `Client(build_mcp_server(reader))`로, 마운트 테스트는 `httpx2.ASGITransport`로 하며 포트를 열지 않는다.
+MCP 테스트: `test_list_tools_exposes_exactly_five_read_only_tools`, `test_read_note_outside_index_returns_tool_error`, `test_mcp_route_rejects_unknown_host_with_421`, `test_mcp_route_rejects_cross_site_origin_with_403`, `test_mcp_post_works_without_lsb_request_header`, `test_spa_fallback_still_served_after_mcp_routes`, `test_remote_reader_matches_local_reader_output`, `test_remote_reader_app_down_returns_tool_error`, `test_mcp_reader_modules_load_neither_vault_writer_nor_git_manager`, `test_import_probe_sees_write_modules_loaded_through_api_errors`, `test_remote_reader_ignores_http_proxy_env_for_app_url`, `test_stdio_entry_point_ignores_proxy_environment`, `test_parse_args_non_loopback_app_url_is_refused_with_message`, `test_parse_args_remote_app_url_with_explicit_flag_is_accepted`. 도구 테스트는 메모리 안 `Client(build_mcp_server(reader))`로, 마운트 테스트는 `httpx2.ASGITransport`로 하며 포트를 열지 않는다. 프록시를 무시하는지 보는 두 테스트만 루프백 주소에 미리 묶은 소켓으로 uvicorn 앱을 띄우고, 그중 하나는 연결을 세는 프록시 소켓도 연다(4장의 소켓 차단이 허용하는 루프백이다).
 
 ## 6. 비밀 값 취급
 
@@ -407,7 +419,7 @@ MCP 테스트: `test_list_tools_exposes_exactly_five_read_only_tools`, `test_rea
 
 | 있으면 안 되는 곳 | 강제 수단 |
 |---|---|
-| Docker 이미지 레이어 | `.dockerignore`에 `.env`와 `.env.*`를 넣고 Dockerfile에 `ARG`/`ENV`로 키를 두지 않는다. 키는 compose의 런타임 환경(`environment`의 `ANTHROPIC_API_KEY`)으로만 전달한다. compose는 `.env`를 `${...}` 값을 채우는 데만 읽는다. CI가 빌드한 이미지에 `.env`가 없는지 검사한다(`07`). |
+| Docker 이미지 레이어 | `.dockerignore`에 `.env`, `.env.*`와 하위 폴더의 `**/.env`, `**/.env.*`를 넣고(`COPY frontend/`와 `COPY backend/`는 폴더 전체를 복사하고, Vite는 `frontend/.env*`를 번들에 넣는다) Dockerfile에 `ARG`/`ENV`로 키를 두지 않는다. 키는 compose의 런타임 환경(`environment`의 `ANTHROPIC_API_KEY`)으로만 전달한다. compose는 `.env`를 `${...}` 값을 채우는 데만 읽는다. 종단 테스트 P6(`e2e/test_api_07_packaging.py`)이 이미지 안에 이름이 `.env`로 시작하는 파일이 없고 `docker history --no-trunc`에 `sk-ant-`가 없음을 검사한다(`07`). |
 | 앱 저장소, 볼트, `.labsb/audit_log.jsonl`, `app.sqlite` | 어떤 코드도 키를 파일에 쓰지 않는다. 대화 기록에는 메시지 내용만 저장한다. |
 | API 응답과 프론트엔드 | 상태 조회(`ClaudeStatus`; 어시스턴트 상태 조회와 설정 조회의 `claude`)는 `enabled`, `model`, `reason`, `last_error`만 돌려준다. `last_error`는 코드뿐이다. 키를 읽거나 바꾸는 엔드포인트와 화면이 없다. |
 | 로그 | 로깅 필터가 `sk-ant-[A-Za-z0-9_-]+`를 `sk-ant-***`로 가린다. lifespan의 첫머리에서 `backend/main.py`의 `install_key_masking()`이 설치한다. 루트와 `backend` 로거에 핸들러가 없으면(uvicorn의 로깅 설정) `backend` 로거에 INFO 수준의 표준 오류 핸들러를 붙이고, 루트, `uvicorn`, `uvicorn.error`, `backend` 로거의 모든 핸들러에 `ApiKeyMaskingFilter`(메시지, traceback, stack 문자열을 가린다)를, `uvicorn.access`의 핸들러에 인자를 하나씩 가리는 `AccessLogMaskingFilter`를 붙인다. 필터는 핸들러에 붙이므로 하위 로거의 기록도 거친다. Claude 호출 실패의 로그에는 `code`, `request_id`, 예외 클래스 이름만 남긴다. 요청 본문과 헤더는 INFO로 남기지 않는다. |
@@ -448,3 +460,10 @@ MCP 테스트: `test_list_tools_exposes_exactly_five_read_only_tools`, `test_rea
 | 6. 비밀 값 취급 | 키가 있어도 되는 곳에서 설정 객체의 `SecretStr` 필드를 빼고, lifespan에서 한 번 읽어 `ClaudeService`에만 넘긴다고 적었다 | `settings.py`에 키 필드 없음, `main.py` lifespan(wave-2B T2.11a) |
 | 6. 비밀 값 취급 | 로그 행에 `install_key_masking()`의 설치 방식(빈 로거에 핸들러 추가, 접근 로그 필터)을 적었다 | Step 2 리뷰 api-security-4 수정, `main.py` `install_key_masking()`, `AccessLogMaskingFilter` |
 | 6. 비밀 값 취급 | `.dockerignore` 항목을 `.env`와 `.env.*`로, compose가 `.env`를 값 채우기에만 쓴다고, 상태 조회가 설정 조회에도 같다고 적었다 | `.dockerignore`, `docker-compose.yml`, `api/settings.py` |
+| 1.1 모듈과 인터페이스 | D-05 문장을 나눠, 직접 import 검사(네 모듈과 `mcp_server/` 전체)와 새 인터프리터의 import 그래프 검사(`assistant`, `server`, `readers`, `schemas`)를 따로 적고, `mount.py`가 `backend.api.errors`를 거쳐 `vault_writer`·`git_manager`를 불러오는 앱 쪽 연결 코드라 검사에서 빠진다고 적었다. `ServiceKey`가 `backend/services.py`에 있다고 적고, 모듈 표에 `read_note_text()`, `cap_text()`, `cap_block()`과 한도 상수를 더했다 | wave-3D F5, wave-3E G3; `tests/test_assistant.py` `test_importing_assistant_loads_no_vault_writer_or_git_manager`, `tests/test_mcp_server.py` `test_mcp_reader_modules_load_neither_vault_writer_nor_git_manager`, `test_import_probe_sees_write_modules_loaded_through_api_errors`, `mount.py` 머리말 |
+| 3.1 검색 입력과 예산 | Q&A가 `LocalVaultReader`와 읽기 계층을 공유하지 않는 이유, 노트 파일을 `resolve_vault_path`와 `O_NOFOLLOW`로 읽고 실패하면 본문 발췌를 만들지 않음, 속성·계보 줄을 나누지 않고 500자에서 `…`로 자름을 적었다 | wave-3D F5(review-step3 claude-mcp-2, claude-mcp-5); `assistant.py` `read_note_text()`, `property_lines()`, `lineage_line()`, `claude_prompts.py` `cap_block()` |
+| 3.2 발췌 전달 형식 | 발췌 `title`의 200자 한도와 자르는 순서(제목 먼저, 표시는 남김)를 적었다 | wave-3D F5; `claude_prompts.py` `EXCERPT_TITLE_MAX_CHARS`, `_capped_title()` |
+| 4. 네트워크 없는 테스트 | 실호출 스모크 항목을 실제 테스트 네 개(Track B, 인용이 있는 Q&A 스트림, 거부되는 키, 없는 모델)와 서비스 생성 방식, 켜는 법과 두 겹의 건너뛰기 조건, 오프라인 시험 파일, 실제 API로 실행된 적이 없음으로 나눠 적었다. 반드시 두는 테스트에 import 그래프와 발췌 한도·심볼릭 링크 테스트를 더했다 | wave-3E G5; `tests/live/test_claude_live.py`, `claude_live_cases.py`, `tests/test_claude_live_helpers.py`, `tests/conftest.py` `pytest_runtest_setup` |
+| 5.4 stdio 진입점 | `--allow-remote-app`과 루프백만 받는 `--app-url` 검사, 인자 오류의 종료 코드 2, `direct_http_client()`가 환경과 시스템의 프록시 설정을 무시함을 적었다(SDK 기본 클라이언트를 쓴다는 문장을 바꿈) | wave-3D F6(review-step3 claude-mcp-3, network-processes-5); `server.py` `parse_args()`, `is_loopback_host()`, `readers.py` `direct_http_client()` |
+| 5.5 연결 스니펫 | docker를 거친 stdio 실행이 아직 확인되지 않았다는 항목을 종단 테스트 P3가 확인한다로 바꾸고, MCP 테스트 목록에 import 그래프·프록시·`--app-url` 테스트를 더했다. 루프백 포트를 여는 두 테스트를 적었다 | wave-5 T5.2; `e2e/test_api_07_packaging.py` `test_p3_stdio_and_http_mcp_list_the_same_five_tools`, `tests/test_mcp_server.py` |
+| 6. 비밀 값 취급 | `.dockerignore`의 `**/.env`, `**/.env.*`와 그 이유를 더하고, 이미지 검사를 종단 테스트 P6로 적었다 | wave-5 T5.1; step-5-docker의 `.dockerignore`, `e2e/test_api_07_packaging.py` `test_p6_image_has_no_env_file_and_history_has_no_key` |
