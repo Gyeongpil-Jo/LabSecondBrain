@@ -14,8 +14,8 @@ vi.mock('@/components/editor/CodeEditor', () => ({
 
 function profile(overrides: Partial<ProfileInfo> = {}): ProfileInfo {
   return {
-    id: 'evidence-lab',
-    name: { ko: '증거 연구실', en: 'Evidence Lab' },
+    id: 'computational-sim',
+    name: { ko: '계산 시뮬레이션', en: 'Computational Sim' },
     description: null,
     source: 'builtin',
     valid: true,
@@ -28,17 +28,17 @@ function profile(overrides: Partial<ProfileInfo> = {}): ProfileInfo {
   }
 }
 
-const MY_LAB = profile({
-  id: 'my-lab',
-  name: { ko: '내 연구실', en: 'My Lab' },
+const MY_SIM = profile({
+  id: 'my-sim',
+  name: { ko: '내 시뮬레이션', en: 'My Sim' },
   source: 'user',
   active: false,
   editable: true,
   trust: 'required',
-  cloned_from: 'evidence-lab',
+  cloned_from: 'computational-sim',
 })
 
-const LIST: ProfileList = { active: 'evidence-lab', items: [profile(), MY_LAB] }
+const LIST: ProfileList = { active: 'computational-sim', items: [profile(), MY_SIM] }
 const PLUGIN = { path: 'plugins/fit.py', size: 1234, sha256: 'f'.repeat(64) }
 const CHANGED = { path: 'plugins/fit.py', size: 1300, sha256: 'e'.repeat(64) }
 
@@ -58,27 +58,27 @@ describe('ProfilesTab', () => {
   it('test_profiles_cards_show_source_validity_trust_and_active', async () => {
     mockApi({
       'GET /api/profiles': json({
-        active: 'evidence-lab',
+        active: 'computational-sim',
         items: [
           profile(),
-          { ...MY_LAB, valid: false, errors: [{ code: 'unknown_field', path: 'profile.yaml', message: 'x' }] },
+          { ...MY_SIM, valid: false, errors: [{ code: 'unknown_field', path: 'profile.yaml', message: 'x' }] },
         ],
       }),
     })
     renderTab()
-    const mine = await screen.findByRole('listitem', { name: 'My Lab' })
+    const mine = await screen.findByRole('listitem', { name: 'My Sim' })
     expect(within(mine).getByText('User')).toBeInTheDocument()
     expect(within(mine).getByText('Has errors')).toBeInTheDocument()
     expect(within(mine).getByText('unknown_field')).toBeInTheDocument()
     expect(within(mine).getByText('Plugins need confirmation')).toBeInTheDocument()
     expect(within(mine).getByRole('button', { name: 'Activate' })).toBeDisabled()
-    const builtin = screen.getByRole('listitem', { name: 'Evidence Lab' })
+    const builtin = screen.getByRole('listitem', { name: 'Computational Sim' })
     expect(within(builtin).getByText('Active')).toBeInTheDocument()
     expect(within(builtin).queryByRole('button', { name: 'Activate' })).toBeNull()
   })
 
   it('test_profile_activation_confirms_then_asks_plugin_trust_and_reactivates', async () => {
-    const status: Status = statusFixture({ active_profile: 'my-lab', index: 'building' })
+    const status: Status = statusFixture({ active_profile: 'my-sim', index: 'building' })
     let activations = 0
     const api = mockApi({
       'GET /api/profiles': json(LIST),
@@ -86,24 +86,24 @@ describe('ProfilesTab', () => {
         activations += 1
         return activations === 1
           ? envelope(409, 'plugin_trust_required', { details: { files: [PLUGIN] } })
-          : json({ active: 'my-lab', status })
+          : json({ active: 'my-sim', status })
       },
       'POST /api/profiles/:id/trust': json({
-        profile_id: 'my-lab',
+        profile_id: 'my-sim',
         trust: 'confirmed',
         confirmed_at: 'now',
         files: [PLUGIN],
       }),
     })
     const { client } = renderTab()
-    const mine = await screen.findByRole('listitem', { name: 'My Lab' })
+    const mine = await screen.findByRole('listitem', { name: 'My Sim' })
     await userEvent.click(within(mine).getByRole('button', { name: 'Activate' }))
-    const confirm = screen.getByRole('dialog', { name: 'Activate My Lab?' })
+    const confirm = screen.getByRole('dialog', { name: 'Activate My Sim?' })
     expect(within(confirm).getByText(/Notes in the vault are not moved/)).toBeInTheDocument()
     expect(api.calls('PUT /api/profiles/active')).toHaveLength(0)
     await userEvent.click(within(confirm).getByRole('button', { name: 'Activate' }))
 
-    const trust = await screen.findByRole('dialog', { name: 'Confirm the plugin files of My Lab' })
+    const trust = await screen.findByRole('dialog', { name: 'Confirm the plugin files of My Sim' })
     expect(within(trust).getByText('plugins/fit.py')).toBeInTheDocument()
     expect(within(trust).getByText('1234 bytes')).toBeInTheDocument()
     expect(within(trust).getByText(PLUGIN.sha256)).toBeInTheDocument()
@@ -113,7 +113,7 @@ describe('ProfilesTab', () => {
     expect(api.last('POST /api/profiles/:id/trust')?.body).toEqual({
       files: [{ path: PLUGIN.path, sha256: PLUGIN.sha256 }],
     })
-    expect(api.last('PUT /api/profiles/active')?.body).toEqual({ profile_id: 'my-lab' })
+    expect(api.last('PUT /api/profiles/active')?.body).toEqual({ profile_id: 'my-sim' })
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
     expect(client.getQueryData(keys.status())).toEqual(status)
   })
@@ -125,10 +125,10 @@ describe('ProfilesTab', () => {
       'POST /api/profiles/:id/trust': envelope(409, 'plugin_files_changed', { details: { files: [CHANGED] } }),
     })
     renderTab()
-    const mine = await screen.findByRole('listitem', { name: 'My Lab' })
+    const mine = await screen.findByRole('listitem', { name: 'My Sim' })
     await userEvent.click(within(mine).getByRole('button', { name: 'Activate' }))
     await userEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Activate' }))
-    const trust = await screen.findByRole('dialog', { name: 'Confirm the plugin files of My Lab' })
+    const trust = await screen.findByRole('dialog', { name: 'Confirm the plugin files of My Sim' })
     await userEvent.click(within(trust).getByRole('button', { name: 'Trust and activate' }))
     expect(await within(trust).findByText(CHANGED.sha256)).toBeInTheDocument()
     expect(within(trust).getByText(/The plugin files changed/)).toBeInTheDocument()
@@ -140,20 +140,20 @@ describe('ProfilesTab', () => {
   it('test_profile_clone_sends_new_id_and_name_and_opens_files', async () => {
     const api = mockApi({
       'GET /api/profiles': json(LIST),
-      'POST /api/profiles/:id/clone': json({ ...MY_LAB, id: 'lab-2' }, { status: 201 }),
+      'POST /api/profiles/:id/clone': json({ ...MY_SIM, id: 'sim-2' }, { status: 201 }),
     })
     const { onSelect } = renderTab()
-    const builtin = await screen.findByRole('listitem', { name: 'Evidence Lab' })
+    const builtin = await screen.findByRole('listitem', { name: 'Computational Sim' })
     await userEvent.click(within(builtin).getByRole('button', { name: 'Clone' }))
-    const dialog = screen.getByRole('dialog', { name: 'Clone Evidence Lab' })
-    await userEvent.type(within(dialog).getByLabelText('New id'), 'lab-2')
-    await userEvent.type(within(dialog).getByLabelText('Name (English)'), 'Lab 2')
+    const dialog = screen.getByRole('dialog', { name: 'Clone Computational Sim' })
+    await userEvent.type(within(dialog).getByLabelText('New id'), 'sim-2')
+    await userEvent.type(within(dialog).getByLabelText('Name (English)'), 'Sim 2')
     await userEvent.click(within(dialog).getByRole('button', { name: 'Clone' }))
-    await waitFor(() => expect(onSelect).toHaveBeenCalledWith('lab-2'))
-    expect(api.last('POST /api/profiles/:id/clone')?.params.id).toBe('evidence-lab')
+    await waitFor(() => expect(onSelect).toHaveBeenCalledWith('sim-2'))
+    expect(api.last('POST /api/profiles/:id/clone')?.params.id).toBe('computational-sim')
     expect(api.last('POST /api/profiles/:id/clone')?.body).toEqual({
-      new_id: 'lab-2',
-      name: { ko: 'Lab 2', en: 'Lab 2' },
+      new_id: 'sim-2',
+      name: { ko: 'Sim 2', en: 'Sim 2' },
     })
   })
 
@@ -163,10 +163,10 @@ describe('ProfilesTab', () => {
       'POST /api/profiles/:id/clone': envelope(409, 'profile_id_taken'),
     })
     renderTab()
-    const builtin = await screen.findByRole('listitem', { name: 'Evidence Lab' })
+    const builtin = await screen.findByRole('listitem', { name: 'Computational Sim' })
     await userEvent.click(within(builtin).getByRole('button', { name: 'Clone' }))
     const dialog = screen.getByRole('dialog')
-    await userEvent.type(within(dialog).getByLabelText('New id'), 'my-lab')
+    await userEvent.type(within(dialog).getByLabelText('New id'), 'my-sim')
     await userEvent.click(within(dialog).getByRole('button', { name: 'Clone' }))
     expect(await within(dialog).findByText('A profile with this id already exists.')).toBeInTheDocument()
   })
@@ -179,17 +179,17 @@ describe('ProfilesTab', () => {
       }),
       'GET /api/profiles/:id/file': json({
         path: 'profile.yaml',
-        text: 'id: evidence-lab\n',
+        text: 'id: computational-sim\n',
         sha256: 'a'.repeat(64),
         editable: false,
       }),
     })
-    renderTab('evidence-lab')
+    renderTab('computational-sim')
     expect(
       await screen.findByText('Built-in profiles cannot be changed. Clone the profile to edit it.'),
     ).toBeInTheDocument()
     await userEvent.click(await screen.findByRole('button', { name: 'profile.yaml' }))
-    expect(await screen.findByTestId('code-editor')).toHaveTextContent('id: evidence-lab')
+    expect(await screen.findByTestId('code-editor')).toHaveTextContent('id: computational-sim')
     expect(screen.queryByRole('button', { name: 'Save' })).toBeNull()
     expect(screen.queryByRole('button', { name: 'New template' })).toBeNull()
   })

@@ -48,20 +48,20 @@ describe('workspaceModel', () => {
     expect(parseFilterValue('1.5e-3')).toBe(0.0015)
     expect(parseFilterValue('true')).toBe(true)
     expect(parseFilterValue('007')).toBe('007')
-    expect(parseFilterValue('fabricated')).toBe('fabricated')
+    expect(parseFilterValue('prepared')).toBe('prepared')
   })
 
   it('test_backlinks_grouped_by_kind_then_field', () => {
     const groups = groupBacklinks([
       backlink('body', null, 'b1'),
-      backlink('property', 'sample', 'p1'),
+      backlink('property', 'system', 'p1'),
       backlink('embed', null, 'e1'),
-      backlink('property', 'device', 'p2'),
-      backlink('property', 'sample', 'p3'),
+      backlink('property', 'input', 'p2'),
+      backlink('property', 'system', 'p3'),
     ])
     expect(groups.map((group) => [group.kind, group.field, group.items.map((item) => item.name)])).toEqual([
-      ['property', 'device', ['p2']],
-      ['property', 'sample', ['p1', 'p3']],
+      ['property', 'input', ['p2']],
+      ['property', 'system', ['p1', 'p3']],
       ['body', null, ['b1']],
       ['embed', null, ['e1']],
     ])

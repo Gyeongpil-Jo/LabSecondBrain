@@ -10,17 +10,17 @@ import { bindNavigation, workspaceUrl, type NavigationTarget } from '@/nav'
 import { json, mockApi } from '@/test/api'
 
 const NOTE = `---
-type: run
-device: "[[G-JJ-003]]"
+type: sim_run
+input: "[[INP-261110-01]]"
 ---
-# 측정 노트
+# 분석 노트
 
-Link [[G-JJ-003]], alias [[Fraunhofer pattern|프라운호퍼]], heading [[Protocol v2#Etch step]], same [[#측정 노트]].
-Embed ![[IV curve.png|300x200]] and note embed ![[STK-A]] and pdf ![[paper.pdf#page=3]].
+Link [[INP-261110-01]], alias [[Radius of gyration|회전 반경]], heading [[SPR-npt298-v1#Equilibration]], same [[#분석 노트]].
+Embed ![[RMSD plot.png|300x200]] and note embed ![[SYSYS-001]] and pdf ![[paper.pdf#page=3]].
 
-| device | note |
+| input | note |
 | --- | --- |
-| [[G-JJ-001\\|JJ1]] | ok |
+| [[INP-261110-02\\|INP2]] | ok |
 
 \`literal [[not a link]]\` and <kbd>[[kbd link]]</kbd> and H<sub>2</sub>O.
 
@@ -90,50 +90,50 @@ describe('MarkdownPreview pipeline', () => {
 
   it('test_preview_frontmatter_block_not_rendered', () => {
     const { container } = render(<MarkdownPreview source={NOTE} variant="note" />)
-    expect(container.textContent).not.toContain('type: run')
+    expect(container.textContent).not.toContain('type: sim_run')
     expect(container.querySelector('hr')).toBeNull()
-    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('측정 노트')
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('분석 노트')
     // Without the closing fence the block is body text.
-    const open = render(<MarkdownPreview source={'---\ntype: run\n\nbody'} variant="note" />)
-    expect(open.container.textContent).toContain('type: run')
+    const open = render(<MarkdownPreview source={'---\ntype: sim_run\n\nbody'} variant="note" />)
+    expect(open.container.textContent).toContain('type: sim_run')
   })
 
   it('test_preview_wikilink_alias_and_heading_become_internal_link', () => {
     const { container } = render(<MarkdownPreview source={NOTE} variant="note" />)
     expect(links(container).map((a) => [a.dataset.target, a.dataset.subpath ?? null, a.textContent])).toEqual([
-      ['G-JJ-003', null, 'G-JJ-003'],
-      ['Fraunhofer pattern', null, '프라운호퍼'],
-      ['Protocol v2', 'Etch step', 'Protocol v2#Etch step'],
-      ['', '측정 노트', '#측정 노트'],
-      ['STK-A', null, 'STK-A'],
+      ['INP-261110-01', null, 'INP-261110-01'],
+      ['Radius of gyration', null, '회전 반경'],
+      ['SPR-npt298-v1', 'Equilibration', 'SPR-npt298-v1#Equilibration'],
+      ['', '분석 노트', '#분석 노트'],
+      ['SYSYS-001', null, 'SYSYS-001'],
       ['paper.pdf', 'page=3', 'paper.pdf#page=3'],
-      ['G-JJ-001', null, 'JJ1'],
+      ['INP-261110-02', null, 'INP2'],
     ])
     for (const a of links(container)) expect(a.getAttribute('href')).toBeNull()
     const embeds = links(container).filter((a) => a.classList.contains('is-embed'))
-    expect(embeds.map((a) => a.dataset.target)).toEqual(['STK-A', 'paper.pdf'])
+    expect(embeds.map((a) => a.dataset.target)).toEqual(['SYSYS-001', 'paper.pdf'])
     expect(embeds[0]?.querySelector('svg[aria-label="Embedded file"]')).not.toBeNull()
   })
 
   it('test_preview_wikilink_unresolved_class_from_note_exists', () => {
     const noteExists = (target: string): boolean | undefined =>
-      target === 'G-JJ-003' ? true : target === 'STK-A' ? false : undefined
+      target === 'INP-261110-01' ? true : target === 'SYSYS-001' ? false : undefined
     const { container } = render(<MarkdownPreview source={NOTE} variant="note" noteExists={noteExists} />)
     const unresolved = links(container).filter((a) => a.classList.contains('is-unresolved'))
-    expect(unresolved.map((a) => a.dataset.target)).toEqual(['STK-A'])
+    expect(unresolved.map((a) => a.dataset.target)).toEqual(['SYSYS-001'])
     expect(unresolved[0]?.getAttribute('title')).toBe('No note with this name yet')
   })
 
   it('test_preview_image_embed_uses_attachment_endpoint_with_width', () => {
     const { container } = render(<MarkdownPreview source={NOTE} variant="note" />)
     const img = container.querySelector<HTMLImageElement>('img.embed-image')
-    expect(img?.getAttribute('src')).toBe('/api/attachments/by-name?name=IV%20curve.png')
+    expect(img?.getAttribute('src')).toBe('/api/attachments/by-name?name=RMSD%20plot.png')
     expect(img?.getAttribute('width')).toBe('300')
     expect(img?.getAttribute('height')).toBe('200')
     expect(img?.getAttribute('loading')).toBe('lazy')
     fireEvent.error(img as HTMLImageElement)
     expect(container.querySelector('img.embed-image')).toBeNull()
-    expect(container.querySelector('.embed-missing')?.textContent).toContain('Image not available: IV curve.png')
+    expect(container.querySelector('.embed-missing')?.textContent).toContain('Image not available: RMSD plot.png')
   })
 
   it('test_preview_wikilink_inside_code_left_as_text', () => {
@@ -147,18 +147,18 @@ describe('MarkdownPreview pipeline', () => {
 
   it('test_preview_model_variant_renders_no_img_and_no_raw_html', () => {
     const source = [
-      'See <b>bold</b> <img src="https://example.com/x.png"> and ![[IV curve.png|300]] and ![remote](https://example.com/y.png).',
+      'See <b>bold</b> <img src="https://example.com/x.png"> and ![[RMSD plot.png|300]] and ![remote](https://example.com/y.png).',
       '',
       'Known [[Known Note]], unknown [[Unknown Note]], pending [[Later]].',
     ].join('\n')
     const noteExists = (target: string): boolean | undefined =>
-      target === 'Known Note' || target === 'IV curve.png' ? true : target === 'Unknown Note' ? false : undefined
+      target === 'Known Note' || target === 'RMSD plot.png' ? true : target === 'Unknown Note' ? false : undefined
     const { container } = render(<MarkdownPreview source={source} variant="model" noteExists={noteExists} />)
     expect(container.querySelector('img')).toBeNull()
     expect(container.querySelector('b')).toBeNull()
     expect(container.textContent).not.toContain('<b>')
     expect(links(container).map((a) => [a.dataset.target, a.textContent])).toEqual([
-      ['IV curve.png', 'IV curve.png'],
+      ['RMSD plot.png', 'RMSD plot.png'],
       ['Known Note', 'Known Note'],
     ])
     expect(container.textContent).toContain('unknown [[Unknown Note]], pending [[Later]]')
@@ -174,7 +174,7 @@ describe('MarkdownPreview pipeline', () => {
   it('test_preview_note_variant_markdown_images_and_links_follow_scheme_rules', () => {
     const onOpenNote = vi.fn()
     const source = [
-      '![https](https://example.com/a.png) ![http](http://example.com/b.png) ![vault](Figures/IV%20curve.png)',
+      '![https](https://example.com/a.png) ![http](http://example.com/b.png) ![vault](Figures/RMSD%20plot.png)',
       '',
       '[web](https://example.com) [mail](mailto:a@example.com) [other](ftp://example.com/x) [note](Notes/Run%2001.md#Result) [^1]',
       '',
@@ -184,7 +184,7 @@ describe('MarkdownPreview pipeline', () => {
     const images = [...container.querySelectorAll('img')]
     expect(images.map((img) => img.getAttribute('src'))).toEqual([
       'https://example.com/a.png',
-      '/api/attachments/by-name?name=Figures%2FIV%20curve.png',
+      '/api/attachments/by-name?name=Figures%2FRMSD%20plot.png',
     ])
     const http = [...container.querySelectorAll('a')].find((a) => a.textContent === 'http')
     expect(http?.getAttribute('href')).toBe('http://example.com/b.png')
@@ -204,7 +204,7 @@ describe('MarkdownPreview pipeline', () => {
   it('test_preview_callouts_render_canonical_type_title_and_fold', () => {
     const source = [
       '> [!faq]- 자주 묻는 질문',
-      '> Body **bold** with [[STK-A]].',
+      '> Body **bold** with [[SYSYS-001]].',
       '',
       '> [!tip]+',
       '> Open.',
@@ -222,7 +222,7 @@ describe('MarkdownPreview pipeline', () => {
     ])
     expect(callouts[0]?.querySelector('summary.callout-title')?.textContent).toBe('자주 묻는 질문')
     expect(callouts[0]?.querySelector('.callout-content strong')?.textContent).toBe('bold')
-    expect(callouts[0]?.querySelector('.callout-content a.internal-link')?.textContent).toBe('STK-A')
+    expect(callouts[0]?.querySelector('.callout-content a.internal-link')?.textContent).toBe('SYSYS-001')
     expect(callouts[1]?.querySelector('.callout-title')?.textContent).toBe('Tip')
     expect(callouts[2]?.querySelector('.callout-title')?.textContent).toBe('Custom')
     expect(container.querySelectorAll('blockquote')).toHaveLength(1)
@@ -238,7 +238,7 @@ describe('MarkdownPreview pipeline', () => {
   })
 
   it('test_preview_mermaid_fence_renders_pele_block', async () => {
-    const source = '```mermaid\nflowchart LR\n  flake --> device\n```\n\n```python\nprint(1)\n```'
+    const source = '```mermaid\nflowchart LR\n  system --> sim_run\n```\n\n```python\nprint(1)\n```'
     const { container } = render(<MarkdownPreview source={source} variant="note" />)
     await waitFor(() => expect(container.querySelector('.mermaid-block .pele-host svg.pele')).not.toBeNull())
     expect(container.querySelector('.mermaid-block')?.getAttribute('data-mermaid-state')).toBe('ok')
@@ -264,10 +264,10 @@ describe('MarkdownPreview pipeline', () => {
     })
     const { container } = render(<MarkdownPreview source={NOTE} variant="note" onOpenNote={onOpenNote} />)
     fireEvent.click(links(container).find((a) => a.dataset.target === '') as HTMLAnchorElement)
-    expect(scrolled).toEqual(['측정 노트'])
+    expect(scrolled).toEqual(['분석 노트'])
     expect(onOpenNote).not.toHaveBeenCalled()
     fireEvent.keyDown(links(container)[2] as HTMLAnchorElement, { key: 'Enter' })
-    expect(onOpenNote).toHaveBeenCalledWith('Protocol v2', 'Etch step')
+    expect(onOpenNote).toHaveBeenCalledWith('SPR-npt298-v1', 'Equilibration')
     spy.mockRestore()
   })
 
@@ -308,22 +308,22 @@ describe('MarkdownPreview link resolution', () => {
       'GET /api/notes/resolve': (request) =>
         request.query.get('target') === 'Plan'
           ? json({ path: null, ambiguous: true })
-          : json({ path: '10_Samples/S-001.md', ambiguous: false }),
+          : json({ path: '17_Systems/SYSYS-001.md', ambiguous: false }),
     })
-    const { container } = render(<MarkdownPreview source={'[[S-001#Result]] and [[Plan]]'} variant="model" />)
+    const { container } = render(<MarkdownPreview source={'[[SYS-001#Result]] and [[Plan]]'} variant="model" />)
     // The model variant links only names the caller knows; without noteExists both stay text.
     expect(links(container)).toEqual([])
 
     const { openNoteByName } = await import('@/nav')
     const onOpenNote = (target: string): void => void openNoteByName(target, 'notes/a.md')
     const note = render(
-      <MarkdownPreview source={'[[S-001#Result]] and [[Plan]]'} variant="note" onOpenNote={onOpenNote} />,
+      <MarkdownPreview source={'[[SYS-001#Result]] and [[Plan]]'} variant="note" onOpenNote={onOpenNote} />,
     )
     const [first, second] = links(note.container)
     fireEvent.click(first as HTMLAnchorElement)
-    await waitFor(() => expect(navigate).toHaveBeenCalledWith(workspaceUrl('10_Samples/S-001.md')))
+    await waitFor(() => expect(navigate).toHaveBeenCalledWith(workspaceUrl('17_Systems/SYSYS-001.md')))
     expect(Object.fromEntries(api.calls('GET /api/notes/resolve')[0]?.query ?? [])).toEqual({
-      target: 'S-001',
+      target: 'SYS-001',
       from: 'notes/a.md',
     })
 
@@ -333,7 +333,7 @@ describe('MarkdownPreview link resolution', () => {
     expect(navigate).toHaveBeenCalledTimes(1)
 
     // Without onOpenNote the preview resolves through nav.ts itself, without `from`.
-    const plain = render(<MarkdownPreview source={'[[S-001]]'} variant="note" />)
+    const plain = render(<MarkdownPreview source={'[[SYS-001]]'} variant="note" />)
     fireEvent.click(links(plain.container)[0] as HTMLAnchorElement)
     await waitFor(() => expect(api.calls('GET /api/notes/resolve')).toHaveLength(3))
     expect(api.calls('GET /api/notes/resolve')[2]?.query.get('from')).toBeNull()
@@ -343,16 +343,16 @@ describe('MarkdownPreview link resolution', () => {
   it('test_preview_default_open_passes_link_heading_to_workspace', async () => {
     const navigate = vi.fn<NavigationTarget['navigate']>()
     const unbind = bindNavigation({ navigate })
-    mockApi({ 'GET /api/notes/resolve': json({ path: '10_Samples/S-001.md', ambiguous: false }) })
-    const { container } = render(<MarkdownPreview source={'[[S-001#Result]] and [[S-001#^b1]]'} variant="note" />)
+    mockApi({ 'GET /api/notes/resolve': json({ path: '17_Systems/SYSYS-001.md', ambiguous: false }) })
+    const { container } = render(<MarkdownPreview source={'[[SYS-001#Result]] and [[SYS-001#^b1]]'} variant="note" />)
     const [heading, block] = links(container)
     fireEvent.click(heading as HTMLAnchorElement)
     await waitFor(() =>
-      expect(navigate).toHaveBeenCalledWith(workspaceUrl('10_Samples/S-001.md'), { state: { heading: 'Result' } }),
+      expect(navigate).toHaveBeenCalledWith(workspaceUrl('17_Systems/SYSYS-001.md'), { state: { heading: 'Result' } }),
     )
     fireEvent.click(block as HTMLAnchorElement)
     await waitFor(() => expect(navigate).toHaveBeenCalledTimes(2))
-    expect(navigate).toHaveBeenLastCalledWith(workspaceUrl('10_Samples/S-001.md'))
+    expect(navigate).toHaveBeenLastCalledWith(workspaceUrl('17_Systems/SYSYS-001.md'))
     unbind()
   })
 })

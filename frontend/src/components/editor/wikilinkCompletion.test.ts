@@ -9,8 +9,8 @@ import {
 } from '@/components/editor/wikilinkCompletion'
 
 const NOTES: NoteSuggestion[] = [
-  { label: 'G-JJ-001', insert: 'G-JJ-001', detail: 'device' },
-  { label: 'G-JJ-003', insert: 'devices/G-JJ-003', detail: 'device' },
+  { label: 'SYS-001', insert: 'SYS-001', detail: 'system' },
+  { label: 'SYS-002', insert: '17_Systems/SYS-002', detail: 'system' },
 ]
 
 function searchSpy(): { search: NoteSearch; calls: { query: string; embed: boolean; signal: AbortSignal }[] } {
@@ -35,17 +35,17 @@ function applyOption(view: EditorView, result: CompletionResult, index: number):
 describe('wikilinkCompletionSource', () => {
   it('test_open_wikilink_queries_server_without_filtering', async () => {
     const { search, calls } = searchSpy()
-    const result = await wikilinkCompletionSource(search)(contextAt('see [[g-jj'))
+    const result = await wikilinkCompletionSource(search)(contextAt('see [[sys'))
     expect(result?.from).toBe('see [['.length)
     expect(result?.filter).toBe(false)
-    expect(result?.options.map((option) => option.label)).toEqual(['G-JJ-001', 'G-JJ-003'])
-    expect(calls[0]).toMatchObject({ query: 'g-jj', embed: false })
+    expect(result?.options.map((option) => option.label)).toEqual(['SYS-001', 'SYS-002'])
+    expect(calls[0]).toMatchObject({ query: 'sys', embed: false })
   })
 
   it('test_embed_prefix_sets_embed_true', async () => {
     const { search, calls } = searchSpy()
-    await wikilinkCompletionSource(search)(contextAt('![[IV'))
-    expect(calls[0]).toMatchObject({ query: 'IV', embed: true })
+    await wikilinkCompletionSource(search)(contextAt('![[RMSD'))
+    expect(calls[0]).toMatchObject({ query: 'RMSD', embed: true })
   })
 
   it('test_outside_wikilink_or_after_alias_or_heading_returns_null', async () => {
@@ -81,25 +81,25 @@ describe('wikilinkCompletionSource', () => {
 
   it('test_body_insert_uses_insert_text_and_skips_existing_brackets', async () => {
     const { search } = searchSpy()
-    const doc = 'see [[G-JJ-0]] end'
-    const pos = 'see [[G-JJ-0'.length
+    const doc = 'see [[SYS-0]] end'
+    const pos = 'see [[SYS-0'.length
     const view = new EditorView({ state: EditorState.create({ doc, selection: { anchor: pos } }) })
     const result = await wikilinkCompletionSource(search)(new CompletionContext(view.state, pos, false))
     if (result === null) throw new Error('no completions')
     applyOption(view, result, 1)
-    expect(view.state.doc.toString()).toBe('see [[devices/G-JJ-003]] end')
-    expect(view.state.selection.main.head).toBe('see [[devices/G-JJ-003]]'.length)
+    expect(view.state.doc.toString()).toBe('see [[17_Systems/SYS-002]] end')
+    expect(view.state.selection.main.head).toBe('see [[17_Systems/SYS-002]]'.length)
     view.destroy()
   })
 
   it('test_body_insert_adds_closing_brackets_when_missing', async () => {
     const { search } = searchSpy()
-    const doc = 'see [[G-JJ-00'
+    const doc = 'see [[SYS-00'
     const view = new EditorView({ state: EditorState.create({ doc, selection: { anchor: doc.length } }) })
     const result = await wikilinkCompletionSource(search)(new CompletionContext(view.state, doc.length, false))
     if (result === null) throw new Error('no completions')
     applyOption(view, result, 0)
-    expect(view.state.doc.toString()).toBe('see [[G-JJ-001]]')
+    expect(view.state.doc.toString()).toBe('see [[SYS-001]]')
     view.destroy()
   })
 })

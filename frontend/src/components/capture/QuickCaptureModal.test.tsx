@@ -39,17 +39,17 @@ function field(overrides: Partial<FormField> & Pick<FormField, 'key'>): FormFiel
 const NEW_RUN: FormSchema = {
   form: { kind: 'action', id: 'new_run' },
   action: 'create',
-  entity: 'run',
+  entity: 'sim_run',
   title: { ko: '새 런', en: 'New run' },
   name_input: null,
   target: null,
   fields: [
-    field({ key: 'device', type: 'link', widget: 'note', link_to: ['device'], name_token: true, required: true }),
+    field({ key: 'system', type: 'link', widget: 'note', link_to: ['system'], name_token: true, required: true }),
     field({
-      key: 'cooldown',
+      key: 'input',
       type: 'link',
       widget: 'note',
-      link_to: ['cooldown'],
+      link_to: ['sim_input'],
       dynamic_options: true,
       dynamic_default: true,
     }),
@@ -57,68 +57,68 @@ const NEW_RUN: FormSchema = {
   ],
 }
 
-const SAMPLE: FormSchema = {
-  form: { kind: 'entity', id: 'sample' },
+const SYSTEM: FormSchema = {
+  form: { kind: 'entity', id: 'system' },
   action: 'create',
-  entity: 'sample',
-  title: { ko: '시료', en: 'Sample' },
-  name_input: { example: 'S-261206-01', pattern: null },
+  entity: 'system',
+  title: { ko: '계', en: 'System' },
+  name_input: { example: 'SYS-003', pattern: null },
   target: null,
   fields: [
-    field({ key: 'operator', required: true }),
-    field({ key: 'material', required: true }),
+    field({ key: 'composition', required: true }),
+    field({ key: 'force_field', required: true }),
     field({ key: 'tags', type: 'list', widget: 'list' }),
   ],
 }
 
 const SET_STATUS: FormSchema = {
-  form: { kind: 'action', id: 'set_device_status' },
+  form: { kind: 'action', id: 'set_system_status' },
   action: 'patch',
-  entity: 'device',
-  title: { ko: '소자 상태 바꾸기', en: 'Set device status' },
+  entity: 'system',
+  title: { ko: '계 상태 바꾸기', en: 'Set system status' },
   name_input: null,
-  target: { entity: 'device', filter: 'status != dead' },
+  target: { entity: 'system', filter: 'status != retired' },
   fields: [
     field({
       key: 'status',
       type: 'enum',
       widget: 'select',
       values: [
-        { value: 'bonded', label: { ko: '본딩', en: 'Bonded' } },
-        { value: 'dead', label: { ko: '죽음', en: 'Dead' } },
+        { value: 'in_use', label: { ko: '사용 중', en: 'In use' } },
+        { value: 'retired', label: { ko: '퇴역', en: 'Retired' } },
       ],
     }),
-    field({ key: 'death_cause' }),
+    field({ key: 'retire_reason' }),
   ],
 }
 
-const MEASUREMENT: FormSchema = {
-  form: { kind: 'entity', id: 'measurement' },
+const SIM_RUN: FormSchema = {
+  form: { kind: 'entity', id: 'sim_run' },
   action: 'create',
-  entity: 'measurement',
-  title: { ko: '측정', en: 'Measurement' },
+  entity: 'sim_run',
+  title: { ko: '시뮬레이션 런', en: 'Simulation run' },
   name_input: null,
   target: null,
   fields: [
     field({
-      key: 'technique',
+      key: 'kind',
       type: 'enum',
       widget: 'select',
       name_token: true,
       required: true,
-      values: [{ value: 'Raman', label: { ko: 'Raman', en: 'Raman' } }],
+      values: [{ value: 'md', label: { ko: 'md', en: 'md' } }],
     }),
-    field({ key: 'operator' }),
+    field({ key: 'host' }),
   ],
 }
 
 const TEMPLATES: TemplatesInfo = {
-  profile_id: 'device-lineage-eln',
+  profile_id: 'computational-sim',
   entities: [
     {
-      type: 'sample',
-      label: { ko: '시료', en: 'Sample' },
-      template: 'sample.knap.md',
+      type: 'system',
+      label: { ko: '계', en: 'System' },
+      template: 'system.knap.md',
       quick_capture: true,
       name_input: true,
     },
@@ -130,7 +130,7 @@ const TEMPLATES: TemplatesInfo = {
       name_input: true,
     },
   ],
-  quick_actions: [{ id: 'new_run', title: { ko: '새 런', en: 'New run' }, action: 'create', entity: 'run' }],
+  quick_actions: [{ id: 'new_run', title: { ko: '새 런', en: 'New run' }, action: 'create', entity: 'sim_run' }],
 }
 
 function preview(overrides: Partial<RenderPreview> = {}): RenderPreview {
@@ -146,37 +146,37 @@ function preview(overrides: Partial<RenderPreview> = {}): RenderPreview {
 }
 
 function linkOptions(request: LinkOptionsRequest): LinkOptions {
-  if (request.field === 'device') {
+  if (request.field === 'system') {
     return {
       options: [
-        { name: 'G-JJ-003', path: '14_Devices/G-JJ-003.md', title: 'G-JJ-003', type: 'device', status: 'bonded' },
+        { name: 'SYS-001', path: '17_Systems/SYS-001.md', title: 'SYS-001', type: 'system', status: 'in_use' },
         // A note without a title: the server sends title null (note_creation.LinkOption).
-        { name: 'G-JJ-004', path: '14_Devices/G-JJ-004.md', title: null, type: 'device', status: 'bonded' },
+        { name: 'SYS-002', path: '17_Systems/SYS-002.md', title: null, type: 'system', status: 'in_use' },
       ],
       preferred: [],
       default: null,
     }
   }
-  const device = request.values.device
+  const system = request.values.system
   return {
-    options: ['CD-1', 'CD-2', 'CD-3'].map((name) => ({
+    options: ['INP-261110-01', 'INP-261110-02', 'INP-261110-03'].map((name) => ({
       name,
-      path: `15_Cooldowns/${name}.md`,
+      path: `18_Sim_Inputs/${name}.md`,
       title: name,
-      type: 'cooldown',
+      type: 'sim_input',
       status: null,
     })),
     preferred: [],
-    default: device === 'G-JJ-003' ? 'CD-1' : device === 'G-JJ-004' ? 'CD-3' : null,
+    default: system === 'SYS-001' ? 'INP-261110-01' : system === 'SYS-002' ? 'INP-261110-03' : null,
   }
 }
 
 function formRoute(req: RecordedRequest) {
   const id = req.query.get('id')
   if (id === 'new_run') return json(NEW_RUN)
-  if (id === 'sample') return json(SAMPLE)
-  if (id === 'set_device_status') return json(SET_STATUS)
-  if (id === 'measurement') return json(MEASUREMENT)
+  if (id === 'system') return json(SYSTEM)
+  if (id === 'set_system_status') return json(SET_STATUS)
+  if (id === 'sim_run') return json(SIM_RUN)
   return envelope(404, 'form_not_found')
 }
 
@@ -205,7 +205,7 @@ function previewDelayPassed(): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, PREVIEW_DELAY_MS * 2))
 }
 
-const RAMAN_PREVIEW = preview({ name: 'Raman-261206-01', path: '20_Measurements/Raman/Raman-261206-01.md' })
+const RUN_PREVIEW = preview({ name: 'SIM-261206-01', path: '25_Sim_Runs/SIM-261206-01.md' })
 const NAME_TOKEN_HINT = 'Fill in the note name and the fields marked as part of it.'
 
 beforeEach(() => {
@@ -229,18 +229,18 @@ describe('QuickCaptureModal', () => {
   it('test_quick_capture_default_not_overwriting_touched_field', async () => {
     const api = setup()
     renderModal({ form: { kind: 'action', id: 'new_run' }, onClose: () => {} })
-    const device = await screen.findByLabelText(/^device/)
-    const cooldown = screen.getByLabelText(/^cooldown/)
-    await waitFor(() => expect(within(device).getByRole('option', { name: /G-JJ-003/ })).toBeInTheDocument(), WAIT)
-    expect(within(device).getByRole('option', { name: 'G-JJ-004 · bonded' })).toBeInTheDocument()
+    const system = await screen.findByLabelText(/^system/)
+    const input = screen.getByLabelText(/^input/)
+    await waitFor(() => expect(within(system).getByRole('option', { name: /SYS-001/ })).toBeInTheDocument(), WAIT)
+    expect(within(system).getByRole('option', { name: 'SYS-002 · in_use' })).toBeInTheDocument()
 
-    // Untouched: the server default for the chosen device goes in.
-    await userEvent.selectOptions(device, 'G-JJ-003')
-    await waitFor(() => expect(cooldown).toHaveValue('CD-1'), WAIT)
+    // Untouched: the server default for the chosen system goes in.
+    await userEvent.selectOptions(system, 'SYS-001')
+    await waitFor(() => expect(input).toHaveValue('INP-261110-01'), WAIT)
 
-    // Touched: a later default for another device does not replace the person's choice.
-    await userEvent.selectOptions(cooldown, 'CD-2')
-    await userEvent.selectOptions(device, 'G-JJ-004')
+    // Touched: a later default for another system does not replace the person's choice.
+    await userEvent.selectOptions(input, 'INP-261110-02')
+    await userEvent.selectOptions(system, 'SYS-002')
     await waitFor(
       () =>
         expect(
@@ -248,45 +248,45 @@ describe('QuickCaptureModal', () => {
             .calls('POST /api/templates/link-options')
             .some(
               (req) =>
-                (req.body as LinkOptionsRequest).field === 'cooldown' &&
-                (req.body as LinkOptionsRequest).values.device === 'G-JJ-004',
+                (req.body as LinkOptionsRequest).field === 'input' &&
+                (req.body as LinkOptionsRequest).values.system === 'SYS-002',
             ),
         ).toBe(true),
       WAIT,
     )
-    await waitFor(() => expect(previewBodies(api).some((body) => body.values.device === 'G-JJ-004')).toBe(true), WAIT)
+    await waitFor(() => expect(previewBodies(api).some((body) => body.values.system === 'SYS-002')).toBe(true), WAIT)
     const last = previewBodies(api)
-      .filter((body) => body.values.device === 'G-JJ-004')
+      .filter((body) => body.values.system === 'SYS-002')
       .at(-1)
-    expect(last?.values.cooldown).toBe('CD-2')
-    expect(cooldown).toHaveValue('CD-2')
-    // The cooldown request carries the other values but not its own.
-    const cooldownRequest = api
+    expect(last?.values.input).toBe('INP-261110-02')
+    expect(input).toHaveValue('INP-261110-02')
+    // The input request carries the other values but not its own.
+    const inputRequest = api
       .calls('POST /api/templates/link-options')
       .map((req) => req.body as LinkOptionsRequest)
-      .find((body) => body.field === 'cooldown')
-    expect(cooldownRequest?.values).not.toHaveProperty('cooldown')
+      .find((body) => body.field === 'input')
+    expect(inputRequest?.values).not.toHaveProperty('input')
   })
 
   it('test_quick_capture_preview_warns_filled_keys', async () => {
     const api = setup({
       'POST /api/templates/preview': json(
-        preview({ name: 'S-261206-01', path: '10_Samples/S-261206-01.md', filled_keys: ['operator', 'material'] }),
+        preview({ name: 'SYS-003', path: '17_Systems/SYS-003.md', filled_keys: ['composition', 'force_field'] }),
       ),
     })
-    renderModal({ form: { kind: 'entity', id: 'sample' }, onClose: () => {} })
-    await userEvent.type(await screen.findByLabelText(/Note name/), 'S-261206-01')
+    renderModal({ form: { kind: 'entity', id: 'system' }, onClose: () => {} })
+    await userEvent.type(await screen.findByLabelText(/Note name/), 'SYS-003')
     expect(
-      await screen.findByText('2 required values will be filled with ⟦?⟧: operator, material', undefined, WAIT),
+      await screen.findByText('2 required values will be filled with ⟦?⟧: composition, force_field', undefined, WAIT),
     ).toBeInTheDocument()
-    expect(screen.getByText('10_Samples/S-261206-01.md')).toBeInTheDocument()
+    expect(screen.getByText('17_Systems/SYS-003.md')).toBeInTheDocument()
     // Empty required fields do not block creating (D-05).
     await waitFor(() => expect(screen.getByRole('button', { name: 'Create' })).toBeEnabled(), WAIT)
-    await waitFor(() => expect(previewBodies(api).at(-1)?.name).toBe('S-261206-01'), WAIT)
+    await waitFor(() => expect(previewBodies(api).at(-1)?.name).toBe('SYS-003'), WAIT)
     expect(previewBodies(api).at(-1)).toEqual({
-      form: SAMPLE.form,
-      name: 'S-261206-01',
-      values: { operator: '', material: '', tags: [] },
+      form: SYSTEM.form,
+      name: 'SYS-003',
+      values: { composition: '', force_field: '', tags: [] },
     })
   })
 
@@ -297,8 +297,8 @@ describe('QuickCaptureModal', () => {
         preview({ warnings: ['1:8 INVALID_FILTER_INPUT: Could not parse "bogus" as a date', 'NEW_KNAP_WARNING'] }),
       ),
     })
-    renderModal({ form: { kind: 'entity', id: 'sample' }, onClose: () => {} })
-    await userEvent.type(await screen.findByLabelText(/노트 이름/), 'S-1')
+    renderModal({ form: { kind: 'entity', id: 'system' }, onClose: () => {} })
+    await userEvent.type(await screen.findByLabelText(/노트 이름/), 'SYS-9')
     const warning = await screen.findByText(
       '1행 8열: 템플릿 필터가 값을 읽지 못해 입력한 그대로 두었습니다.',
       undefined,
@@ -310,38 +310,38 @@ describe('QuickCaptureModal', () => {
 
   it('test_quick_capture_create_disabled_until_name_given', async () => {
     setup()
-    renderModal({ form: { kind: 'entity', id: 'sample' }, onClose: () => {} })
+    renderModal({ form: { kind: 'entity', id: 'system' }, onClose: () => {} })
     await screen.findByLabelText(/Note name/)
     expect(screen.getByRole('button', { name: 'Create' })).toBeDisabled()
   })
 
   it('test_quick_capture_empty_name_token_sends_no_preview_until_filled', async () => {
-    const api = setup({ 'POST /api/templates/preview': json(RAMAN_PREVIEW) })
-    renderModal({ form: { kind: 'entity', id: 'measurement' }, onClose: () => {} })
-    const technique = await screen.findByLabelText(/^technique/)
+    const api = setup({ 'POST /api/templates/preview': json(RUN_PREVIEW) })
+    renderModal({ form: { kind: 'entity', id: 'sim_run' }, onClose: () => {} })
+    const kind = await screen.findByLabelText(/^kind/)
     await previewDelayPassed()
     expect(api.calls('POST /api/templates/preview')).toHaveLength(0)
     expect(screen.getByText(NAME_TOKEN_HINT)).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Create' })).toBeDisabled()
 
-    await userEvent.selectOptions(technique, 'Raman')
-    expect(await screen.findByText(RAMAN_PREVIEW.path, undefined, WAIT)).toBeInTheDocument()
-    expect(previewBodies(api)).toEqual([{ form: MEASUREMENT.form, values: { technique: 'Raman', operator: '' } }])
+    await userEvent.selectOptions(kind, 'md')
+    expect(await screen.findByText(RUN_PREVIEW.path, undefined, WAIT)).toBeInTheDocument()
+    expect(previewBodies(api)).toEqual([{ form: SIM_RUN.form, values: { kind: 'md', host: '' } }])
     expect(screen.queryByText(NAME_TOKEN_HINT)).toBeNull()
     await waitFor(() => expect(screen.getByRole('button', { name: 'Create' })).toBeEnabled(), WAIT)
   })
 
   it('test_quick_capture_name_token_emptied_again_sends_no_preview_and_hides_the_old_one', async () => {
-    const api = setup({ 'POST /api/templates/preview': json(RAMAN_PREVIEW) })
-    renderModal({ form: { kind: 'entity', id: 'measurement' }, onClose: () => {} })
-    const technique = await screen.findByLabelText(/^technique/)
-    await userEvent.selectOptions(technique, 'Raman')
-    expect(await screen.findByText(RAMAN_PREVIEW.path, undefined, WAIT)).toBeInTheDocument()
+    const api = setup({ 'POST /api/templates/preview': json(RUN_PREVIEW) })
+    renderModal({ form: { kind: 'entity', id: 'sim_run' }, onClose: () => {} })
+    const kind = await screen.findByLabelText(/^kind/)
+    await userEvent.selectOptions(kind, 'md')
+    expect(await screen.findByText(RUN_PREVIEW.path, undefined, WAIT)).toBeInTheDocument()
 
-    await userEvent.selectOptions(technique, '')
+    await userEvent.selectOptions(kind, '')
     await previewDelayPassed()
-    expect(previewBodies(api).map((body) => body.values.technique)).toEqual(['Raman'])
-    expect(screen.queryByText(RAMAN_PREVIEW.path)).toBeNull()
+    expect(previewBodies(api).map((body) => body.values.kind)).toEqual(['md'])
+    expect(screen.queryByText(RUN_PREVIEW.path)).toBeNull()
     expect(screen.getByText(NAME_TOKEN_HINT)).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Create' })).toBeDisabled()
   })
@@ -349,37 +349,37 @@ describe('QuickCaptureModal', () => {
   it('test_quick_capture_create_opens_note_and_reports_filled_keys', async () => {
     const result: RenderResult = {
       op: 'create',
-      path: '10_Samples/S-261206-01.md',
-      name: 'S-261206-01',
+      path: '17_Systems/SYS-003.md',
+      name: 'SYS-003',
       sha256: 'a'.repeat(64),
-      filled_keys: ['operator'],
+      filled_keys: ['composition'],
       auto_filled: [],
       warnings: [],
     }
     const api = setup({ 'POST /api/templates/render': json(result, { status: 201 }) })
     const onClose = vi.fn()
-    const rendered = renderModal({ form: { kind: 'entity', id: 'sample' }, onClose })
-    await userEvent.type(await screen.findByLabelText(/Note name/), 'S-261206-01')
-    await userEvent.type(screen.getByLabelText(/^tags/), 'raman{Enter}')
+    const rendered = renderModal({ form: { kind: 'entity', id: 'system' }, onClose })
+    await userEvent.type(await screen.findByLabelText(/Note name/), 'SYS-003')
+    await userEvent.type(screen.getByLabelText(/^tags/), 'apoe{Enter}')
     const create = screen.getByRole('button', { name: 'Create' })
     await waitFor(() => expect(create).toBeEnabled(), WAIT)
     await userEvent.click(create)
     await waitFor(() => expect(onClose).toHaveBeenCalled(), WAIT)
     expect(api.last('POST /api/templates/render')?.body).toEqual({
-      form: SAMPLE.form,
-      name: 'S-261206-01',
-      values: { operator: '', material: '', tags: ['raman'] },
+      form: SYSTEM.form,
+      name: 'SYS-003',
+      values: { composition: '', force_field: '', tags: ['apoe'] },
     })
     expect(api.last('POST /api/templates/render')?.headers.get('If-Match')).toBeNull()
     expect(rendered.router.state.location.pathname).toBe('/workspace')
     expect(rendered.router.state.location.search).toContain(encodeURIComponent(result.path))
-    expect(getUi().notices.at(-1)?.text).toBe('1 required values were saved as ⟦?⟧: operator')
+    expect(getUi().notices.at(-1)?.text).toBe('1 required values were saved as ⟦?⟧: composition')
   })
 
   it('test_quick_capture_name_conflict_attaches_to_name_input', async () => {
     setup({ 'POST /api/templates/render': envelope(409, 'name_conflict', { details: { path: 'x.md' } }) })
-    renderModal({ form: { kind: 'entity', id: 'sample' }, onClose: () => {} })
-    await userEvent.type(await screen.findByLabelText(/Note name/), 'S-1')
+    renderModal({ form: { kind: 'entity', id: 'system' }, onClose: () => {} })
+    await userEvent.type(await screen.findByLabelText(/Note name/), 'SYS-9')
     const create = screen.getByRole('button', { name: 'Create' })
     await waitFor(() => expect(create).toBeEnabled(), WAIT)
     await userEvent.click(create)
@@ -388,27 +388,29 @@ describe('QuickCaptureModal', () => {
   })
 
   it('test_quick_capture_form_code_attaches_to_details_field', async () => {
-    setup({ 'POST /api/templates/preview': envelope(422, 'unknown_link_target', { details: { field: 'operator' } }) })
-    renderModal({ form: { kind: 'entity', id: 'sample' }, onClose: () => {} })
-    await userEvent.type(await screen.findByLabelText(/Note name/), 'S-1')
+    setup({
+      'POST /api/templates/preview': envelope(422, 'unknown_link_target', { details: { field: 'composition' } }),
+    })
+    renderModal({ form: { kind: 'entity', id: 'system' }, onClose: () => {} })
+    await userEvent.type(await screen.findByLabelText(/Note name/), 'SYS-9')
     const message = await screen.findByText('The linked note does not exist or has the wrong type.', undefined, WAIT)
-    expect(message.closest('[data-field]')?.getAttribute('data-field')).toBe('operator')
+    expect(message.closest('[data-field]')?.getAttribute('data-field')).toBe('composition')
   })
 
   it('test_quick_action_patch_prefills_open_note_and_sends_if_match', async () => {
     const sha = 'b'.repeat(64)
     const note = {
-      path: '14_Devices/G-JJ-003.md',
-      name: 'G-JJ-003',
+      path: '17_Systems/SYS-001.md',
+      name: 'SYS-001',
       sha256: sha,
-      type: 'device',
+      type: 'system',
     } as NoteDoc
     const result: RenderResult = {
       op: 'patch',
       path: note.path,
       name: note.name,
       sha256: 'c'.repeat(64),
-      filled_keys: ['death_cause'],
+      filled_keys: ['retire_reason'],
       auto_filled: [],
       warnings: [],
     }
@@ -418,12 +420,12 @@ describe('QuickCaptureModal', () => {
     })
     const onClose = vi.fn()
     renderModal(
-      { form: { kind: 'action', id: 'set_device_status' }, onClose },
+      { form: { kind: 'action', id: 'set_system_status' }, onClose },
       `/workspace?path=${encodeURIComponent(note.path)}`,
     )
-    const target = await screen.findByRole('combobox', { name: 'Target note (device)' })
-    await waitFor(() => expect(target).toHaveValue('G-JJ-003'), WAIT)
-    await userEvent.selectOptions(screen.getByLabelText(/^status/), 'dead')
+    const target = await screen.findByRole('combobox', { name: 'Target note (system)' })
+    await waitFor(() => expect(target).toHaveValue('SYS-001'), WAIT)
+    await userEvent.selectOptions(screen.getByLabelText(/^status/), 'retired')
     const apply = screen.getByRole('button', { name: 'Apply' })
     await waitFor(() => expect(apply).toBeEnabled(), WAIT)
     await userEvent.click(apply)
@@ -432,9 +434,9 @@ describe('QuickCaptureModal', () => {
     expect(sent?.headers.get('If-Match')).toBe(`"${sha}"`)
     expect(sent?.body).toEqual({
       form: SET_STATUS.form,
-      values: { status: 'dead', death_cause: '' },
+      values: { status: 'retired', retire_reason: '' },
       target: note.path,
     })
-    expect(getUi().notices.map((notice) => notice.text)).toContain('1 required values were saved as ⟦?⟧: death_cause')
+    expect(getUi().notices.map((notice) => notice.text)).toContain('1 required values were saved as ⟦?⟧: retire_reason')
   })
 })

@@ -32,10 +32,10 @@ function field(overrides: Partial<FormField> & Pick<FormField, 'key'>): FormFiel
 
 function schema(fields: FormField[], overrides: Partial<FormSchema> = {}): FormSchema {
   return {
-    form: { kind: 'entity', id: 'sample' },
+    form: { kind: 'entity', id: 'sim_run' },
     action: 'create',
-    entity: 'sample',
-    title: { ko: '시료', en: 'Sample' },
+    entity: 'sim_run',
+    title: { ko: '시뮬레이션 런', en: 'Simulation run' },
     name_input: null,
     target: null,
     fields,
@@ -57,10 +57,10 @@ describe('formState', () => {
         field({ key: 'ok', widget: 'tristate' }),
         field({ key: 'tags', widget: 'list' }),
         field({ key: 'parents', widget: 'notes' }),
-        field({ key: 'device', widget: 'note' }),
+        field({ key: 'system', widget: 'note' }),
       ]),
     )
-    expect(values).toEqual({ title: '', date: '2026-12-06', count: null, ok: null, tags: [], parents: [], device: '' })
+    expect(values).toEqual({ title: '', date: '2026-12-06', count: null, ok: null, tags: [], parents: [], system: '' })
   })
 
   it('test_empty_values_include_uncertain_marker', () => {
@@ -69,21 +69,23 @@ describe('formState', () => {
   })
 
   it('test_name_token_missing_checks_token_fields_and_name_input', () => {
-    const form = schema([field({ key: 'sample', name_token: true }), field({ key: 'note' })])
-    expect(nameTokenMissing(form, { sample: '', note: 'x' }, '')).toBe(true)
-    expect(nameTokenMissing(form, { sample: 'S-01', note: '' }, '')).toBe(false)
-    const named = schema([field({ key: 'note' })], { name_input: { example: 'G-JJ-003', pattern: null } })
+    const form = schema([field({ key: 'input', name_token: true }), field({ key: 'note' })])
+    expect(nameTokenMissing(form, { input: '', note: 'x' }, '')).toBe(true)
+    expect(nameTokenMissing(form, { input: 'INP-261110-01', note: '' }, '')).toBe(false)
+    const named = schema([field({ key: 'note' })], { name_input: { example: 'SYS-003', pattern: null } })
     expect(nameTokenMissing(named, { note: '' }, ' ')).toBe(true)
-    expect(nameTokenMissing(named, { note: '' }, 'G-JJ-003')).toBe(false)
+    expect(nameTokenMissing(named, { note: '' }, 'SYS-003')).toBe(false)
   })
 
   it('test_link_default_fills_untouched_field_only', () => {
-    const cooldown = field({ key: 'cooldown', widget: 'note', dynamic_default: true })
-    const values = { cooldown: '' }
-    expect(applyLinkDefault(values, new Set(), cooldown, options({ default: 'CD-01' }))).toEqual({ cooldown: 'CD-01' })
-    expect(applyLinkDefault(values, new Set(['cooldown']), cooldown, options({ default: 'CD-01' }))).toBe(values)
+    const input = field({ key: 'input', widget: 'note', dynamic_default: true })
+    const values = { input: '' }
+    expect(applyLinkDefault(values, new Set(), input, options({ default: 'INP-261110-01' }))).toEqual({
+      input: 'INP-261110-01',
+    })
+    expect(applyLinkDefault(values, new Set(['input']), input, options({ default: 'INP-261110-01' }))).toBe(values)
     // A dynamic default that no longer has exactly one match empties the untouched field.
-    expect(applyLinkDefault({ cooldown: 'CD-01' }, new Set(), cooldown, options())).toEqual({ cooldown: '' })
+    expect(applyLinkDefault({ input: 'INP-261110-01' }, new Set(), input, options())).toEqual({ input: '' })
     const parents = field({ key: 'parents', widget: 'notes' })
     expect(applyLinkDefault({ parents: [] }, new Set(), parents, options({ default: 'P-1' }))).toEqual({
       parents: ['P-1'],
@@ -98,9 +100,9 @@ describe('formState', () => {
     const list = orderedOptions(
       options({
         options: [
-          { name: 'A', path: 'a.md', title: 'A', type: 'cooldown', status: null },
-          { name: 'B', path: 'b.md', title: 'B', type: 'cooldown', status: null },
-          { name: 'C', path: 'c.md', title: 'C', type: 'cooldown', status: null },
+          { name: 'A', path: 'a.md', title: 'A', type: 'sim_input', status: null },
+          { name: 'B', path: 'b.md', title: 'B', type: 'sim_input', status: null },
+          { name: 'C', path: 'c.md', title: 'C', type: 'sim_input', status: null },
         ],
         preferred: ['C', 'B'],
       }),
@@ -122,13 +124,13 @@ describe('formState', () => {
     expect(renderRequest(create, { a: 'x' }, '', '')).toEqual({ form: create.form, values: { a: 'x' } })
     const patch = schema([field({ key: 'status' })], {
       action: 'patch',
-      form: { kind: 'action', id: 'set_device_status' },
-      target: { entity: 'device', filter: null },
+      form: { kind: 'action', id: 'set_system_status' },
+      target: { entity: 'system', filter: null },
     })
-    expect(renderRequest(patch, { status: 'dead' }, 'ignored', '14_Devices/G-JJ-003.md')).toEqual({
+    expect(renderRequest(patch, { status: 'retired' }, 'ignored', '17_Systems/SYS-001.md')).toEqual({
       form: patch.form,
-      values: { status: 'dead' },
-      target: '14_Devices/G-JJ-003.md',
+      values: { status: 'retired' },
+      target: '17_Systems/SYS-001.md',
     })
   })
 
@@ -141,10 +143,10 @@ describe('formState', () => {
     expect(datetimeInputValue('')).toBe('')
     expect(valuesWithout({ a: 1, b: 2 }, 'a')).toEqual({ b: 2 })
     const form = schema([
-      field({ key: 'device', widget: 'note' }),
+      field({ key: 'system', widget: 'note' }),
       field({ key: 'x' }),
       field({ key: 'ps', widget: 'notes' }),
     ])
-    expect(linkFields(form).map((item) => item.key)).toEqual(['device', 'ps'])
+    expect(linkFields(form).map((item) => item.key)).toEqual(['system', 'ps'])
   })
 })

@@ -43,11 +43,11 @@ describe('Settings page', () => {
   it('test_settings_profile_param_opens_profile_files', async () => {
     mockApi({
       'GET /api/profiles': json({
-        active: 'evidence-lab',
+        active: 'computational-sim',
         items: [
           {
-            id: 'evidence-lab',
-            name: { ko: '증거 연구실', en: 'Evidence Lab' },
+            id: 'computational-sim',
+            name: { ko: '계산 시뮬레이션', en: 'Computational Sim' },
             description: null,
             source: 'builtin',
             valid: true,
@@ -61,8 +61,8 @@ describe('Settings page', () => {
       }),
       'GET /api/profiles/:id/files': json({ items: [] }),
     })
-    const { router } = renderAt('/settings?profile=evidence-lab')
-    expect(await screen.findByRole('heading', { name: 'Files of Evidence Lab' })).toBeInTheDocument()
+    const { router } = renderAt('/settings?profile=computational-sim')
+    expect(await screen.findByRole('heading', { name: 'Files of Computational Sim' })).toBeInTheDocument()
     await userEvent.click(screen.getByRole('button', { name: 'Close files' }))
     expect(router.state.location.search).toBe('?tab=profiles')
   })

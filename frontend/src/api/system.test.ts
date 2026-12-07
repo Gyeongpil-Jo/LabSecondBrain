@@ -19,8 +19,8 @@ const cases: (RouteExpectation & { name: string })[] = [
   {
     name: 'post_vault_adoption_sends_profile_id',
     route: 'POST /api/vault/adoption',
-    call: () => postVaultAdoption('evidence-lab'),
-    body: { profile_id: 'evidence-lab' },
+    call: () => postVaultAdoption('computational-sim'),
+    body: { profile_id: 'computational-sim' },
   },
   {
     name: 'list_jobs_sends_state_and_kind',

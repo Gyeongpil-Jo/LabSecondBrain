@@ -6,7 +6,7 @@ import {
 } from '@/api/measurements'
 import { expectRoute, type RouteExpectation } from '@/test/api'
 
-const PATH = '20_Measurements/Raman/Raman-261007-01.md'
+const PATH = '25_Sim_Runs/SIM-261112-02.md'
 
 const cases: (RouteExpectation & { name: string })[] = [
   {

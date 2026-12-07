@@ -33,16 +33,16 @@ const cases: (RouteExpectation & { name: string })[] = [
   {
     name: 'clone_profile_posts_new_id_and_name',
     route: 'POST /api/profiles/:id/clone',
-    call: () => cloneProfile('evidence-lab', { new_id: ID, name: { ko: '내 랩', en: 'My lab' } }),
-    params: { id: 'evidence-lab' },
-    body: { new_id: ID, name: { ko: '내 랩', en: 'My lab' } },
+    call: () => cloneProfile('computational-sim', { new_id: ID, name: { ko: '내 시뮬레이션', en: 'My sim' } }),
+    params: { id: 'computational-sim' },
+    body: { new_id: ID, name: { ko: '내 시뮬레이션', en: 'My sim' } },
   },
   { name: 'list_profile_files_calls_files', route: 'GET /api/profiles/:id/files', call: () => listProfileFiles(ID) },
   {
     name: 'get_profile_file_sends_path',
     route: 'GET /api/profiles/:id/file',
-    call: () => getProfileFile(ID, 'templates/sample.knap.md'),
-    query: { path: 'templates/sample.knap.md' },
+    call: () => getProfileFile(ID, 'templates/system.knap.md'),
+    query: { path: 'templates/system.knap.md' },
   },
   {
     name: 'save_profile_file_existing_sends_if_match',
@@ -75,8 +75,8 @@ const cases: (RouteExpectation & { name: string })[] = [
   {
     name: 'trust_plugins_sends_paths_and_hashes_shown',
     route: 'POST /api/profiles/:id/trust',
-    call: () => trustPlugins(ID, [{ path: 'plugins/raman.py', size: 120, sha256: SHA }]),
-    body: { files: [{ path: 'plugins/raman.py', sha256: SHA }] },
+    call: () => trustPlugins(ID, [{ path: 'plugins/trajectory_summary.py', size: 120, sha256: SHA }]),
+    body: { files: [{ path: 'plugins/trajectory_summary.py', sha256: SHA }] },
   },
   { name: 'reload_profiles_posts_without_body', route: 'POST /api/profiles/reload', call: () => reloadProfiles() },
 ]

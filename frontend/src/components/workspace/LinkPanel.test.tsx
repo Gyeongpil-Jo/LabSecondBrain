@@ -4,16 +4,16 @@ import { createTestQueryClient, renderWithProviders, seedShell } from '@/compone
 import { LinkPanel } from '@/components/workspace/LinkPanel'
 import { json, mockApi } from '@/test/api'
 
-const PATH = 'Devices/G-JJ-003.md'
+const PATH = '18_Sim_Inputs/INP-261110-01.md'
 
 const LINKS: NoteLinks = {
   backlinks: [
     {
-      name: 'M-1',
-      path: 'Measurements/M-1.md',
-      title: 'M-1',
-      type: 'measurement',
-      field: 'device',
+      name: 'SIM-261112-01',
+      path: '25_Sim_Runs/SIM-261112-01.md',
+      title: 'SIM-261112-01',
+      type: 'sim_run',
+      field: 'input',
       kind: 'property',
       line: 3,
     },
@@ -21,15 +21,15 @@ const LINKS: NoteLinks = {
   ],
   outlinks: [
     {
-      name: 'S-1',
-      path: 'Samples/S-1.md',
-      field: 'sample',
+      name: 'SYS-001',
+      path: '17_Systems/SYS-001.md',
+      field: 'system',
       kind: 'property',
       subpath: null,
       display: null,
       line: 2,
       ambiguous: false,
-      target_type: 'sample',
+      target_type: 'system',
     },
     {
       name: 'Gone',
@@ -58,27 +58,27 @@ const LINKS: NoteLinks = {
 }
 
 const SUMMARY: LineageSummary = {
-  type: 'device',
-  profile_id: 'device-lineage-eln',
+  type: 'sim_input',
+  profile_id: 'computational-sim',
   in_active_profile: true,
   parents: [
     {
-      field: 'sample',
-      parent_type: 'sample',
+      field: 'system',
+      parent_type: 'system',
       cardinality: 'one',
       required: true,
-      items: [{ name: 'S-1', path: 'Samples/S-1.md', type: 'sample', status: 'grown' }],
+      items: [{ name: 'SYS-001', path: '17_Systems/SYS-001.md', type: 'system', status: 'in_use' }],
     },
   ],
   children: [
     {
-      type: 'measurement',
-      field: 'device',
+      type: 'sim_run',
+      field: 'input',
       total: 25,
-      items: [{ name: 'M-1', path: 'Measurements/M-1.md', status: null }],
+      items: [{ name: 'SIM-261112-01', path: '25_Sim_Runs/SIM-261112-01.md', status: null }],
     },
   ],
-  warnings: [{ code: 'missing_parent', field: 'board' }],
+  warnings: [{ code: 'missing_parent', field: 'protocol' }],
 }
 
 function setup() {
@@ -96,7 +96,7 @@ describe('LinkPanel', () => {
   it('test_backlinks_grouped_and_outlinks_marked_broken_or_ambiguous', async () => {
     setup()
     const backlinks = await screen.findByRole('region', { name: 'Backlinks (2)' })
-    expect(within(backlinks).getByText('In property device')).toBeInTheDocument()
+    expect(within(backlinks).getByText('In property input')).toBeInTheDocument()
     expect(within(backlinks).getByRole('link', { name: 'Lab log' })).toBeInTheDocument()
     const outlinks = screen.getByRole('region', { name: 'Outgoing links (3)' })
     expect(within(outlinks).getByText('broken')).toBeInTheDocument()
@@ -107,8 +107,8 @@ describe('LinkPanel', () => {
   it('test_lineage_summary_shows_parents_children_and_warning_codes', async () => {
     setup()
     const lineage = await screen.findByRole('region', { name: 'Lineage' })
-    expect(await within(lineage).findByText('grown')).toBeInTheDocument()
-    expect(within(lineage).getByText('measurement via device: 25')).toBeInTheDocument()
+    expect(await within(lineage).findByText('in_use')).toBeInTheDocument()
+    expect(within(lineage).getByText('sim_run via input: 25')).toBeInTheDocument()
     expect(within(lineage).getByText('24 more')).toBeInTheDocument()
     expect(within(lineage).getByText('A required parent link is empty.')).toBeInTheDocument()
     expect(within(lineage).getByRole('link', { name: 'View in Lineage' })).toHaveAttribute(

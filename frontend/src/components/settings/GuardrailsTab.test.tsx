@@ -17,7 +17,7 @@ function record(seq: number, overrides: Partial<AuditRecord> = {}): AuditRecord 
     batch_id: null,
     action: null,
     op: 'write',
-    path: `10_Samples/S-${seq}.md`,
+    path: `17_Systems/SYS-${seq}.md`,
     path_class: 'entity_note',
     rule: 'human_edit',
     code: null,
@@ -98,9 +98,9 @@ describe('GuardrailsTab', () => {
             }),
     })
     renderTab()
-    expect(await screen.findByText('10_Samples/S-11.md')).toBeInTheDocument()
+    expect(await screen.findByText('17_Systems/SYS-11.md')).toBeInTheDocument()
     await userEvent.click(screen.getByRole('button', { name: 'Load older records' }))
-    expect(await screen.findByText('10_Samples/S-9.md')).toBeInTheDocument()
+    expect(await screen.findByText('17_Systems/SYS-9.md')).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Load older records' })).toBeNull()
 
     await userEvent.click(screen.getByRole('button', { name: 'Show details of record 11' }))

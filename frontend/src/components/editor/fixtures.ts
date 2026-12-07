@@ -27,34 +27,34 @@ export function propertyFixture(overrides: Partial<Property> & Pick<Property, 'k
   return { type: 'text', value: '', raw: '""', declared: true, issue: null, ...overrides }
 }
 
-export const DEVICE_TEXT = '---\ntype: device\nstatus: "fabricated"\n---\n# Device G-JJ-003\n'
+export const SYSTEM_TEXT = '---\ntype: system\nstatus: "prepared"\n---\n# System SYS-002\n'
 
 export function noteDocFixture(overrides: Partial<NoteDoc> = {}): NoteDoc {
   return {
-    path: 'Devices/G-JJ-003.md',
-    name: 'G-JJ-003',
+    path: '17_Systems/SYS-002.md',
+    name: 'SYS-002',
     sha256: SHA_A,
     mtime: '2026-12-06T09:00:00+09:00',
-    size: DEVICE_TEXT.length,
-    text: DEVICE_TEXT,
-    body_offset: DEVICE_TEXT.indexOf('# Device'),
+    size: SYSTEM_TEXT.length,
+    text: SYSTEM_TEXT,
+    body_offset: SYSTEM_TEXT.indexOf('# System'),
     fm_state: 'ok',
     fm_error: null,
-    type: 'device',
+    type: 'system',
     properties: [
-      propertyFixture({ key: 'type', value: 'device', raw: 'device', declared: false }),
-      propertyFixture({ key: 'status', type: 'enum', value: 'fabricated', raw: '"fabricated"' }),
+      propertyFixture({ key: 'type', value: 'system', raw: 'system', declared: false }),
+      propertyFixture({ key: 'status', type: 'enum', value: 'prepared', raw: '"prepared"' }),
     ],
     entity: {
-      profile_id: 'device-lineage-eln',
-      type: 'device',
-      label: { ko: '소자', en: 'Device' },
+      profile_id: 'computational-sim',
+      type: 'system',
+      label: { ko: '계', en: 'System' },
       fields: [
         fieldFixture({
           key: 'status',
           type: 'enum',
           label: { ko: '상태', en: 'Status' },
-          values: ['fabricated', 'bonded', 'measured', 'dead'],
+          values: ['prepared', 'in_use', 'retired'],
         }),
       ],
     },
@@ -67,8 +67,8 @@ export function noteDocFixture(overrides: Partial<NoteDoc> = {}): NoteDoc {
 
 export function saveResultFixture(overrides: Partial<SaveResult> = {}): SaveResult {
   return {
-    path: 'Devices/G-JJ-003.md',
-    name: 'G-JJ-003',
+    path: '17_Systems/SYS-002.md',
+    name: 'SYS-002',
     sha256: SHA_B,
     mtime: '2026-12-06T09:05:00+09:00',
     changed: true,

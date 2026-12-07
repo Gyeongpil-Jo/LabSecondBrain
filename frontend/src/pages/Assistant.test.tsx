@@ -91,25 +91,27 @@ describe('Assistant page', () => {
     const { api, view } = setup({
       routes: {
         [ASK]: sse([
-          sseFrame('text', { seg: 0, text: 'Tc is ' }),
-          sseFrame('text', { seg: 0, text: '1.7 K.' }),
-          sseFrame('citation', { seg: 0, cited_text: 'Tc rises', badges: [noteBadge, slideBadge] }),
+          sseFrame('text', { seg: 0, text: 'RMSD is ' }),
+          sseFrame('text', { seg: 0, text: '1.2 nm.' }),
+          sseFrame('citation', { seg: 0, cited_text: 'RMSD rises', badges: [noteBadge, slideBadge] }),
           sseFrame('citation', { seg: 0, cited_text: 'again', badges: [noteBadge] }),
           done('conv1', 1),
         ]),
       },
     })
-    await ask('What is Tc?')
+    await ask('What is the RMSD?')
 
     await waitFor(() => expect(view.router.state.location.search).toBe('?c=conv1'))
-    expect(api.last(ASK)?.body).toEqual({ conversation_id: null, question: 'What is Tc?' })
+    expect(api.last(ASK)?.body).toEqual({ conversation_id: null, question: 'What is the RMSD?' })
     expect(screen.getByRole('textbox', { name: 'Question' })).toHaveValue('')
     await waitFor(() => expect(api.calls('GET /api/assistant/conversations/:id')).toHaveLength(1))
     // The stored turn replaces the live one: one question, one answer, one badge.
     const thread = screen.getByRole('log', { name: 'Conversation' })
-    await waitFor(() => expect(within(thread).getAllByText('Tc is 1.7 K.')).toHaveLength(1))
-    expect(within(thread).getAllByText('What is Tc?')).toHaveLength(1)
-    expect(within(thread).getAllByRole('button', { name: 'Unconventional superconductivity' })).toHaveLength(1)
+    await waitFor(() => expect(within(thread).getAllByText('RMSD is 1.2 nm.')).toHaveLength(1))
+    expect(within(thread).getAllByText('What is the RMSD?')).toHaveLength(1)
+    expect(
+      within(thread).getAllByRole('button', { name: 'Reduced binding of apoE4 to complement factor H' }),
+    ).toHaveLength(1)
   })
 
   it('test_assistant_live_answer_shows_badges_once_with_cited_text_tooltip', async () => {
@@ -117,7 +119,7 @@ describe('Assistant page', () => {
       routes: {
         [ASK]: openStream(
           sseFrame('text', { seg: 0, text: 'Partial' }) +
-            sseFrame('citation', { seg: 0, cited_text: 'Tc rises', badges: [noteBadge, slideBadge] }) +
+            sseFrame('citation', { seg: 0, cited_text: 'RMSD rises', badges: [noteBadge, slideBadge] }) +
             sseFrame('citation', { seg: 0, cited_text: 'again', badges: [noteBadge] }),
         ),
       },
@@ -126,10 +128,10 @@ describe('Assistant page', () => {
     const sources = await screen.findByRole('group', { name: 'Sources' })
     const badges = within(sources).getAllByRole('button')
     expect(badges.map((badge) => badge.textContent)).toEqual([
-      'Unconventional superconductivity',
+      'Reduced binding of apoE4 to complement factor H',
       'Group meeting · Slide 07',
     ])
-    expect(badges[0]).toHaveAttribute('title', 'Tc rises')
+    expect(badges[0]).toHaveAttribute('title', 'RMSD rises')
     expect(screen.getByTestId('preview-model')).toHaveAttribute('data-streaming', 'true')
     expect(screen.getByRole('button', { name: 'Stop' })).toBeInTheDocument()
   })
@@ -174,7 +176,7 @@ describe('Assistant page', () => {
       path: '/assistant?c=conv1',
       routes: { [ASK]: sse([errorFrame('conversation_busy', false, false)]) },
     })
-    await screen.findByText('Tc is 1.7 K.')
+    await screen.findByText('RMSD is 1.2 nm.')
     await ask('Follow-up')
     await userEvent.click(await screen.findByRole('button', { name: 'Start a new conversation' }))
     expect(view.router.state.location.search).toBe('')
@@ -187,7 +189,7 @@ describe('Assistant page', () => {
       path: '/assistant?c=conv1',
       routes: { [ASK]: sse([errorFrame('conversation_not_found', false, true)]) },
     })
-    await screen.findByText('Tc is 1.7 K.')
+    await screen.findByText('RMSD is 1.2 nm.')
     await ask('Follow-up')
     expect(await screen.findByText('This conversation no longer exists. Start a new conversation.')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Start a new conversation' })).toBeInTheDocument()
@@ -217,7 +219,7 @@ describe('Assistant page', () => {
       path: '/assistant?c=conv1',
       routes: { [ASK]: openStream(sseFrame('text', { seg: 0, text: 'Half an answer' })) },
     })
-    await screen.findByText('Tc is 1.7 K.')
+    await screen.findByText('RMSD is 1.2 nm.')
     await ask('Follow-up')
     expect(await screen.findByText('Half an answer')).toBeInTheDocument()
     expect(api.last(ASK)?.body).toEqual({ conversation_id: 'conv1', question: 'Follow-up' })
@@ -234,9 +236,9 @@ describe('Assistant page', () => {
     const input = screen.getByRole('textbox', { name: 'Question' })
     expect(input).toBeDisabled()
     expect(input).toHaveAccessibleDescription(/ANTHROPIC_API_KEY.*Saved conversations stay readable/)
-    expect(await screen.findByText('Tc is 1.7 K.')).toBeInTheDocument()
+    expect(await screen.findByText('RMSD is 1.2 nm.')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'New conversation' })).toBeEnabled()
-    expect(screen.getByRole('button', { name: 'Unconventional superconductivity' })).toBeEnabled()
+    expect(screen.getByRole('button', { name: 'Reduced binding of apoE4 to complement factor H' })).toBeEnabled()
   })
 
   it('test_assistant_disabled_event_shows_disabled_state_and_refreshes_status', async () => {
@@ -249,7 +251,7 @@ describe('Assistant page', () => {
 
   it('test_assistant_stale_conversation_is_read_only_and_continues_in_new_one', async () => {
     const { view } = setup({ path: '/assistant?c=conv1', conversation: conversationFixture({ stale: true }) })
-    expect(await screen.findByText('Tc is 1.7 K.')).toBeInTheDocument()
+    expect(await screen.findByText('RMSD is 1.2 nm.')).toBeInTheDocument()
     expect(screen.getByRole('textbox', { name: 'Question' })).toBeDisabled()
     await userEvent.click(screen.getByRole('button', { name: 'Continue in a new conversation' }))
     expect(view.router.state.location.search).toBe('')
@@ -278,7 +280,7 @@ describe('Assistant page', () => {
       path: '/assistant?c=conv1',
       routes: { 'DELETE /api/assistant/conversations/:id': noContent() },
     })
-    await userEvent.click(await screen.findByRole('button', { name: 'Delete “What is Tc?”' }))
+    await userEvent.click(await screen.findByRole('button', { name: 'Delete “What is the RMSD?”' }))
     const dialog = await screen.findByRole('dialog', { name: 'Delete this conversation?' })
     expect(api.calls('DELETE /api/assistant/conversations/:id')).toHaveLength(0)
     await userEvent.click(within(dialog).getByRole('button', { name: 'Delete' }))
@@ -297,7 +299,7 @@ describe('Assistant page', () => {
       '## Slide 07',
       '',
       '```text',
-      'Tc rises to 1.7 K.',
+      'RMSD rises to 1.2 nm.',
       '```',
       '',
       '## Slide 08',
@@ -310,7 +312,7 @@ describe('Assistant page', () => {
           {
             seq: 1,
             question: 'Q',
-            display: { segments: [{ text: 'A', citations: [{ cited_text: 'Tc rises', badges: [slideBadge] }] }] },
+            display: { segments: [{ text: 'A', citations: [{ cited_text: 'RMSD rises', badges: [slideBadge] }] }] },
             stop_reason: 'end_turn',
             created_at: '2026-12-06T10:00:00+09:00',
           },
@@ -321,7 +323,7 @@ describe('Assistant page', () => {
     await userEvent.click(await screen.findByRole('button', { name: 'Group meeting · Slide 07' }))
     const drawer = await screen.findByRole('dialog', { name: 'Cited slide' })
     expect(await within(drawer).findByTestId('slide-section')).toHaveTextContent(
-      /^## Slide 07\s+```text\s+Tc rises to 1\.7 K\.\s+```$/,
+      /^## Slide 07\s+```text\s+RMSD rises to 1\.2 nm\.\s+```$/,
     )
     expect(within(drawer).getByRole('img')).toHaveAttribute(
       'src',
@@ -360,14 +362,14 @@ describe('Assistant page', () => {
     expect(await screen.findByText('· Deleted note')).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /gone/ })).not.toBeInTheDocument()
 
-    await userEvent.click(screen.getByRole('button', { name: 'Unconventional superconductivity' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Reduced binding of apoE4 to complement factor H' }))
     const drawer = await screen.findByRole('dialog', { name: 'Cited note' })
     expect(await within(drawer).findByTestId('preview-note')).toHaveTextContent('Body text')
     await userEvent.click(within(drawer).getByRole('button', { name: 'Close' }))
 
-    await userEvent.click(screen.getByRole('button', { name: 'raw_path: TBG/run-01/iv.csv' }))
+    await userEvent.click(screen.getByRole('button', { name: 'data_path: apoe-fh/c36_clust5_4.csv' }))
     const rawDrawer = await screen.findByRole('dialog', { name: 'Raw data path' })
-    expect(within(rawDrawer).getByText('./sample_raw_data/TBG/run-01/iv.csv')).toBeInTheDocument()
+    expect(within(rawDrawer).getByText('./sample_raw_data/apoe-fh/c36_clust5_4.csv')).toBeInTheDocument()
   })
 
   it('test_assistant_answer_links_resolved_after_done_open_note_drawer', async () => {

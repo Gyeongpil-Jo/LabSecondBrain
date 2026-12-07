@@ -6,7 +6,7 @@ import { RelatedSlides, isAutoLink } from '@/components/workspace/RelatedSlides'
 import { getUi, setUi } from '@/lib/store'
 import { envelope, json, mockApi, type Routes } from '@/test/api'
 
-const NOTE = 'Concepts/Josephson junction.md'
+const NOTE = '50_Concepts/RMSD.md'
 
 function slide(overrides: Partial<RelatedSlide>): RelatedSlide {
   return {
@@ -21,7 +21,7 @@ function slide(overrides: Partial<RelatedSlide>): RelatedSlide {
   }
 }
 
-const AUTO = slide({ link_method: 'exact_name', evidence_sentence: 'The Josephson junction was measured.' })
+const AUTO = slide({ link_method: 'exact_name', evidence_sentence: 'The RMSD of FH grows over the run.' })
 const CANDIDATE = slide({ slide_number: 100, link_method: 'claude', candidate_path: 'Candidates/c1.md' })
 const IMPORTED = slide({ slide_number: 3, deck: 'other.pptx', import_path: 'PPT_Imports/other.import.md' })
 

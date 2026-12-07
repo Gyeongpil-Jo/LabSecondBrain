@@ -33,7 +33,6 @@ export function ShellLoading() {
 type UnavailableReasonKey = Extract<MessageKey, `vaultUnavailable.reason.${string}`>
 const UNAVAILABLE_REASON: Readonly<Record<string, UnavailableReasonKey>> = {
   seed_source_missing: 'vaultUnavailable.reason.seedSourceMissing',
-  seed_profile_mismatch: 'vaultUnavailable.reason.seedProfileMismatch',
 }
 
 /** The message for a first-run seeding `status.reason` (02 8.3), or null for the other reasons. */

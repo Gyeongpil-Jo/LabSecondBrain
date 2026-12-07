@@ -14,8 +14,8 @@ import { createTestQueryClient, renderWithProviders, seedShell } from '@/compone
 import { envelope, json, mockApi } from '@/test/api'
 
 const PROFILE = {
-  id: 'device-lineage-eln',
-  profile: { entities: { device: { status_colors: { fabricated: '5', bonded: '3' } } } },
+  id: 'computational-sim',
+  profile: { entities: { system: { status_colors: { prepared: '5', in_use: '3' } } } },
 }
 
 function setup(doc: NoteDoc, props: { readOnlyReason?: string | null; onRevealKey?: (key: string) => void } = {}) {
@@ -25,8 +25,8 @@ function setup(doc: NoteDoc, props: { readOnlyReason?: string | null; onRevealKe
   const patched = noteDocFixture({
     sha256: SHA_B,
     properties: [
-      propertyFixture({ key: 'type', value: 'device', raw: 'device', declared: false }),
-      propertyFixture({ key: 'status', type: 'enum', value: 'bonded', raw: '"bonded"' }),
+      propertyFixture({ key: 'type', value: 'system', raw: 'system', declared: false }),
+      propertyFixture({ key: 'status', type: 'enum', value: 'in_use', raw: '"in_use"' }),
     ],
   })
   const api = mockApi({
@@ -41,15 +41,17 @@ function setup(doc: NoteDoc, props: { readOnlyReason?: string | null; onRevealKe
 describe('PropertiesEditor', () => {
   it('test_properties_status_change_sends_single_key_patch_with_if_match', async () => {
     const { api, client } = setup(noteDocFixture())
-    fireEvent.change(screen.getByRole('combobox', { name: 'Status' }), { target: { value: 'bonded' } })
+    fireEvent.change(screen.getByRole('combobox', { name: 'Status' }), { target: { value: 'in_use' } })
 
     await waitFor(() => expect(api.calls('PATCH /api/notes/properties')).toHaveLength(1))
     const request = api.calls('PATCH /api/notes/properties')[0]
-    expect(request?.query.get('path')).toBe('Devices/G-JJ-003.md')
+    expect(request?.query.get('path')).toBe('17_Systems/SYS-002.md')
     expect(request?.headers.get('If-Match')).toBe(`"${SHA_A}"`)
-    expect(request?.body).toEqual({ set: [{ key: 'status', value: 'bonded', type: 'enum' }], remove: [] })
+    expect(request?.body).toEqual({ set: [{ key: 'status', value: 'in_use', type: 'enum' }], remove: [] })
     // The note is read again so the text editor shows the patched file.
-    await waitFor(() => expect(client.getQueryData<NoteDoc>(keys.noteFile('Devices/G-JJ-003.md'))?.sha256).toBe(SHA_B))
+    await waitFor(() =>
+      expect(client.getQueryData<NoteDoc>(keys.noteFile('17_Systems/SYS-002.md'))?.sha256).toBe(SHA_B),
+    )
   })
 
   it('test_properties_status_shows_profile_status_colour', async () => {
@@ -62,7 +64,7 @@ describe('PropertiesEditor', () => {
       properties: [propertyFixture({ key: 'quality', type: 'enum', value: 'ok', raw: 'ok' })],
       entity: {
         profile_id: 'p',
-        type: 'device',
+        type: 'sim_input',
         label: { ko: 'd', en: 'd' },
         fields: [fieldFixture({ key: 'quality', type: 'enum', owner: 'system', values: ['ok', 'check'] })],
       },
@@ -112,23 +114,23 @@ describe('PropertiesEditor', () => {
 
   it('test_properties_link_value_sent_with_brackets_once', async () => {
     const doc = noteDocFixture({
-      properties: [propertyFixture({ key: 'sample', type: 'link', value: '[[S-1]]', raw: '"[[S-1]]"' })],
+      properties: [propertyFixture({ key: 'system', type: 'link', value: '[[SYS-001]]', raw: '"[[SYS-001]]"' })],
       entity: {
         profile_id: 'p',
-        type: 'device',
+        type: 'sim_input',
         label: { ko: 'd', en: 'd' },
-        fields: [fieldFixture({ key: 'sample', type: 'link', link_to: ['sample'] })],
+        fields: [fieldFixture({ key: 'system', type: 'link', link_to: ['system'] })],
       },
     })
     const { api } = setup(doc)
     api.set({ 'GET /api/notes/names': json({ items: [] }) })
-    const input = screen.getByRole('combobox', { name: 'sample' })
-    expect(input).toHaveValue('S-1')
-    fireEvent.change(input, { target: { value: 'S-2' } })
+    const input = screen.getByRole('combobox', { name: 'system' })
+    expect(input).toHaveValue('SYS-001')
+    fireEvent.change(input, { target: { value: 'SYS-002' } })
     fireEvent.blur(input)
     await waitFor(() => expect(api.calls('PATCH /api/notes/properties')).toHaveLength(1))
     expect(api.last('PATCH /api/notes/properties')?.body).toEqual({
-      set: [{ key: 'sample', value: '[[S-2]]', type: 'link' }],
+      set: [{ key: 'system', value: '[[SYS-002]]', type: 'link' }],
       remove: [],
     })
     fireEvent.blur(input)

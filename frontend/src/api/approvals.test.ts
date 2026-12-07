@@ -51,8 +51,8 @@ const cases: (RouteExpectation & { name: string })[] = [
   {
     name: 'unlink_auto_link_sends_import_path_slide_and_target',
     route: 'POST /api/approvals/unlink',
-    call: () => unlinkAutoLink({ import_path: 'a.import.md', slide_number: 7, target_note: '10_Samples/S-1.md' }),
-    body: { import_path: 'a.import.md', slide_number: 7, target_note: '10_Samples/S-1.md' },
+    call: () => unlinkAutoLink({ import_path: 'a.import.md', slide_number: 7, target_note: '17_Systems/SYS-001.md' }),
+    body: { import_path: 'a.import.md', slide_number: 7, target_note: '17_Systems/SYS-001.md' },
   },
 ]
 

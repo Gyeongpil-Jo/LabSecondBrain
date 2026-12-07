@@ -26,7 +26,7 @@ function status(overrides: Partial<Status> = {}): Status {
     policy: 'ok',
     watch_mode: 'auto',
     reason: null,
-    active_profile: 'evidence-lab',
+    active_profile: 'computational-sim',
     claude: { enabled: true, model: 'claude-sonnet-5-5', reason: 'ok', last_error: null },
     workers: [],
     open_notifications: 0,
@@ -103,7 +103,7 @@ describe('applyServerEvent', () => {
       [keys.links('other.md'), { outlinks: [], backlinks: [], truncated: false }],
       [keys.canvasFile('board.canvas'), { path: 'board.canvas', sha256: 'c-old' }],
       [keys.noteTree(), { folders: [], items: [], truncated: false }],
-      [keys.tableQuery({ type: 'sample' }), { columns: [], rows: [], total: 0, truncated: false }],
+      [keys.tableQuery({ type: 'system' }), { columns: [], rows: [], total: 0, truncated: false }],
       [keys.noteFile('untouched.md'), note('untouched.md', 'u')],
     ])
 
@@ -134,10 +134,10 @@ describe('applyServerEvent', () => {
     // List keys wait for the 500 ms window.
     expect(invalidated(client, keys.noteTree())).toBe(false)
     vi.advanceTimersByTime(LIST_BATCH_MS - 1)
-    expect(invalidated(client, keys.tableQuery({ type: 'sample' }))).toBe(false)
+    expect(invalidated(client, keys.tableQuery({ type: 'system' }))).toBe(false)
     vi.advanceTimersByTime(1)
     expect(invalidated(client, keys.noteTree())).toBe(true)
-    expect(invalidated(client, keys.tableQuery({ type: 'sample' }))).toBe(true)
+    expect(invalidated(client, keys.tableQuery({ type: 'system' }))).toBe(true)
     expect(invalidated(client, keys.noteFile('untouched.md'))).toBe(false)
   })
 
@@ -343,7 +343,7 @@ describe('applyServerEvent', () => {
       [keys.noteTree(), {}],
       [keys.gitStatus(), {}],
     ])
-    applyServerEvent(client, { type: 'profiles.changed', ts: TS, data: { active: 'device-lineage-eln' } }, lists)
+    applyServerEvent(client, { type: 'profiles.changed', ts: TS, data: { active: 'my-sim' } }, lists)
     for (const key of [
       keys.profiles(),
       keys.templates(),

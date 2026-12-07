@@ -14,9 +14,9 @@ import { CodeEditor, type CodeEditorProps } from '@/components/editor/CodeEditor
 import type { NoteSearch } from '@/components/editor/wikilinkCompletion'
 
 const search: NoteSearch = async (query) =>
-  ['G-JJ-001', 'G-JJ-003']
+  ['SYS-001', 'SYS-002']
     .filter((name) => name.toLowerCase().includes(query.toLowerCase()))
-    .map((name) => ({ label: name, insert: name, detail: 'device' }))
+    .map((name) => ({ label: name, insert: name, detail: 'system' }))
 
 function viewOf(container: HTMLElement): EditorView {
   const view = EditorView.findFromDOM(container)
@@ -85,8 +85,8 @@ describe('CodeEditor', () => {
   })
 
   it('test_editor_wikilink_completion_active_in_body_and_frontmatter', async () => {
-    const doc = '---\ndevice: [[G-JJ\n---\nbody [[G-JJ'
-    const frontmatterPos = '---\ndevice: [[G-JJ'.length
+    const doc = '---\nsystem: [[SYS\n---\nbody [[SYS'
+    const frontmatterPos = '---\nsystem: [[SYS'.length
     const { view } = renderEditor({ value: doc, searchNotes: search })
     expect(completionSourcesAt(view, frontmatterPos).length).toBeGreaterThan(0)
     expect(completionSourcesAt(view, doc.length).length).toBeGreaterThan(0)
@@ -94,23 +94,23 @@ describe('CodeEditor', () => {
     for (const pos of [frontmatterPos, doc.length]) {
       setCursor(view, pos)
       startCompletion(view)
-      await waitFor(() => expect(currentCompletions(view.state).map((option) => option.label)).toContain('G-JJ-003'))
+      await waitFor(() => expect(currentCompletions(view.state).map((option) => option.label)).toContain('SYS-002'))
     }
   })
 
   it('test_editor_frontmatter_completion_inserts_quoted_link', async () => {
-    const doc = '---\ndevice: [[G-JJ\nquoted: "[[G-JJ\n---\nbody [[G-JJ'
+    const doc = '---\nsystem: [[SYS\nquoted: "[[SYS\n---\nbody [[SYS'
     const { view } = renderEditor({ value: doc, searchNotes: search })
 
-    await completeAt(view, doc.length, 'G-JJ-003')
-    expect(view.state.doc.toString()).toBe('---\ndevice: [[G-JJ\nquoted: "[[G-JJ\n---\nbody [[G-JJ-003]]')
+    await completeAt(view, doc.length, 'SYS-002')
+    expect(view.state.doc.toString()).toBe('---\nsystem: [[SYS\nquoted: "[[SYS\n---\nbody [[SYS-002]]')
 
-    const quotedPos = '---\ndevice: [[G-JJ\nquoted: "[[G-JJ'.length
-    await completeAt(view, quotedPos, 'G-JJ-001')
-    expect(view.state.doc.line(3).text).toBe('quoted: "[[G-JJ-001]]')
+    const quotedPos = '---\nsystem: [[SYS\nquoted: "[[SYS'.length
+    await completeAt(view, quotedPos, 'SYS-001')
+    expect(view.state.doc.line(3).text).toBe('quoted: "[[SYS-001]]')
 
-    await completeAt(view, '---\ndevice: [[G-JJ'.length, 'G-JJ-003')
-    expect(view.state.doc.line(2).text).toBe('device: "[[G-JJ-003]]"')
+    await completeAt(view, '---\nsystem: [[SYS'.length, 'SYS-002')
+    expect(view.state.doc.line(2).text).toBe('system: "[[SYS-002]]"')
   })
 
   it('test_editor_knap_mode_keeps_markdown_and_adds_knap_classes', async () => {

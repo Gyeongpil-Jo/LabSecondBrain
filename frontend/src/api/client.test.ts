@@ -26,7 +26,7 @@ describe('apiSend', () => {
     const api = mockApi({ 'PUT /api/notes/file': json({ sha256: 'b'.repeat(64) }) })
 
     const result = await apiSend<{ sha256: string }>('PUT', '/api/notes/file', {
-      query: { path: '10_Samples/S 1#a.md' },
+      query: { path: '17_Systems/SYS 1#a.md' },
       body: { text: 'hello' },
       ifMatch: SHA,
     })
@@ -36,7 +36,7 @@ describe('apiSend', () => {
     expect(request?.headers.get('X-LSB-Request')).toBe('1')
     expect(request?.headers.get('If-Match')).toBe(`"${SHA}"`)
     expect(request?.headers.get('Content-Type')).toBe('application/json')
-    expect(request?.query.get('path')).toBe('10_Samples/S 1#a.md')
+    expect(request?.query.get('path')).toBe('17_Systems/SYS 1#a.md')
     expect(request?.body).toEqual({ text: 'hello' })
     expect(request?.url.startsWith('/api/')).toBe(true)
   })
@@ -54,7 +54,7 @@ describe('apiSend', () => {
   it('test_api_send_form_data_leaves_content_type_to_browser', async () => {
     const api = mockApi({ 'POST /api/templates/batch/preview': json({}) })
     const form = new FormData()
-    form.append('entity', 'sample')
+    form.append('entity', 'system')
     await apiSend('POST', '/api/templates/batch/preview', { form })
     const request = api.last()
     expect(request?.headers.get('X-LSB-Request')).toBe('1')
@@ -98,19 +98,19 @@ describe('apiGet', () => {
   it('test_api_error_envelope_becomes_api_error_with_code', async () => {
     mockApi({
       'POST /api/notes': envelope(409, 'note_exists', {
-        details: { path: '10_Samples/S-261006-01.md' },
+        details: { path: '17_Systems/SYS-001.md' },
         requestId: '0f3c9a1e5b7d4c22',
         message: 'A note with this name already exists.',
       }),
     })
 
-    const error = await caught(apiSend('POST', '/api/notes', { body: { path: '10_Samples/S-261006-01.md' } }))
+    const error = await caught(apiSend('POST', '/api/notes', { body: { path: '17_Systems/SYS-001.md' } }))
 
     expect(error).toBeInstanceOf(ApiError)
     expect(error).toMatchObject({
       status: 409,
       code: 'note_exists',
-      details: { path: '10_Samples/S-261006-01.md' },
+      details: { path: '17_Systems/SYS-001.md' },
       requestId: '0f3c9a1e5b7d4c22',
     })
   })
@@ -149,10 +149,10 @@ describe('apiGet', () => {
 
   it('test_api_get_sends_no_request_header_and_serialises_query', async () => {
     const api = mockApi({ 'GET /api/lineage/graph': json({}) })
-    await apiGet('/api/lineage/graph', { types: ['sample', 'device'], q: undefined, include_ppt: false, depth: 3 })
+    await apiGet('/api/lineage/graph', { types: ['system', 'sim_run'], q: undefined, include_ppt: false, depth: 3 })
     const request = api.last()
     expect(request?.headers.has('X-LSB-Request')).toBe(false)
-    expect(request?.query.get('types')).toBe('sample,device')
+    expect(request?.query.get('types')).toBe('system,sim_run')
     expect(request?.query.has('q')).toBe(false)
     expect(request?.query.get('include_ppt')).toBe('false')
     expect(request?.query.get('depth')).toBe('3')

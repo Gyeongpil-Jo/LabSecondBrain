@@ -26,9 +26,9 @@ function setup(truncated = false) {
   seedShell(client)
   mockApi({
     'GET /api/notes/tree': json({
-      folders: ['Devices', 'Boards'],
+      folders: ['17_Systems', 'Boards'],
       items: [
-        file('Devices/G-JJ-003.md', { type: 'device', fm_state: 'error' }),
+        file('17_Systems/SYS-001.md', { type: 'system', fm_state: 'error' }),
         file('Boards/plan.canvas'),
         file('PPT_Imports/deck.import.md', { generated_by: 'ppt_import' }),
         file('Readme.md'),
@@ -42,12 +42,12 @@ function setup(truncated = false) {
 describe('FileTree', () => {
   it('test_tree_folders_start_collapsed_and_expand_on_click', async () => {
     setup()
-    const devices = await screen.findByRole('button', { name: 'Devices' })
-    expect(screen.queryByRole('button', { name: /G-JJ-003/ })).toBeNull()
+    const systems = await screen.findByRole('button', { name: '17_Systems' })
+    expect(screen.queryByRole('button', { name: /SYS-001/ })).toBeNull()
     expect(screen.getByRole('button', { name: 'Readme' })).toBeInTheDocument()
-    fireEvent.click(devices)
-    const note = screen.getByRole('button', { name: /G-JJ-003/ })
-    expect(note).toHaveTextContent('device')
+    fireEvent.click(systems)
+    const note = screen.getByRole('button', { name: /SYS-001/ })
+    expect(note).toHaveTextContent('system')
     expect(screen.getByLabelText('Frontmatter error')).toBeInTheDocument()
   })
 

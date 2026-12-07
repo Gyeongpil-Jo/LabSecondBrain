@@ -20,7 +20,7 @@ describe('keys', () => {
       keys.jobs(),
       keys.noteFile('a.md'),
       keys.search({ q: 'x' }),
-      keys.tableQuery({ type: 'sample' }),
+      keys.tableQuery({ type: 'system' }),
     ]
     const areas = new Set<string>([...VAULT_AREAS, ...APP_AREAS])
     for (const sample of samples) {

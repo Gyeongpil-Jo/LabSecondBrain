@@ -34,8 +34,8 @@ function renderPage({
     'GET /api/canvas/file': json(canvasDocFixture()),
     'GET /api/lineage/trace': json({ ...lineageGraphFixture(), root: '', ancestors: [], descendants: [] }),
     'GET /api/notes/lineage-summary': json({
-      type: 'device',
-      profile_id: 'device-lineage-eln',
+      type: 'sim_run',
+      profile_id: 'computational-sim',
       in_active_profile: true,
       parents: [],
       children: [],
@@ -70,12 +70,12 @@ beforeEach(() => {
 describe('Lineage page', () => {
   it('test_lineage_page_renders_graph_and_filters_by_type', async () => {
     const { api } = renderPage()
-    await graphCard('D2')
+    await graphCard('SIM-261113-01')
     expect(api.calls(GRAPH)[0]?.query.toString()).toBe('')
     const view = screen.getByRole('combobox', { name: 'View' })
     expect(within(view).getByRole('option', { name: 'Dashboards/board.canvas' })).toBeInTheDocument()
-    await userEvent.click(screen.getByRole('checkbox', { name: 'Device' }))
-    await waitFor(() => expect(api.last(GRAPH)?.query.get('types')).toBe('device'))
+    await userEvent.click(screen.getByRole('checkbox', { name: 'Simulation run' }))
+    await waitFor(() => expect(api.last(GRAPH)?.query.get('types')).toBe('sim_run'))
   })
 
   it('test_lineage_page_node_click_traces_and_shows_detail', async () => {
@@ -83,31 +83,33 @@ describe('Lineage page', () => {
       routes: {
         'GET /api/lineage/trace': json({
           ...lineageGraphFixture(),
-          root: 'devices/D1.md',
-          ancestors: ['stacks/S1.md', 'flakes/F1.md'],
+          root: '25_Sim_Runs/SIM-261112-01.md',
+          ancestors: ['17_Systems/SYS-001.md', '16_Sim_Protocols/SPR-npt298-v1.md'],
           descendants: [],
         }),
         'GET /api/notes/lineage-summary': json({
-          type: 'device',
-          profile_id: 'device-lineage-eln',
+          type: 'sim_run',
+          profile_id: 'computational-sim',
           in_active_profile: true,
           parents: [],
           children: [],
-          warnings: [{ code: 'missing_parent', field: 'stack' }],
+          warnings: [{ code: 'missing_parent', field: 'input' }],
         }),
       },
     })
     // fireEvent: user-event's mousedown has no view, which d3-drag (node dragging) reads.
-    fireEvent.click(await graphCard('D1'))
-    await waitFor(() => expect(api.last('GET /api/lineage/trace')?.query.get('path')).toBe('devices/D1.md'))
+    fireEvent.click(await graphCard('SIM-261112-01'))
+    await waitFor(() =>
+      expect(api.last('GET /api/lineage/trace')?.query.get('path')).toBe('25_Sim_Runs/SIM-261112-01.md'),
+    )
     const detail = screen.getByRole('complementary', { name: 'Details' })
-    expect(within(detail).getByRole('heading', { name: 'Device 1' })).toBeInTheDocument()
-    expect(await within(detail).findByText('A required parent link is empty. (stack)')).toBeInTheDocument()
-    await waitFor(async () => expect((await graphCard('D2')).dataset.dimmed).toBe('true'))
-    expect((await graphCard('F1')).dataset.dimmed).toBe('false')
+    expect(within(detail).getByRole('heading', { name: 'CHARMM36m run' })).toBeInTheDocument()
+    expect(await within(detail).findByText('A required parent link is empty. (input)')).toBeInTheDocument()
+    await waitFor(async () => expect((await graphCard('SIM-261113-01')).dataset.dimmed).toBe('true'))
+    expect((await graphCard('SPR-npt298-v1')).dataset.dimmed).toBe('false')
     await userEvent.click(within(detail).getByRole('button', { name: 'Open in Workspace' }))
     await waitFor(() => expect(router.state.location.pathname).toBe('/workspace'))
-    expect(router.state.location.search).toBe('?path=devices%2FD1.md')
+    expect(router.state.location.search).toBe('?path=25_Sim_Runs%2FSIM-261112-01.md')
   })
 
   it('test_lineage_page_export_sends_every_position_and_opens_new_canvas', async () => {
@@ -127,7 +129,7 @@ describe('Lineage page', () => {
         ),
       },
     })
-    await graphCard('D2')
+    await graphCard('SIM-261113-01')
     await userEvent.click(screen.getByRole('button', { name: 'Save as new .canvas' }))
     const dialog = await screen.findByRole('dialog', { name: 'Save the lineage as a new canvas' })
     await userEvent.type(within(dialog).getByLabelText('File path (optional)'), 'Dashboards/x')
@@ -141,20 +143,25 @@ describe('Lineage page', () => {
     expect(body.path).toBe('Dashboards/x.canvas')
     expect(body.filter).toEqual({})
     expect(Object.keys(body.positions).sort()).toEqual(
-      ['devices/D1.md', 'devices/D2.md', 'flakes/F1.md', 'stacks/S1.md'].sort(),
+      [
+        '25_Sim_Runs/SIM-261112-01.md',
+        '25_Sim_Runs/SIM-261113-01.md',
+        '16_Sim_Protocols/SPR-npt298-v1.md',
+        '17_Systems/SYS-001.md',
+      ].sort(),
     )
     for (const box of Object.values(body.positions)) {
       expect(box.width).toBe(320)
       expect(box.height).toBe(140)
       expect(Number.isInteger(box.x) && Number.isInteger(box.y)).toBe(true)
     }
-    expect(body.positions['devices/D1.md']?.x).toBe(body.positions['devices/D2.md']?.x)
+    expect(body.positions['25_Sim_Runs/SIM-261112-01.md']?.x).toBe(body.positions['25_Sim_Runs/SIM-261113-01.md']?.x)
     await waitFor(() => expect(router.state.location.search).toBe('?canvas=Dashboards%2Fx.canvas'))
   })
 
   it('test_lineage_page_export_note_exists_asks_for_another_name', async () => {
     renderPage({ routes: { [EXPORT]: envelope(409, 'note_exists', { details: { path: 'Dashboards/x.canvas' } }) } })
-    await graphCard('D2')
+    await graphCard('SIM-261113-01')
     await userEvent.click(screen.getByRole('button', { name: 'Save as new .canvas' }))
     const dialog = await screen.findByRole('dialog', { name: 'Save the lineage as a new canvas' })
     await userEvent.type(within(dialog).getByLabelText('File path (optional)'), 'Dashboards/x')
@@ -172,17 +179,17 @@ describe('Lineage page', () => {
   })
 
   it('test_lineage_page_root_param_filters_and_focus_button_sets_it', async () => {
-    const { api, router } = renderPage({ path: '/lineage?root=stacks%2FS1.md' })
-    await graphCard('D2')
-    expect(api.calls(GRAPH)[0]?.query.get('root')).toBe('stacks/S1.md')
-    expect(screen.getByText('Start: S1')).toBeInTheDocument()
+    const { api, router } = renderPage({ path: '/lineage?root=17_Systems%2FSYS-001.md' })
+    await graphCard('SIM-261113-01')
+    expect(api.calls(GRAPH)[0]?.query.get('root')).toBe('17_Systems/SYS-001.md')
+    expect(screen.getByText('Start: SYS-001')).toBeInTheDocument()
     await userEvent.click(screen.getByRole('button', { name: 'Show the whole graph' }))
     await waitFor(() => expect(router.state.location.search).toBe(''))
     await waitFor(() => expect(api.last(GRAPH)?.query.get('root')).toBeNull())
     // fireEvent: user-event's mousedown has no view, which d3-drag (node dragging) reads.
-    fireEvent.click(await graphCard('D1'))
+    fireEvent.click(await graphCard('SIM-261112-01'))
     await userEvent.click(screen.getByRole('button', { name: 'Show only this lineage' }))
-    await waitFor(() => expect(router.state.location.search).toBe('?root=devices%2FD1.md'))
+    await waitFor(() => expect(router.state.location.search).toBe('?root=25_Sim_Runs%2FSIM-261112-01.md'))
   })
 
   it('test_lineage_page_without_profile_shows_guidance_and_still_opens_canvas', async () => {

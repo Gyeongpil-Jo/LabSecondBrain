@@ -14,7 +14,7 @@ describe('Overview page', () => {
     mockApi({
       'GET /api/audit/summary': envelope(500, 'internal'),
       'GET /api/audit/reports': json({ items: [] }),
-      'GET /api/profiles/:id': json({ id: 'evidence-lab', profile: null }),
+      'GET /api/profiles/:id': json({ id: 'computational-sim', profile: null }),
       'GET /api/git/snapshots': json({ items: [] }),
       'GET /api/notifications': json({ items: [] }),
     })

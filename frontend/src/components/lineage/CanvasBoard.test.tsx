@@ -52,7 +52,7 @@ function renderBoard(
 ) {
   const api = mockApi({
     'GET /api/canvas/file': json(doc),
-    'GET /api/templates': json({ profile_id: 'evidence-lab', entities: [], quick_actions: [] }),
+    'GET /api/templates': json({ profile_id: 'computational-sim', entities: [], quick_actions: [] }),
     ...routes,
   })
   const client = createTestQueryClient()
@@ -80,8 +80,8 @@ describe('CanvasBoard', () => {
   it('test_canvas_board_renders_cards_by_kind', async () => {
     renderBoard()
     expect(await screen.findByText('bold', MARKDOWN_BOLD)).toBeInTheDocument()
-    expect(screen.getByText('hBN flake 1')).toBeInTheDocument()
-    expect(screen.getByText('flake')).toBeInTheDocument()
+    expect(screen.getByText('NPT 298 K protocol')).toBeInTheDocument()
+    expect(screen.getByText('sim_protocol')).toBeInTheDocument()
     expect(screen.getByRole('img', { name: '_attachments/plot.png' })).toHaveAttribute(
       'src',
       '/api/attachments/file?path=_attachments%2Fplot.png',
@@ -90,7 +90,7 @@ describe('CanvasBoard', () => {
     expect(screen.getByRole('link', { name: 'Open in new tab' })).toHaveAttribute('href', 'https://example.org/paper')
     expect(screen.getByRole('link', { name: 'Open in new tab' })).toHaveAttribute('rel', 'noopener noreferrer')
     expect(screen.getByText('Unknown card type: portal')).toBeInTheDocument()
-    expect(screen.getByText('Samples')).toBeInTheDocument()
+    expect(screen.getByText('Systems')).toBeInTheDocument()
     expect(screen.getAllByTestId('canvas-node-file')).toHaveLength(3)
   })
 

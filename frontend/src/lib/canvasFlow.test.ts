@@ -285,13 +285,13 @@ describe('canvasToFlow and flowToCanvas', () => {
     }
     const [nodes, edges] = canvasToFlow(doc)
     const edge = edges[0]!
-    const restyled = restyleEdge(edge, withKey(withKey(edge.data!.canvas, 'label', 'grown'), 'color', undefined))
-    expect(restyled.label).toBe('grown')
+    const restyled = restyleEdge(edge, withKey(withKey(edge.data!.canvas, 'label', 'derived'), 'color', undefined))
+    expect(restyled.label).toBe('derived')
     expect(restyled.style).toBeUndefined()
     expect(restyled.markerEnd).toEqual({ type: 'arrowclosed' })
     expect([restyled.sourceHandle, restyled.targetHandle]).toEqual(['right', 'left'])
     expect(JSON.stringify(edgesOf(flowToCanvas(doc, nodes, [restyled]))[0])).toBe(
-      '{"id":"e","fromNode":"a","toNode":"b","label":"grown"}',
+      '{"id":"e","fromNode":"a","toNode":"b","label":"derived"}',
     )
   })
 })

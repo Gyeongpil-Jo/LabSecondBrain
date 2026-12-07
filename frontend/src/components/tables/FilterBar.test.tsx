@@ -19,17 +19,21 @@ function spec(key: string, kind: ColumnSpec['kind'], overrides: Partial<ColumnSp
   }
 }
 
-const specs = [spec('L', 'number'), spec('status', 'enum', { enumOrder: ['measured', 'dead'] }), spec('peak', 'number')]
+const specs = [
+  spec('walltime_h', 'number'),
+  spec('status', 'enum', { enumOrder: ['processed', 'discarded'] }),
+  spec('rmsd_mean', 'number'),
+]
 const rows: TableRow[] = [
-  { path: 'a.md', name: 'a', type: 'device', values: { L: 1, status: 'dead' } },
-  { path: 'b.md', name: 'b', type: 'device', values: { L: 2, status: 'bonded' } },
+  { path: 'a.md', name: 'a', type: 'sim_run', values: { walltime_h: 1, status: 'discarded' } },
+  { path: 'b.md', name: 'b', type: 'sim_run', values: { walltime_h: 2, status: 'raw' } },
 ]
 
 type State = { filters: ColumnFilterEntry[]; visible: string[]; grouping: string[] }
 
 function Harness({ onState }: { onState: (state: State) => void }) {
   const [filters, setFilters] = useState<ColumnFilterEntry[]>([])
-  const [visible, setVisible] = useState<string[]>(['L', 'status', 'peak'])
+  const [visible, setVisible] = useState<string[]>(['walltime_h', 'status', 'rmsd_mean'])
   const [grouping, setGrouping] = useState<string[]>([])
   onState({ filters, visible, grouping })
   return (
@@ -57,19 +61,19 @@ describe('FilterBar', () => {
     let state: State = { filters: [], visible: [], grouping: [] }
     render(<Harness onState={(next) => (state = next)} />)
 
-    await user.selectOptions(screen.getByRole('combobox', { name: 'Add filter…' }), 'L')
-    await user.type(screen.getByRole('spinbutton', { name: 'Minimum of L' }), '400')
+    await user.selectOptions(screen.getByRole('combobox', { name: 'Add filter…' }), 'walltime_h')
+    await user.type(screen.getByRole('spinbutton', { name: 'Minimum of walltime_h' }), '400')
     await user.selectOptions(screen.getByRole('combobox', { name: 'Add filter…' }), 'status')
     // Declared values first, then the other values seen in the rows.
     const options = screen
       .getAllByRole('checkbox')
       .filter((box) => box.closest('[role="group"][aria-label="Values of status"]'))
-    expect(options.map((box) => box.parentElement?.textContent)).toEqual(['measured', 'dead', 'bonded'])
-    await user.click(screen.getByRole('checkbox', { name: 'dead' }))
+    expect(options.map((box) => box.parentElement?.textContent)).toEqual(['processed', 'discarded', 'raw'])
+    await user.click(screen.getByRole('checkbox', { name: 'discarded' }))
 
     expect(state.filters).toEqual([
-      { id: 'L', value: { kind: 'number', range: [400, null] } },
-      { id: 'status', value: { kind: 'enum', anyOf: ['dead'] } },
+      { id: 'walltime_h', value: { kind: 'number', range: [400, null] } },
+      { id: 'status', value: { kind: 'enum', anyOf: ['discarded'] } },
     ])
   })
 
@@ -77,12 +81,12 @@ describe('FilterBar', () => {
     const user = userEvent.setup()
     let state: State = { filters: [], visible: [], grouping: [] }
     render(<Harness onState={(next) => (state = next)} />)
-    await user.selectOptions(screen.getByRole('combobox', { name: 'Add filter…' }), 'peak')
-    await user.selectOptions(screen.getByRole('combobox', { name: 'Filter mode for peak' }), 'blankOnly')
-    expect(state.filters).toEqual([{ id: 'peak', value: { kind: 'blank', only: true } }])
-    await user.selectOptions(screen.getByRole('combobox', { name: 'Filter mode for peak' }), 'notBlank')
-    expect(state.filters).toEqual([{ id: 'peak', value: { kind: 'blank', only: false } }])
-    await user.click(screen.getByRole('button', { name: 'Remove filter on peak' }))
+    await user.selectOptions(screen.getByRole('combobox', { name: 'Add filter…' }), 'rmsd_mean')
+    await user.selectOptions(screen.getByRole('combobox', { name: 'Filter mode for rmsd_mean' }), 'blankOnly')
+    expect(state.filters).toEqual([{ id: 'rmsd_mean', value: { kind: 'blank', only: true } }])
+    await user.selectOptions(screen.getByRole('combobox', { name: 'Filter mode for rmsd_mean' }), 'notBlank')
+    expect(state.filters).toEqual([{ id: 'rmsd_mean', value: { kind: 'blank', only: false } }])
+    await user.click(screen.getByRole('button', { name: 'Remove filter on rmsd_mean' }))
     expect(state.filters).toEqual([])
   })
 
@@ -96,7 +100,7 @@ describe('FilterBar', () => {
     expect(state.grouping).toEqual(['status'])
     await user.click(screen.getByText(/^Columns/))
     await user.click(screen.getAllByRole('checkbox', { name: 'status' })[0] as HTMLElement)
-    expect(state.visible).toEqual(['L', 'peak'])
+    expect(state.visible).toEqual(['walltime_h', 'rmsd_mean'])
     expect(state.filters).toEqual([])
     expect(state.grouping).toEqual([])
   })

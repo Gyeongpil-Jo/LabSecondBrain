@@ -43,8 +43,8 @@ describe('assistant helpers', () => {
   it('test_badge_label_pads_slide_number_and_falls_back_to_name', () => {
     expect(badgeLabel(t, slideBadge)).toBe('Group meeting · Slide 07')
     expect(badgeLabel(t, { ...slideBadge, slide_number: 100 })).toBe('Group meeting · Slide 100')
-    expect(badgeLabel(t, { ...noteBadge, title: '' })).toBe('@cao2018')
-    expect(badgeLabel(t, rawBadge)).toBe('raw_path: TBG/run-01/iv.csv')
+    expect(badgeLabel(t, { ...noteBadge, title: '' })).toBe('@chernyaeva2023apoe')
+    expect(badgeLabel(t, rawBadge)).toBe('data_path: apoe-fh/c36_clust5_4.csv')
   })
 
   it('test_can_retry_only_for_retryable_codes', () => {
@@ -98,7 +98,7 @@ describe('CitationBadge', () => {
     expect(screen.getByText('· Deleted note')).toBeInTheDocument()
 
     rerender(<CitationBadge badge={noteBadge} citedText="cited **text**" onOpen={onOpen} />)
-    const button = screen.getByRole('button', { name: 'Unconventional superconductivity' })
+    const button = screen.getByRole('button', { name: 'Reduced binding of apoE4 to complement factor H' })
     expect(button).toHaveAttribute('title', 'cited **text**')
     await userEvent.click(button)
     expect(onOpen).toHaveBeenCalledWith(noteBadge)

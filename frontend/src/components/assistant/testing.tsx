@@ -8,10 +8,10 @@ export const USAGE = { input_tokens: 1, output_tokens: 2, cache_read_input_token
 
 export const noteBadge: Extract<Badge, { kind: 'note' }> = {
   kind: 'note',
-  path: '20_Literature/@cao2018.md',
-  name: '@cao2018',
-  title: 'Unconventional superconductivity',
-  note_type: 'paper',
+  path: '40_Literature/@chernyaeva2023apoe.md',
+  name: '@chernyaeva2023apoe',
+  title: 'Reduced binding of apoE4 to complement factor H',
+  note_type: 'literature',
 }
 
 export const slideBadge: Extract<Badge, { kind: 'slide' }> = {
@@ -24,15 +24,15 @@ export const slideBadge: Extract<Badge, { kind: 'slide' }> = {
 
 export const rawBadge: Extract<Badge, { kind: 'raw_path' }> = {
   kind: 'raw_path',
-  path: '30_Measurements/M-01.md',
-  field: 'raw_path',
-  value: 'TBG/run-01/iv.csv',
+  path: '25_Sim_Runs/SIM-261112-01.md',
+  field: 'data_path',
+  value: 'apoe-fh/c36_clust5_4.csv',
 }
 
 export function conversationFixture(overrides: Partial<Conversation> = {}): Conversation {
   return {
     id: 'conv1',
-    title: 'What is Tc?',
+    title: 'What is the RMSD?',
     model: 'claude-sonnet-5-5',
     prompt_version: '1',
     created_at: TS,
@@ -41,8 +41,10 @@ export function conversationFixture(overrides: Partial<Conversation> = {}): Conv
     turns: [
       {
         seq: 1,
-        question: 'What is Tc?',
-        display: { segments: [{ text: 'Tc is 1.7 K.', citations: [{ cited_text: 'Tc rises', badges: [noteBadge] }] }] },
+        question: 'What is the RMSD?',
+        display: {
+          segments: [{ text: 'RMSD is 1.2 nm.', citations: [{ cited_text: 'RMSD rises', badges: [noteBadge] }] }],
+        },
         stop_reason: 'end_turn',
         created_at: TS,
       },

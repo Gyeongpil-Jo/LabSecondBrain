@@ -11,19 +11,19 @@ import {
 
 const chain = [
   { id: 'protocol/P1.md', column: 0 },
-  { id: 'flake/F1.md', column: 1 },
-  { id: 'flake/F2.md', column: 1 },
-  { id: 'flake/F3.md', column: 1 },
-  { id: 'device/D1.md', column: 3 },
-  { id: 'device/D2.md', column: 3 },
+  { id: 'system/SYS-1.md', column: 1 },
+  { id: 'system/SYS-2.md', column: 1 },
+  { id: 'system/SYS-3.md', column: 1 },
+  { id: 'input/INP-1.md', column: 3 },
+  { id: 'input/INP-2.md', column: 3 },
   { id: 'run/R1.md', column: 4 },
 ]
 const chainEdges = [
-  { source: 'protocol/P1.md', target: 'flake/F1.md' },
-  { source: 'protocol/P1.md', target: 'flake/F2.md' },
-  { source: 'flake/F1.md', target: 'device/D1.md' },
-  { source: 'flake/F3.md', target: 'device/D2.md' },
-  { source: 'device/D1.md', target: 'run/R1.md' },
+  { source: 'protocol/P1.md', target: 'system/SYS-1.md' },
+  { source: 'protocol/P1.md', target: 'system/SYS-2.md' },
+  { source: 'system/SYS-1.md', target: 'input/INP-1.md' },
+  { source: 'system/SYS-3.md', target: 'input/INP-2.md' },
+  { source: 'input/INP-1.md', target: 'run/R1.md' },
 ]
 
 describe('layoutLineage', () => {
@@ -31,23 +31,25 @@ describe('layoutLineage', () => {
     const positions = layoutLineage(chain, chainEdges)
     const xOf = (id: string): number => positions[id]?.x ?? Number.NaN
     expect(Object.keys(positions).sort()).toEqual(chain.map((node) => node.id).sort())
-    expect(xOf('flake/F1.md')).toBe(xOf('flake/F2.md'))
-    expect(xOf('flake/F2.md')).toBe(xOf('flake/F3.md'))
-    expect(xOf('device/D1.md')).toBe(xOf('device/D2.md'))
+    expect(xOf('system/SYS-1.md')).toBe(xOf('system/SYS-2.md'))
+    expect(xOf('system/SYS-2.md')).toBe(xOf('system/SYS-3.md'))
+    expect(xOf('input/INP-1.md')).toBe(xOf('input/INP-2.md'))
     // Columns keep their order even across the empty column 2.
-    expect(xOf('protocol/P1.md')).toBeLessThan(xOf('flake/F1.md'))
-    expect(xOf('flake/F1.md')).toBeLessThan(xOf('device/D1.md'))
-    expect(xOf('device/D1.md')).toBeLessThan(xOf('run/R1.md'))
+    expect(xOf('protocol/P1.md')).toBeLessThan(xOf('system/SYS-1.md'))
+    expect(xOf('system/SYS-1.md')).toBeLessThan(xOf('input/INP-1.md'))
+    expect(xOf('input/INP-1.md')).toBeLessThan(xOf('run/R1.md'))
   })
 
   it('test_layout_positions_are_top_left_and_boxes_do_not_overlap', () => {
     const positions = layoutLineage(chain, chainEdges)
-    const flakes = ['flake/F1.md', 'flake/F2.md', 'flake/F3.md'].map((id) => positions[id]?.y ?? Number.NaN)
-    flakes.sort((a, b) => a - b)
-    for (let i = 1; i < flakes.length; i += 1) {
-      expect((flakes[i] ?? 0) - (flakes[i - 1] ?? 0)).toBeGreaterThanOrEqual(LINEAGE_NODE_HEIGHT)
+    const systems = ['system/SYS-1.md', 'system/SYS-2.md', 'system/SYS-3.md'].map(
+      (id) => positions[id]?.y ?? Number.NaN,
+    )
+    systems.sort((a, b) => a - b)
+    for (let i = 1; i < systems.length; i += 1) {
+      expect((systems[i] ?? 0) - (systems[i - 1] ?? 0)).toBeGreaterThanOrEqual(LINEAGE_NODE_HEIGHT)
     }
-    const gap = (positions['flake/F1.md']?.x ?? 0) - (positions['protocol/P1.md']?.x ?? 0)
+    const gap = (positions['system/SYS-1.md']?.x ?? 0) - (positions['protocol/P1.md']?.x ?? 0)
     expect(gap).toBeGreaterThanOrEqual(LINEAGE_NODE_WIDTH)
   })
 
@@ -107,11 +109,11 @@ describe('lineageOf', () => {
   })
 
   it('test_lineage_of_keeps_sibling_branches_off_the_path', () => {
-    const lineage = lineageOf('flake/F1.md', chainEdges)
-    expect([...lineage.nodes].sort()).toEqual(['device/D1.md', 'flake/F1.md', 'protocol/P1.md', 'run/R1.md'])
-    expect(lineage.hasEdge({ source: 'protocol/P1.md', target: 'flake/F1.md' })).toBe(true)
-    expect(lineage.hasEdge({ source: 'protocol/P1.md', target: 'flake/F2.md' })).toBe(false)
-    expect(lineage.hasEdge({ source: 'device/D1.md', target: 'run/R1.md' })).toBe(true)
+    const lineage = lineageOf('system/SYS-1.md', chainEdges)
+    expect([...lineage.nodes].sort()).toEqual(['input/INP-1.md', 'protocol/P1.md', 'run/R1.md', 'system/SYS-1.md'])
+    expect(lineage.hasEdge({ source: 'protocol/P1.md', target: 'system/SYS-1.md' })).toBe(true)
+    expect(lineage.hasEdge({ source: 'protocol/P1.md', target: 'system/SYS-2.md' })).toBe(false)
+    expect(lineage.hasEdge({ source: 'input/INP-1.md', target: 'run/R1.md' })).toBe(true)
   })
 
   it('test_lineage_from_sets_uses_server_ancestors_and_descendants', () => {

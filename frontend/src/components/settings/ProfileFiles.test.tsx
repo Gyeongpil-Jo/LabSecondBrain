@@ -32,14 +32,14 @@ const SHA_A = 'a'.repeat(64)
 const SHA_B = 'b'.repeat(64)
 const SHA_C = 'c'.repeat(64)
 
-const MY_LAB: ProfileInfo = {
-  id: 'my-lab',
-  name: { ko: '내 연구실', en: 'My Lab' },
+const MY_SIM: ProfileInfo = {
+  id: 'my-sim',
+  name: { ko: '내 시뮬레이션', en: 'My Sim' },
   description: null,
   source: 'user',
   valid: true,
   errors: [],
-  cloned_from: 'evidence-lab',
+  cloned_from: 'computational-sim',
   active: false,
   editable: true,
   trust: 'required',
@@ -48,20 +48,20 @@ const MY_LAB: ProfileInfo = {
 const FILES = {
   items: [
     { path: 'profile.yaml', size: 100, sha256: SHA_A, editable: true },
-    { path: 'templates/sample.knap.md', size: 50, sha256: SHA_A, editable: true },
+    { path: 'templates/system.knap.md', size: 50, sha256: SHA_A, editable: true },
     { path: 'plugins/fit.py', size: 1234, sha256: 'f'.repeat(64), editable: false },
   ],
 }
 
 const VALID: ProfileLoadReport = {
-  id: 'my-lab',
+  id: 'my-sim',
   source: 'user',
-  dir: '/data/user_profiles/my-lab',
+  dir: '/data/user_profiles/my-sim',
   valid: true,
   errors: [],
 }
 
-function renderFiles(profile: ProfileInfo = MY_LAB) {
+function renderFiles(profile: ProfileInfo = MY_SIM) {
   const client = createTestQueryClient()
   seedShell(client)
   return renderWithProviders(<ProfileFiles profile={profile} />, { client })
@@ -82,27 +82,27 @@ describe('ProfileFiles', () => {
     const saved: ProfileFileSaveResult = { path: 'profile.yaml', sha256: SHA_B, report: VALID }
     const api = mockApi({
       'GET /api/profiles/:id/files': json(FILES),
-      'GET /api/profiles/:id/file': json({ path: 'profile.yaml', text: 'id: my-lab\n', sha256: SHA_A, editable: true }),
+      'GET /api/profiles/:id/file': json({ path: 'profile.yaml', text: 'id: my-sim\n', sha256: SHA_A, editable: true }),
       'PUT /api/profiles/:id/file': json(saved),
     })
     renderFiles()
     const editor = await openYaml()
     expect(editor).toHaveAttribute('data-language', 'yaml')
-    fireEvent.change(editor, { target: { value: 'id: my-lab\nname: x\n' } })
+    fireEvent.change(editor, { target: { value: 'id: my-sim\nname: x\n' } })
     expect(screen.getByText('Unsaved changes')).toBeInTheDocument()
     await userEvent.click(screen.getByRole('button', { name: 'Save' }))
     expect(await screen.findByText('The profile is valid.')).toBeInTheDocument()
     const sent = api.last('PUT /api/profiles/:id/file')
     expect(sent?.query.get('path')).toBe('profile.yaml')
     expect(sent?.headers.get('If-Match')).toBe(`"${SHA_A}"`)
-    expect(sent?.body).toEqual({ text: 'id: my-lab\nname: x\n' })
+    expect(sent?.body).toEqual({ text: 'id: my-sim\nname: x\n' })
     expect(screen.queryByText('Unsaved changes')).toBeNull()
   })
 
   it('test_profile_file_validate_sends_unsaved_draft', async () => {
     const api = mockApi({
       'GET /api/profiles/:id/files': json(FILES),
-      'GET /api/profiles/:id/file': json({ path: 'profile.yaml', text: 'id: my-lab\n', sha256: SHA_A, editable: true }),
+      'GET /api/profiles/:id/file': json({ path: 'profile.yaml', text: 'id: my-sim\n', sha256: SHA_A, editable: true }),
       'POST /api/profiles/:id/validate': json({
         ...VALID,
         valid: false,
@@ -122,7 +122,7 @@ describe('ProfileFiles', () => {
   it('test_profile_file_invalid_save_shows_details_report', async () => {
     mockApi({
       'GET /api/profiles/:id/files': json(FILES),
-      'GET /api/profiles/:id/file': json({ path: 'profile.yaml', text: 'id: my-lab\n', sha256: SHA_A, editable: true }),
+      'GET /api/profiles/:id/file': json({ path: 'profile.yaml', text: 'id: my-sim\n', sha256: SHA_A, editable: true }),
       'PUT /api/profiles/:id/file': envelope(422, 'profile_invalid', {
         details: {
           report: { ...VALID, valid: false, errors: [{ code: 'reserved_key', path: 'profile.yaml', message: 'm' }] },
@@ -141,7 +141,7 @@ describe('ProfileFiles', () => {
     let puts = 0
     const api = mockApi({
       'GET /api/profiles/:id/files': json(FILES),
-      'GET /api/profiles/:id/file': json({ path: 'profile.yaml', text: 'id: my-lab\n', sha256: SHA_A, editable: true }),
+      'GET /api/profiles/:id/file': json({ path: 'profile.yaml', text: 'id: my-sim\n', sha256: SHA_A, editable: true }),
       'PUT /api/profiles/:id/file': () => {
         puts += 1
         return puts === 1
@@ -151,7 +151,7 @@ describe('ProfileFiles', () => {
                 expected_sha256: SHA_A,
                 actual_sha256: SHA_C,
                 actual_mtime: null,
-                current: { sha256: SHA_C, text: 'id: my-lab\nfrom: disk\n' },
+                current: { sha256: SHA_C, text: 'id: my-sim\nfrom: disk\n' },
               },
             })
           : json({ path: 'profile.yaml', sha256: SHA_B, report: VALID })
@@ -159,7 +159,7 @@ describe('ProfileFiles', () => {
     })
     renderFiles()
     const editor = await openYaml()
-    fireEvent.change(editor, { target: { value: 'id: my-lab\nfrom: me\n' } })
+    fireEvent.change(editor, { target: { value: 'id: my-sim\nfrom: me\n' } })
     await userEvent.click(screen.getByRole('button', { name: 'Save' }))
     const conflict = await screen.findByRole('region', { name: 'The file changed on disk' })
     expect(conflict).toHaveTextContent('from: disk')
@@ -201,7 +201,7 @@ describe('ProfileFiles', () => {
     })
     renderFiles()
     await userEvent.click(await screen.findByRole('button', { name: 'New template' }))
-    await userEvent.type(screen.getByLabelText('Template name'), 'sample')
+    await userEvent.type(screen.getByLabelText('Template name'), 'system')
     await userEvent.click(screen.getByRole('button', { name: 'Open' }))
     await screen.findByLabelText('Code')
     await userEvent.click(screen.getByRole('button', { name: 'Save' }))
@@ -212,7 +212,7 @@ describe('ProfileFiles', () => {
   it('test_plugin_file_shows_path_size_sha_and_confirmation_only', async () => {
     const api = mockApi({
       'GET /api/profiles/:id/files': json(FILES),
-      'GET /api/profiles/:id/plugins': json({ profile_id: 'my-lab', trust: 'required', confirmed_at: null, files: [] }),
+      'GET /api/profiles/:id/plugins': json({ profile_id: 'my-sim', trust: 'required', confirmed_at: null, files: [] }),
     })
     renderFiles()
     await userEvent.click(await screen.findByRole('button', { name: 'plugins/fit.py' }))

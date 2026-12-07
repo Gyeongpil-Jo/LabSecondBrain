@@ -2,7 +2,7 @@ import { listPresets, listTableTypes, queryTable, runPreset } from '@/api/tables
 import { expectRoute, type RouteExpectation } from '@/test/api'
 
 const QUERY = {
-  type: 'sample',
+  type: 'system',
   filters: [{ field: 'status', op: 'eq', value: 'done' }],
   sort: [{ field: 'name', direction: 'asc' }],
   limit: 5000,
@@ -20,9 +20,9 @@ const cases: (RouteExpectation & { name: string })[] = [
   {
     name: 'run_preset_posts_params_to_encoded_id',
     route: 'POST /api/tables/presets/:id/run',
-    call: () => runPreset('raman_by_sample', { note: 'S-1', min: 2 }),
-    params: { id: 'raman_by_sample' },
-    body: { params: { note: 'S-1', min: 2 } },
+    call: () => runPreset('system_lineage', { system: 'SYS-001', min: 2 }),
+    params: { id: 'system_lineage' },
+    body: { params: { system: 'SYS-001', min: 2 } },
   },
 ]
 

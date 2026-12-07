@@ -14,9 +14,9 @@ function result(overrides: Partial<RollbackResult> = {}): RollbackResult {
   return {
     batch_id: 'batch-9',
     commit: null,
-    reverted: ['20_Measurements/R-01.md'],
-    skipped: [{ path: '20_Measurements/R-02.md', reason: 'already_reverted' }],
-    conflicts: [{ path: '20_Measurements/R-03.md', reason: 'modified_after_batch' }],
+    reverted: ['25_Sim_Runs/SIM-261112-01.md'],
+    skipped: [{ path: '25_Sim_Runs/SIM-261112-02.md', reason: 'already_reverted' }],
+    conflicts: [{ path: '25_Sim_Runs/SIM-261112-03.md', reason: 'modified_after_batch' }],
     ...overrides,
   }
 }
@@ -46,7 +46,7 @@ describe('RollbackDialog', () => {
       'POST /api/git/rollback': json(result({ commit: 'abc1234' })),
     })
     renderDialog()
-    expect(await screen.findByText('20_Measurements/R-01.md')).toBeInTheDocument()
+    expect(await screen.findByText('25_Sim_Runs/SIM-261112-01.md')).toBeInTheDocument()
     expect(screen.getByText('The file is already back to its earlier content.')).toBeInTheDocument()
     expect(screen.getByText('The file was changed after the batch.')).toBeInTheDocument()
     expect(api.last('GET /api/git/rollback/preview')?.query.get('batch_id')).toBe('batch-9')
@@ -74,7 +74,7 @@ describe('RollbackDialog', () => {
       </>,
       { client },
     )
-    await screen.findByText('20_Measurements/R-01.md')
+    await screen.findByText('25_Sim_Runs/SIM-261112-01.md')
     await waitFor(() => expect(api.calls('GET /api/git/snapshots')).toHaveLength(1))
 
     await userEvent.click(screen.getByRole('button', { name: 'Roll back' }))

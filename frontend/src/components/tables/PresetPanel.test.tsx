@@ -42,7 +42,7 @@ const backlinks: PresetResult = {
     { key: 'link', label: 'link', type: 'text', note: false },
   ],
   rows: [
-    [{ name: 'AN-261012-01', path: '50_Analysis/AN-261012-01.md' }, 'analysis', 'body'],
+    [{ name: 'SAN-261115-01', path: '35_Sim_Analysis/SAN-261115-01.md' }, 'sim_analysis', 'body'],
     [{ name: 'Ghost note', path: null }, 'idea', 'property:topics'],
   ],
   total: 2,
@@ -59,8 +59,8 @@ describe('PresetPanel', () => {
   it('test_preset_note_cells_render_links_and_null_path_as_unresolved', async () => {
     mockApi({ 'POST /api/tables/presets/:id/run': json(backlinks) })
     renderWithProviders(<PresetPanel preset={preset()} />)
-    const link = await screen.findByRole('link', { name: 'AN-261012-01' })
-    expect(link).toHaveAttribute('href', '/workspace?path=50_Analysis%2FAN-261012-01.md')
+    const link = await screen.findByRole('link', { name: 'SAN-261115-01' })
+    expect(link).toHaveAttribute('href', '/workspace?path=35_Sim_Analysis%2FSAN-261115-01.md')
     const ghost = screen.getByText('Ghost note')
     expect(ghost.closest('a')).toBeNull()
     expect(ghost).toHaveAttribute('data-unresolved', 'true')
@@ -74,15 +74,15 @@ describe('PresetPanel', () => {
       <PresetPanel
         preset={preset({
           params: [
-            param({ name: 'concept', type: 'note', required: true, default: 'Graphene', note_types: ['concept'] }),
+            param({ name: 'concept', type: 'note', required: true, default: 'RMSD', note_types: ['concept'] }),
             param({ name: 'limit', type: 'integer', default: 20, min: 1, max: 100 }),
           ],
         })}
       />,
     )
-    await screen.findByRole('link', { name: 'AN-261012-01' })
+    await screen.findByRole('link', { name: 'SAN-261115-01' })
     expect(api.calls('POST /api/tables/presets/:id/run')[0]?.body).toEqual({
-      params: { concept: 'Graphene', limit: 20 },
+      params: { concept: 'RMSD', limit: 20 },
     })
     expect(screen.getByRole('spinbutton', { name: 'limit' })).toHaveAttribute('min', '1')
   })
@@ -93,17 +93,26 @@ describe('PresetPanel', () => {
     renderWithProviders(
       <PresetPanel
         preset={preset({
-          params: [param({ name: 'max_l', label: { ko: '최대 L', en: 'Max L' }, type: 'number', required: true })],
+          params: [
+            param({
+              name: 'max_walltime',
+              label: { ko: '최대 실행 시간', en: 'Max walltime' },
+              type: 'number',
+              required: true,
+            }),
+          ],
         })}
       />,
     )
     expect(screen.getByText('Fill in the required parameters and run.')).toBeInTheDocument()
     const run = screen.getByRole('button', { name: 'Run' })
     expect(run).toBeDisabled()
-    await user.type(screen.getByRole('spinbutton', { name: /Max L/ }), '499')
+    await user.type(screen.getByRole('spinbutton', { name: /Max walltime/ }), '499')
     await user.click(run)
-    await screen.findByRole('link', { name: 'AN-261012-01' })
-    expect(api.calls('POST /api/tables/presets/:id/run').map((call) => call.body)).toEqual([{ params: { max_l: 499 } }])
+    await screen.findByRole('link', { name: 'SAN-261115-01' })
+    expect(api.calls('POST /api/tables/presets/:id/run').map((call) => call.body)).toEqual([
+      { params: { max_walltime: 499 } },
+    ])
   })
 
   it('test_preset_param_invalid_attaches_message_to_that_input', async () => {
@@ -129,7 +138,7 @@ describe('PresetPanel', () => {
   it('test_preset_not_found_reloads_preset_list', async () => {
     mockApi({ 'POST /api/tables/presets/:id/run': envelope(404, 'preset_not_found') })
     const { client } = renderWithProviders(<PresetPanel preset={preset()} />)
-    client.setQueryData(keys.presets(), { profile_id: 'evidence-lab', items: [] })
+    client.setQueryData(keys.presets(), { profile_id: 'computational-sim', items: [] })
     await waitFor(() => expect(client.getQueryState(keys.presets())?.isInvalidated).toBe(true))
   })
 
@@ -138,20 +147,20 @@ describe('PresetPanel', () => {
       'POST /api/tables/presets/:id/run': json({
         kind: 'table',
         columns: [
-          { key: 'technique', label: 'technique', type: 'enum', note: false },
-          { key: 'measurements', label: 'measurements', type: 'number', note: false },
+          { key: 'kind', label: 'kind', type: 'enum', note: false },
+          { key: 'runs', label: 'runs', type: 'number', note: false },
         ],
         rows: [
-          ['Raman', 12],
-          ['PL', 3],
+          ['md', 12],
+          ['mc', 3],
         ],
         total: 2,
         truncated: true,
-        view: { type: 'bar', x: 'technique', y: 'measurements' },
+        view: { type: 'bar', x: 'kind', y: 'runs' },
       } satisfies PresetResult),
     })
     renderWithProviders(<PresetPanel preset={preset({ kind: 'table' })} />)
-    const chart = await screen.findByRole('img', { name: 'measurements by technique' })
+    const chart = await screen.findByRole('img', { name: 'runs by kind' })
     expect(chart.querySelectorAll('rect.bar')).toHaveLength(2)
     const table = screen.getByRole('table')
     expect(chart.compareDocumentPosition(table) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
@@ -195,16 +204,16 @@ describe('PresetPanel', () => {
     mockApi({
       'POST /api/tables/presets/:id/run': json({
         kind: 'lineage',
-        root: '10_Samples/S-261006-01.md',
+        root: '17_Systems/SYS-001.md',
         graph: {
-          profile_id: 'evidence-lab',
-          columns: [{ type: 'sample', label: { ko: '시료', en: 'Sample' } }],
+          profile_id: 'computational-sim',
+          columns: [{ type: 'system', label: { ko: '계', en: 'System' } }],
           nodes: [
             {
-              path: '10_Samples/S-261006-01.md',
-              name: 'S-261006-01',
-              type: 'sample',
-              title: 'S-261006-01',
+              path: '17_Systems/SYS-001.md',
+              name: 'SYS-001',
+              type: 'system',
+              title: 'SYS-001',
               status: 'ok',
               color: '4',
               column: 0,
@@ -219,12 +228,12 @@ describe('PresetPanel', () => {
     renderWithProviders(<PresetPanel preset={preset({ kind: 'lineage' })} />)
     expect(await screen.findByTestId('lineage-canvas')).toBeInTheDocument()
     const table = screen.getByRole('table')
-    expect(within(table).getByRole('link', { name: 'S-261006-01' })).toBeInTheDocument()
-    expect(within(table).getByText('Sample')).toBeInTheDocument()
+    expect(within(table).getByRole('link', { name: 'SYS-001' })).toBeInTheDocument()
+    expect(within(table).getByText('System')).toBeInTheDocument()
     expect(within(table).getByText('ok')).toHaveAttribute('data-color', '4')
     expect(screen.getByRole('link', { name: 'Open in Lineage' })).toHaveAttribute(
       'href',
-      '/lineage?root=10_Samples%2FS-261006-01.md',
+      '/lineage?root=17_Systems%2FSYS-001.md',
     )
   })
 
@@ -234,9 +243,9 @@ describe('PresetPanel', () => {
         kind: 'lineage',
         root: 'a.md',
         graph: {
-          profile_id: 'evidence-lab',
-          columns: [{ type: 'sample', label: { ko: '시료', en: 'Sample' } }],
-          nodes: [{ path: 'a.md', name: 'A', type: 'sample', title: 'A', status: null, color: null, column: 0 }],
+          profile_id: 'computational-sim',
+          columns: [{ type: 'system', label: { ko: '계', en: 'System' } }],
+          nodes: [{ path: 'a.md', name: 'A', type: 'system', title: 'A', status: null, color: null, column: 0 }],
           edges: [],
           missing: [],
           truncated: false,

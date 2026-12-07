@@ -175,16 +175,16 @@ describe('SlideImage', () => {
         tools: { knap: true, clip_bridge: true, ppt_render: false, reasons: { ppt_render: 'soffice missing' } },
       }),
     )
-    renderWithProviders(<SlideImage path="x.png" slideNumber={3} text="Raman peak at 520" />, { client })
+    renderWithProviders(<SlideImage path="x.png" slideNumber={3} text="RMSD plateaus after 50 ns" />, { client })
     expect(screen.queryByRole('img')).not.toBeInTheDocument()
     expect(screen.getByRole('note')).toHaveTextContent('Slide rendering is unavailable: soffice missing')
-    expect(screen.getByText('Raman peak at 520')).toBeInTheDocument()
+    expect(screen.getByText('RMSD plateaus after 50 ns')).toBeInTheDocument()
   })
 })
 
 describe('PathText', () => {
   it('test_path_text_joins_host_root_and_warns_on_absolute', async () => {
-    expect(hostPath('./sample_raw_data', 'Raman/a.txt')).toBe('./sample_raw_data/Raman/a.txt')
+    expect(hostPath('./sample_raw_data', 'apoe-fh/practice.csv')).toBe('./sample_raw_data/apoe-fh/practice.csv')
     expect(hostPath('C:\\data\\', 'a.txt')).toBe('C:\\data\\a.txt')
     expect(isAbsolutePathValue('/abs/a.txt')).toBe(true)
     expect(isAbsolutePathValue('rel/a.txt')).toBe(false)
@@ -201,16 +201,19 @@ describe('PathText', () => {
 
 describe('NoteLink', () => {
   it('test_note_link_known_path_unresolved_and_by_name', async () => {
-    const api = mockApi({ 'GET /api/notes/resolve': json({ path: '10_Samples/S-001.md', ambiguous: false }) })
+    const api = mockApi({ 'GET /api/notes/resolve': json({ path: '17_Systems/SYS-001.md', ambiguous: false }) })
     const { router } = renderWithProviders(
       <>
-        <NoteLink name="S-001" path="10_Samples/S-001.md" />
+        <NoteLink name="SYS-001" path="17_Systems/SYS-001.md" />
         <NoteLink name="Map" path="90_Dashboards/Map.canvas" />
         <NoteLink name="Gone" path={null} />
-        <NoteLink name="S-001 by name" from="20_Measurements/R.md" />
+        <NoteLink name="SYS-001 by name" from="25_Sim_Runs/SIM-261112-01.md" />
       </>,
     )
-    expect(screen.getByRole('link', { name: 'S-001' })).toHaveAttribute('href', '/workspace?path=10_Samples%2FS-001.md')
+    expect(screen.getByRole('link', { name: 'SYS-001' })).toHaveAttribute(
+      'href',
+      '/workspace?path=17_Systems%2FSYS-001.md',
+    )
     expect(screen.getByRole('link', { name: 'Map' })).toHaveAttribute(
       'href',
       '/lineage?canvas=90_Dashboards%2FMap.canvas',
@@ -218,18 +221,18 @@ describe('NoteLink', () => {
     expect(screen.getByText('Gone')).toHaveAttribute('data-unresolved', 'true')
     await userEvent.click(screen.getByRole('link', { name: 'Map' }))
     expect(router.state.location.pathname).toBe('/lineage')
-    await userEvent.click(screen.getByRole('button', { name: 'S-001 by name' }))
-    await waitFor(() => expect(router.state.location.search).toBe('?path=10_Samples%2FS-001.md'))
-    expect(api.last('GET /api/notes/resolve')?.query.get('from')).toBe('20_Measurements/R.md')
+    await userEvent.click(screen.getByRole('button', { name: 'SYS-001 by name' }))
+    await waitFor(() => expect(router.state.location.search).toBe('?path=17_Systems%2FSYS-001.md'))
+    expect(api.last('GET /api/notes/resolve')?.query.get('from')).toBe('25_Sim_Runs/SIM-261112-01.md')
   })
 })
 
 describe('NoteCombobox', () => {
   const hit: NameHit = {
-    name: 'S-001',
-    path: '10_Samples/S-001.md',
-    title: 'S-001',
-    type: 'sample',
+    name: 'SYS-001',
+    path: '17_Systems/SYS-001.md',
+    title: 'SYS-001',
+    type: 'system',
     ext: 'md',
     unique: true,
   }
@@ -238,20 +241,20 @@ describe('NoteCombobox', () => {
     mockApi({ 'GET /api/notes/names': json({ items: [hit] }) })
     function Harness() {
       const [value, setValue] = useState('')
-      return <NoteCombobox label="Sample" value={value} onChange={setValue} types={['sample']} />
+      return <NoteCombobox label="System" value={value} onChange={setValue} types={['system']} />
     }
     renderWithProviders(<Harness />)
-    const input = screen.getByRole('combobox', { name: 'Sample' })
-    await userEvent.type(input, 'S-0')
-    await userEvent.click(await screen.findByRole('option', { name: /S-001/ }))
-    expect(input).toHaveValue('S-001')
+    const input = screen.getByRole('combobox', { name: 'System' })
+    await userEvent.type(input, 'SYS-0')
+    await userEvent.click(await screen.findByRole('option', { name: /SYS-001/ }))
+    expect(input).toHaveValue('SYS-001')
     await userEvent.type(input, 'x')
     await waitFor(() => expect(input).toHaveAccessibleDescription('No note with this name yet.'))
   })
 
   it('test_suggestion_value_uses_path_when_name_not_unique', () => {
-    expect(suggestionValue(hit)).toBe('S-001')
-    expect(suggestionValue({ ...hit, unique: false })).toBe('10_Samples/S-001')
+    expect(suggestionValue(hit)).toBe('SYS-001')
+    expect(suggestionValue({ ...hit, unique: false })).toBe('17_Systems/SYS-001')
   })
 })
 

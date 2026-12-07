@@ -13,7 +13,7 @@ function job(overrides: Partial<Job> = {}): Job {
   return {
     id: 'j1',
     kind: 'analyze',
-    key: '20_Measurements/Raman/R-01.md',
+    key: '25_Sim_Runs/SIM-261112-02.md',
     state: 'running',
     deduplicated: false,
     created_at: TS,
