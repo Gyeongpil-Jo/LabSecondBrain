@@ -41,6 +41,9 @@ class AnalysisResult:
     plots: Mapping[str, str] = field(default_factory=dict)
     quality: Literal["ok", "check"] = "check"
     quality_reasons: Sequence[str] = ()  # at least one when quality is "check"
+    # output_fields not computed because their input column is absent: the
+    # analyzer writes them empty and keeps ``quality`` (01 7.1, 03 3.3)
+    not_computed: Sequence[str] = ()
 
     def shape_errors(self) -> tuple[str, ...]:
         """Return contract violations that need no profile or filesystem context.
@@ -72,7 +75,24 @@ class AnalysisResult:
             for name in self.plots
             if not isinstance(name, str) or not PLOT_NAME_PATTERN.fullmatch(name)
         )
+        errors.extend(self._not_computed_errors())
         return tuple(errors)
+
+    def _not_computed_errors(self) -> list[str]:
+        """``not_computed`` is a sequence of names that ``fields`` does not hold."""
+        if isinstance(self.not_computed, str | bytes):
+            return [f"not_computed must be a sequence of names: {self.not_computed!r}"]
+        errors = [
+            f"not_computed entry is not a non-empty string: {name!r}"
+            for name in self.not_computed
+            if not isinstance(name, str) or not name.strip()
+        ]
+        errors.extend(
+            f"field {name!r} is both returned and not computed"
+            for name in self.not_computed
+            if isinstance(name, str) and name in self.fields
+        )
+        return errors
 
 
 class PluginInputError(Exception):

@@ -814,3 +814,37 @@ def test_tbg_seed_csv_reports_every_thermo_output_absent(module: ModuleType) -> 
     columns = module.read_settings(DEFAULT_PARAMS).columns
 
     assert module.absent_outputs(table.header, columns) == module.THERMO_OUTPUTS
+
+
+@pytest.mark.parametrize("note", sorted(TBG_OBS_FIELDS))
+def test_tbg_seed_csv_result_names_every_thermo_output_not_computed(
+    plugin: BaseAnalysisPlugin, module: ModuleType, tmp_path: Path, note: str
+) -> None:
+    result = _run_with_profile(plugin, tmp_path, TBG_SIM_RAW / f"{note}.csv", "energy")
+
+    assert tuple(result.not_computed) == module.THERMO_OUTPUTS
+    assert result.shape_errors() == ()
+
+
+@pytest.mark.parametrize("run", MD_RUNS)
+def test_md_sample_run_result_has_nothing_not_computed(
+    plugin: BaseAnalysisPlugin, tmp_path: Path, run: str
+) -> None:
+    result = _run_with_profile(plugin, tmp_path, MD_RAW / run, "potential_kJmol")
+
+    assert tuple(result.not_computed) == ()
+
+
+def test_missing_thermo_columns_are_named_not_computed_and_not_in_fields(
+    plugin: BaseAnalysisPlugin, tmp_path: Path
+) -> None:
+    columns = _npt_columns()
+    for name in ("pressure_bar", "volume_nm3", "rg_nm"):
+        del columns[name]
+    csv = _write_columns(tmp_path / "partial.csv", columns)
+
+    result = plugin.run(_npt_context(tmp_path, csv))
+
+    assert set(result.not_computed) == {"pressure_mean", "compressibility", "rg_mean"}
+    assert not set(result.not_computed) & set(result.fields)
+    assert result.quality == "ok", result.quality_reasons

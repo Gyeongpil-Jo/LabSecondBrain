@@ -3,8 +3,9 @@
 Owns the vault's ``.labsb/`` state files (``vault.yaml`` and ``pending/``), the
 state volume layout (``app.sqlite`` with ``user_version`` migrations, the
 instance lock, ``tmp/``, ``home/``), the start-up evaluation that yields a
-``VaultStatus``, seeding an empty vault from ``sample_vault/``, and adopting an
-existing folder.
+``VaultStatus``, seeding an empty vault from the seed folder of the sample set
+(``SEED_SAMPLE_SET``: ``sample_vault_md/`` or ``sample_vault/``), and adopting
+an existing folder.
 
 With ``vault_writer.py`` and ``git_manager.py`` this is one of the three modules
 allowed to write inside the vault (D-03). Every such write sits in a function

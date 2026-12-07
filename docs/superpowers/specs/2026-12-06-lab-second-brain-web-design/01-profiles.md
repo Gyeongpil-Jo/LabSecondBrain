@@ -434,6 +434,7 @@ class AnalysisResult:
     plots: Mapping[str, str] = field(default_factory=dict)  # 플롯 이름(PLOT_NAME_PATTERN) → output_dir 기준 상대 파일 이름(PNG). MAX_PLOTS개 이하, 각 MAX_PLOT_BYTES 이하
     quality: Literal["ok", "check"] = "check"
     quality_reasons: Sequence[str] = ()   # check면 한 개 이상
+    not_computed: Sequence[str] = ()      # 입력에 열이 없어 계산하지 않은 output_fields 이름. fields에 함께 있을 수 없다(7.1)
     def shape_errors(self) -> tuple[str, ...]: ...   # 프로파일과 파일 없이 알 수 있는 계약 위반. 예외를 내지 않는다(7.1)
 
 class PluginInputError(Exception): ...    # 데이터를 읽을 수 없거나 형식이 다르다
@@ -450,8 +451,8 @@ class BaseAnalysisPlugin(ABC):
 - 플러그인 코드는 실행마다 띄우는 자식 프로세스에서만 실행하고 앱 프로세스는 import하지 않는다. 자식은 `python -B -m backend.plugin_runner <job_dir>`이다. `plugins/<module>.py`를 한 번 읽어 그 SHA-256이 실행 직전에 분석기가 `trust_status()`(11장)로 구한 값과 같을 때만 그 바이트를 실행하고, `Plugin().run(ctx)`의 결과를 `<job_dir>/result.json`에 쓴다. 종료 코드는 0(결과를 씀), 2(쓸 수 없는 요청), 3(`PluginInputError`), 4(확인 뒤 플러그인 파일이 바뀜), 1(그 밖)이다. 자식 프로세스의 환경, 시간·메모리 한도, 결과 전달 방식, 종료 코드와 시간 초과를 오류 코드로 바꾸는 일, 플롯을 `{attachments}/Analysis_Plots/<노트 이름>.<플롯 이름>.png`로 옮기는 일은 `03-workers.md` 3장이 소유한다.
 - 쓸 수 있는 것은 표준 라이브러리, `numpy`, `scipy`, `matplotlib`(`Agg`), `backend.plugin_api`, 같은 `plugins/` 안의 모듈이다. `plugins/` 안의 모듈은 `.py` 원본에서만 불러온다. 그 폴더의 `.pyc`, `__pycache__`, 확장 모듈은 보이지 않고 바이트 코드도 쓰지 않는다.
 - 같은 입력 바이트와 같은 `params`에는 같은 `fields`를 돌려준다. 난수를 쓰려면 고정 시드를 쓴다. 시계와 네트워크를 쓰지 않고, `data_path` 밖을 읽지 않으며 `output_dir` 밖에 쓰지 않는다.
-- 계산할 수 없는 값은 추정하지 않는다. 그 필드를 결과에서 빼고 이유를 `quality_reasons`에 적는다. 물리적 해석을 문장으로 만들지 않고, `quality_reasons`에는 판정 조건만 적는다(예: `snr 3.1 < min_snr 5.0`).
-- `AnalysisResult.shape_errors()`는 프로파일과 파일 시스템 없이 알 수 있는 위반을 문자열 목록으로 돌려준다: `quality`가 `QUALITY_VALUES` 밖, `check`인데 이유가 없음, 빈 문자열(공백뿐인 것 포함)이거나 문자열이 아닌 이유, 숫자가 아닌 `fields` 값(불리언 포함), `MAX_PLOTS` 초과, `PLOT_NAME_PATTERN`에 맞지 않는 플롯 이름. `output_fields` 밖의 키와 플롯 파일의 위치·크기는 실행기가 확인한다. NaN과 무한대는 여기서 위반이 아니고 아래 표대로 분석기가 그 필드를 비운다.
+- 계산할 수 없는 값은 추정하지 않는다. 그 필드를 결과에서 빼고 이유를 `quality_reasons`에 적는다. 다만 입력에 그 출력이 읽는 열이 아예 없어 계산하지 않은 출력은 `quality_reasons` 대신 `not_computed`에 이름을 적는다(10장의 `trajectory_summary`). `not_computed`가 없는 결과(이 필드가 생기기 전의 플러그인)는 빈 목록과 같다. 물리적 해석을 문장으로 만들지 않고, `quality_reasons`에는 판정 조건만 적는다(예: `snr 3.1 < min_snr 5.0`).
+- `AnalysisResult.shape_errors()`는 프로파일과 파일 시스템 없이 알 수 있는 위반을 문자열 목록으로 돌려준다: `quality`가 `QUALITY_VALUES` 밖, `check`인데 이유가 없음, 빈 문자열(공백뿐인 것 포함)이거나 문자열이 아닌 이유, 숫자가 아닌 `fields` 값(불리언 포함), `MAX_PLOTS` 초과, `PLOT_NAME_PATTERN`에 맞지 않는 플롯 이름, 이름 목록이 아닌 `not_computed`(문자열 하나) 또는 빈 문자열이거나 문자열이 아닌 그 항목, `fields`에도 있는 `not_computed` 이름. `output_fields` 밖의 키(`fields`와 `not_computed` 모두)와 플롯 파일의 위치·크기는 실행기가 확인한다. NaN과 무한대는 여기서 위반이 아니고 아래 표대로 분석기가 그 필드를 비운다.
 
 분석기는 `output_fields`, 상태 필드, 품질 필드만 줄 단위로 바꾼다(D-05, D-18).
 
@@ -459,8 +460,8 @@ class BaseAnalysisPlugin(ABC):
 |---|---|
 | 정상 | 유한한 숫자인 출력 필드를 기록한다. 상태는 `done_value`, 품질은 플러그인의 값이다 |
 | 결과에 없는 출력 필드가 있거나 값이 NaN·무한대이거나 `float`로 바꿀 수 없을 만큼 큰 정수 | 그 필드는 빈 값으로 두고(다시 분석한 경우 이전 값을 지운다) 품질을 `check`로 낮추며 이유를 더한다 |
-| 플러그인이 입력에 그 출력의 열이 없어 계산하지 않는다고 알린 출력 필드(10장의 `trajectory_summary`) | 그 필드는 빈 값으로 두고(다시 분석한 경우 이전 값을 지운다) 품질은 플러그인의 값 그대로다 |
-| `shape_errors()`가 비어 있지 않음(`check`인데 이유가 없음 등), `fields`에 `output_fields` 밖의 키가 있음, 플롯 파일이 `output_dir` 바로 아래의 일반 파일(심볼릭 링크가 아닌 것)이 아니거나 PNG가 아니거나 `MAX_PLOT_BYTES`를 넘음 | 결과 전체를 버린다. 노트는 바꾸지 않고 알림을 올린다 |
+| 결과의 `not_computed`에 이름이 있는 출력 필드(플러그인이 입력에 그 출력의 열이 없어 계산하지 않았다고 알린 것, 10장의 `trajectory_summary`) | 그 필드는 빈 값으로 두고(다시 분석한 경우 이전 값을 지운다) 품질과 이유는 플러그인의 값 그대로다 |
+| `shape_errors()`가 비어 있지 않음(`check`인데 이유가 없음, `fields`와 `not_computed`에 같은 이름 등), `fields`나 `not_computed`에 `output_fields` 밖의 이름이 있음, 플롯 파일이 `output_dir` 바로 아래의 일반 파일(심볼릭 링크가 아닌 것)이 아니거나 PNG가 아니거나 `MAX_PLOT_BYTES`를 넘음 | 결과 전체를 버린다. 노트는 바꾸지 않고 알림을 올린다 |
 | `PluginInputError`, 그 밖의 예외, 시간 초과, 비정상 종료 | 노트는 바꾸지 않고 알림을 올린다. 상태는 대기 그대로다 |
 
 ### 7.2 내장 플러그인
@@ -770,3 +771,4 @@ WHERE s.type = 'stack' GROUP BY p.note_id, p.name, pv.text, pd.text ORDER BY pd.
 | 8.4 | 공통 엔티티의 `id_example`을 기본 샘플 세트 `md`의 노트 이름(`@chernyaeva2023apoe.import`, `@chernyaeva2023apoe`, `Isothermal compressibility`, `apoE2–FH 복합체 안정성`)으로 바꾸고, `id_example`도 세 프로파일에서 같아야 한다고 적음 | 기본 샘플을 실제 단백질 MD 데이터로 바꿨다(개요 D-33). 세 `profile.yaml`의 공통 엔티티는 바이트가 같다(`test_builtin_profiles_share_only_common_entities`) |
 | 10 | `computational-sim`의 이름 예시를 `md` 세트의 노트 이름(`CODE-gromacs`, `SPR-npt298-v1`, `INP-261110-01`, `SIM-261112-01`, `SAN-261115-01`)으로 바꾸고, `system`에 `force_field`, `water_model`, `ions`, `box`, `structure_path`를, `sim_input`에 `pressure_bar`, `thermostat`, `barostat`를, `sim_run`에 플러그인 출력 여덟 개(`temperature_mean`, `pressure_mean`, `density_mean`, `energy_drift`, `rmsd_mean`, `rg_mean`, `heat_capacity`, `compressibility`)를 더함. `trajectory_summary`의 `output_fields`, 열 이름 `params` 여덟 개, 평형 구간에서 계산한다는 점, 열이 없으면 빈 값이고 품질을 낮추지 않는다는 점을 적음 | NPT 단백질 MD 런(GROMACS `.edr`과 궤적)을 기록하고 요약하려면 역장·물 모델·압력 조절과 열역학·구조 요약값이 필요하다(개요 D-33, `07` 6.3). 열이 없는 `tbg` 세트의 LAMMPS CSV는 그대로 분석돼야 한다 |
 | 7.1(결과 처리 표), 7.2(`trajectory_summary` 행) | 입력에 열이 없어 계산하지 않은 출력은 빈 값으로 두고 품질을 낮추지 않는다는 행과, `trajectory_summary`의 열 이름 `params`를 더함 | 위 10장과 같은 변경 |
+| 7(`AnalysisResult`), 7.1 | 열이 없어 계산하지 않은 출력을 알리는 통로를 `AnalysisResult.not_computed`(이름 목록, 기본 빈 목록)로 정하고, `shape_errors()`가 이름 목록이 아닌 값·잘못된 항목·`fields`와 겹치는 이름을, 분석기가 `output_fields` 밖의 이름을 거부하며, 이 키가 없는 이전 결과는 빈 목록과 같다고 적음 | 분석기가 결과에 없는 출력마다 품질을 `check`로 낮춰 `tbg` 세트의 LAMMPS CSV(열역학 열 없음)가 `check`가 되던 것을 막는다. 열이 없다는 것과 값을 구하지 못했다는 것을 구분하려면 플러그인이 명시적으로 알려야 한다(`plugin_api.AnalysisResult`, `plugin_runner.result_payload`, `measurement_analyzer.parse_result`·`result_errors`·`build_patch`) |

@@ -62,6 +62,20 @@ GOOD_FIELDS: Final[dict[str, JsonValue]] = {
 }
 
 
+OBS_FIELDS: Final = ("obs_mean", "obs_std", "obs_drift", "obs_sem", "equil_time")
+THERMO_FIELDS: Final = (
+    "temperature_mean",
+    "pressure_mean",
+    "density_mean",
+    "energy_drift",
+    "rmsd_mean",
+    "rg_mean",
+    "heat_capacity",
+    "compressibility",
+)
+"""``trajectory_summary`` outputs; the tbg LAMMPS CSVs lack every thermo column."""
+
+
 CHILD_TIMEOUT_S: Final = 300.0
 """The first real child run on a new tool home builds matplotlib's font cache; a
 loaded machine can need more than the profile's 60 s for it."""
@@ -269,6 +283,27 @@ def test_builtin_profile_pending_note_is_analysed_with_plot(
     assert vault_file(app_ctx, plot).read_bytes().startswith(PNG_BYTES[:8])
 
 
+def test_tbg_sim_run_without_thermo_columns_keeps_quality_ok_and_empties_them(
+    app_ctx: AppContext, unchanged_raw_data: None, slow_child: None
+) -> None:
+    switch_profile(app_ctx, "computational-sim")
+    analyzer = MeasurementAnalyzer(app_ctx)
+
+    row = analyzer.analyze(SIM_RUN, origin=WriteOrigin.HUMAN_TRIGGERED, job_id="t1")
+
+    assert row.outcome == "written", row.log_tail
+    assert (row.quality, row.quality_reasons) == ("ok", ())
+    note = values(app_ctx, SIM_RUN)
+    assert note["quality"] == "ok"
+    assert all(isinstance(note[key], float) for key in OBS_FIELDS)
+    assert {key: note.get(key) for key in THERMO_FIELDS} == dict.fromkeys(THERMO_FIELDS)
+    text = read_note(app_ctx, SIM_RUN)
+    assert all(f"\n{key}:\n" in text for key in THERMO_FIELDS)
+    assert {key: row.fields[key] for key in THERMO_FIELDS} == dict.fromkeys(
+        THERMO_FIELDS
+    )
+
+
 def test_plugin_runs_in_child_process_not_app_process(
     app_ctx: AppContext, user_pack: Callable[[str], None], slow_child: None
 ) -> None:
@@ -350,6 +385,99 @@ def test_plugin_huge_integer_output_cleared_and_quality_check(
     assert RAMAN_01 not in [job.key for job in again]
 
 
+def test_analyze_not_computed_output_cleared_and_quality_kept(
+    app_ctx: AppContext, notifier: NotificationService
+) -> None:
+    edit_note(app_ctx, RAMAN_01, "intensity_ratio:", "intensity_ratio: 0.5")
+    result = good_result()
+    del result["fields"]["intensity_ratio"]  # type: ignore[attr-defined]
+    result["not_computed"] = ["intensity_ratio"]
+    launcher = FakeLauncher(result, plots={"quicklook.png": PNG_BYTES})
+    analyzer = MeasurementAnalyzer(app_ctx, launcher=launcher)
+
+    row = analyzer.analyze(
+        RAMAN_01,
+        origin=WriteOrigin.HUMAN_TRIGGERED,
+        waive=("overwrite",),
+        job_id="nc",
+    )
+
+    assert row.outcome == "written"
+    assert (row.quality, row.quality_reasons) == ("ok", ())
+    note = values(app_ctx, RAMAN_01)
+    assert note["intensity_ratio"] is None
+    assert note["peak_position"] == 2680.5
+    assert note["quality"] == "ok"
+    assert "intensity_ratio:\n" in read_note(app_ctx, RAMAN_01)
+
+
+def test_analyze_missing_output_not_declared_not_computed_still_lowers_quality(
+    app_ctx: AppContext, notifier: NotificationService
+) -> None:
+    result = good_result()
+    del result["fields"]["intensity_ratio"]  # type: ignore[attr-defined]
+    del result["fields"]["peak_width"]  # type: ignore[attr-defined]
+    result["not_computed"] = ["intensity_ratio"]
+    launcher = FakeLauncher(result, plots={"quicklook.png": PNG_BYTES})
+    analyzer = MeasurementAnalyzer(app_ctx, launcher=launcher)
+
+    row = analyzer.analyze(RAMAN_01, origin=WriteOrigin.AGENT, job_id="nc2")
+
+    assert row.outcome == "written"
+    assert row.quality == "check"
+    assert row.quality_reasons == ("peak_width: no finite value",)
+    note = values(app_ctx, RAMAN_01)
+    assert (note["peak_width"], note["intensity_ratio"]) == (None, None)
+    assert note["quality"] == "check"
+
+
+def test_analyze_result_without_not_computed_key_behaves_as_before(
+    app_ctx: AppContext, notifier: NotificationService
+) -> None:
+    result = good_result()
+    del result["fields"]["intensity_ratio"]  # type: ignore[attr-defined]
+    assert "not_computed" not in result
+    launcher = FakeLauncher(result, plots={"quicklook.png": PNG_BYTES})
+    analyzer = MeasurementAnalyzer(app_ctx, launcher=launcher)
+
+    row = analyzer.analyze(RAMAN_01, origin=WriteOrigin.AGENT, job_id="old")
+
+    assert row.outcome == "written"
+    assert row.quality == "check"
+    assert row.quality_reasons == ("intensity_ratio: no finite value",)
+    assert values(app_ctx, RAMAN_01)["intensity_ratio"] is None
+
+
+def test_parse_result_without_not_computed_key_gives_empty_tuple(
+    tmp_path: Path,
+) -> None:
+    (tmp_path / RESULT_FILE).write_text(json.dumps(good_result()), encoding="utf-8")
+
+    parsed = measurement_analyzer.parse_result(tmp_path)
+
+    assert parsed is not None
+    assert tuple(parsed.not_computed) == ()
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [(["a", "b"], ("a", "b")), ("a", "a"), ({"a": 1}, None), (3, None)],
+    ids=["list", "lone-string", "object", "number"],
+)
+def test_parse_result_not_computed_list_or_string_kept_else_unreadable(
+    tmp_path: Path, value: object, expected: object
+) -> None:
+    payload = {**good_result(), "not_computed": value}
+    (tmp_path / RESULT_FILE).write_text(json.dumps(payload), encoding="utf-8")
+
+    parsed = measurement_analyzer.parse_result(tmp_path)
+
+    if expected is None:
+        assert parsed is None
+    else:
+        assert parsed is not None and parsed.not_computed == expected
+
+
 @pytest.mark.parametrize(
     ("owner", "attribute"),
     [(measurement_analyzer, "build_patch"), (MeasurementAnalyzer, "_write_plots")],
@@ -407,8 +535,34 @@ def test_plugin_extra_field_discards_whole_result(
         (good_result(), {}),
         (good_result(), {"quicklook.png": b"GIF89a not a png"}),
         ({**good_result(), "plots": {"quicklook": "../escape.png"}}, {}),
+        (
+            {**good_result(), "not_computed": ["bogus"]},
+            {"quicklook.png": PNG_BYTES},
+        ),
+        (
+            {**good_result(), "not_computed": ["peak_width"]},
+            {"quicklook.png": PNG_BYTES},
+        ),
+        (
+            {**good_result(), "not_computed": "peak_width"},
+            {"quicklook.png": PNG_BYTES},
+        ),
+        (
+            {**good_result(), "not_computed": [{"name": "peak_width"}]},
+            {"quicklook.png": PNG_BYTES},
+        ),
     ],
-    ids=["text-field", "bad-quality", "missing-plot", "not-png", "plot-outside"],
+    ids=[
+        "text-field",
+        "bad-quality",
+        "missing-plot",
+        "not-png",
+        "plot-outside",
+        "not-computed-outside-outputs",
+        "not-computed-also-returned",
+        "not-computed-lone-string",
+        "not-computed-object-entry",
+    ],
 )
 def test_result_outside_the_contract_is_rejected_and_note_unchanged(
     app_ctx: AppContext,

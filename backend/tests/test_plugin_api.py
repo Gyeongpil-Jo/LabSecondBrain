@@ -148,3 +148,38 @@ def test_result_invalid_shape_is_constructible_without_raising() -> None:
     # "rejected" rather than "failed" (01 7.1, 03 3).
     result = AnalysisResult(fields={}, quality="check", quality_reasons=())
     assert result.shape_errors() != ()
+
+
+def test_result_without_not_computed_defaults_to_empty_and_is_not_flagged() -> None:
+    result = AnalysisResult(fields={"snr": 1.0}, quality="ok")
+    assert tuple(result.not_computed) == ()
+    assert result.shape_errors() == ()
+
+
+def test_result_not_computed_names_outside_fields_are_not_flagged() -> None:
+    result = AnalysisResult(
+        fields={"obs_mean": 1.0}, quality="ok", not_computed=("pressure_mean",)
+    )
+    assert result.shape_errors() == ()
+
+
+def test_result_not_computed_field_also_returned_is_flagged() -> None:
+    result = AnalysisResult(
+        fields={"pressure_mean": 1.0}, quality="ok", not_computed=("pressure_mean",)
+    )
+    assert any("pressure_mean" in error for error in result.shape_errors())
+
+
+def test_result_not_computed_entry_not_a_name_is_flagged() -> None:
+    result = AnalysisResult(
+        fields={},
+        quality="ok",
+        not_computed=("", 3),  # type: ignore[arg-type]
+    )
+    errors = result.shape_errors()
+    assert sum("not_computed entry" in error for error in errors) == 2
+
+
+def test_result_not_computed_lone_string_is_flagged() -> None:
+    result = AnalysisResult(fields={}, quality="ok", not_computed="pressure_mean")
+    assert any("sequence" in error for error in result.shape_errors())

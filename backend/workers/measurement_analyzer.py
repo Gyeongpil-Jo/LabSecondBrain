@@ -92,6 +92,7 @@ from backend.plugin_runner import (
     EXIT_PLUGIN_CHANGED,
     LOG_FILE,
     LOG_TAIL_CHARS,
+    NOT_COMPUTED_KEY,
     OUTPUT_DIRNAME,
     REQUEST_FILE,
     RESULT_FILE,
@@ -496,11 +497,17 @@ def parse_result(job_dir: Path) -> AnalysisResult | None:
         return None
     if not isinstance(reasons, list):
         return None
+    not_computed = data.get(NOT_COMPUTED_KEY, [])
+    if isinstance(not_computed, list):
+        not_computed = tuple(not_computed)
+    elif not isinstance(not_computed, str):  # a lone string is left to shape_errors
+        return None
     return AnalysisResult(
         fields=fields,
         plots=plots,
         quality=data.get("quality"),  # type: ignore[arg-type]
         quality_reasons=tuple(reasons),
+        not_computed=not_computed,
     )
 
 
@@ -511,7 +518,11 @@ def _is_number(value: object) -> bool:
 def result_errors(
     result: AnalysisResult, plugin: AnalysisPluginDef, output_dir: Path
 ) -> list[str]:
-    """01 7.1: shape, keys outside ``output_fields`` and the plot files."""
+    """01 7.1: shape, keys outside ``output_fields`` and the plot files.
+
+    ``not_computed`` names must be output fields too; a lone string there and
+    entries that are not strings are already shape errors and are not looked up.
+    """
     errors = list(result.shape_errors())
     allowed = set(plugin.output_fields)
     errors.extend(
@@ -519,6 +530,12 @@ def result_errors(
         for key in result.fields
         if key not in allowed
     )
+    if not isinstance(result.not_computed, str):
+        errors.extend(
+            f"not_computed {name!r} is not an output field"
+            for name in result.not_computed
+            if isinstance(name, str) and name not in allowed
+        )
     errors.extend(
         f"plot {name!r}: {problem}"
         for name, file in result.plots.items()
@@ -560,9 +577,15 @@ def finite_number(value: object) -> bool:
 def build_patch(
     analysis: AnalysisDef, plugin: AnalysisPluginDef, result: AnalysisResult
 ) -> tuple[dict[str, PatchValue], str, tuple[str, ...]]:
-    """03 3.3's patch table: the outputs, the state and the quality."""
+    """03 3.3's patch table: the outputs, the state and the quality.
+
+    An output the plugin reports as not computed (its input column is absent)
+    is written empty and leaves the quality alone; any other output without a
+    finite value is written empty and lowers the quality to ``check``.
+    """
     quality = str(result.quality)
     reasons = [str(reason) for reason in result.quality_reasons]
+    not_computed = set(result.not_computed)
     patch: dict[str, PatchValue] = {}
     for key in plugin.output_fields:
         value = result.fields.get(key)
@@ -570,6 +593,8 @@ def build_patch(
             patch[key] = value  # type: ignore[assignment]
             continue
         patch[key] = None
+        if key in not_computed:
+            continue
         quality = QUALITY_CHECK
         reasons.append(f"{key}: no finite value")
     patch[analysis.state_field] = analysis.done_value

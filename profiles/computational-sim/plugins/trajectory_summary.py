@@ -22,8 +22,9 @@ selected by time (frames at or after its first time): ``temperature_mean``,
 ``heat_capacity`` (NPT Cp = var(H) / (R T^2) in kJ/mol/K) and ``compressibility``
 (kappa_T = var(V) / (kB T <V>) in 1/bar, V in nm^3). Their columns are the
 ``*_column`` params. An output whose column is absent from the CSV is not
-computed and left out of the fields; it never changes the quality, which stays
-decided by the observable alone (01 7.2).
+computed: it is left out of the fields and named in the result's
+``not_computed``, so the analyzer writes it empty without lowering the quality,
+which stays decided by the observable alone (01 7.1, 7.2, 03 3.4).
 
 The plugin is deterministic: no clock, no randomness, no global plotting state.
 """
@@ -539,4 +540,5 @@ class Plugin(BaseAnalysisPlugin):
             plots={PLOT_NAME: PLOT_FILE},
             quality="check" if reasons else "ok",
             quality_reasons=reasons,
+            not_computed=thermo.absent,
         )
