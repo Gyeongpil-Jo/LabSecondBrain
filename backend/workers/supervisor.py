@@ -14,7 +14,10 @@ Workers are not processes. The supervisor owns:
   ``paused`` and queued jobs wait.
 - **suspension** (03 1.2): a job refused with ``writes_suspended`` or a failed
   snapshot ends ``suspended``; periodic jobs are then not queued until
-  ``writes_healthy()`` holds again at a tick.
+  ``writes_healthy()`` holds again at a tick, which also calls
+  ``on_writes_recovered`` (the installed app closes ``writes_suspended``).
+- **profile changes** (03 1.3): ticks restart at 0 and every worker with an
+  ``on_profile_changed(profile_id)`` method is told.
 - **shutdown** (03 1.3): no new jobs, ticks stop, the queue is dropped, the
   running job gets ``grace_s``; after that the child process groups its
   thread started are ended and the job is abandoned.
@@ -91,6 +94,8 @@ GUARDRAIL_MESSAGE: Final = "A guardrail refused the write."
 READY_VAULT: Final = "initialized"
 READY_INDEX: Final = "ready"
 HEALTHY: Final = "ok"
+PROFILE_HOOK: Final = "on_profile_changed"
+"""The optional worker method the supervisor calls after a profile change."""
 JOB_THREAD_NAME: Final = "worker-jobs"
 TICK_TASK_NAME: Final = "worker-ticks"
 
@@ -207,6 +212,10 @@ def _always() -> bool:
     return True
 
 
+def _nothing() -> None:
+    return None
+
+
 def _outcome_of_error(error: Exception) -> JobOutcome:
     """The end state of a run that raised ``error`` (03 1.2)."""
     if isinstance(error, SnapshotFailedError):
@@ -237,12 +246,14 @@ class WorkerSupervisor:
         *,
         can_run: Condition = _always,
         writes_healthy: Condition = _always,
+        on_writes_recovered: Callable[[], None] = _nothing,
         tick_interval_s: float = TICK_INTERVAL_S,
         recheck_interval_s: float = RECHECK_INTERVAL_S,
     ) -> None:
         self.jobs = jobs
         self._can_run = can_run
         self._writes_healthy = writes_healthy
+        self._on_writes_recovered = on_writes_recovered
         self._tick_interval_s = tick_interval_s
         self._recheck_interval_s = recheck_interval_s
         self._cond = threading.Condition()
@@ -506,11 +517,21 @@ class WorkerSupervisor:
     def _writes_recovered(self) -> bool:
         with self._cond:
             blocked = self._writes_blocked
-        if blocked and not self.writes_healthy():
+        if not blocked:
+            return True
+        if not self.writes_healthy():
             return False
         with self._cond:
             self._writes_blocked = False
+        self._announce_recovery()
         return True
+
+    def _announce_recovery(self) -> None:
+        """Let the suspension's notification close (02 7.5); never stops a tick."""
+        try:
+            self._on_writes_recovered()
+        except Exception:
+            logger.exception("handling the recovery of vault writes failed")
 
     def _tick_order(self) -> list[_WorkerRecord]:
         with self._cond:
@@ -551,16 +572,32 @@ class WorkerSupervisor:
         self._wake_tick_loop()
 
     def on_profile_changed(self, profile_id: str | None = None) -> None:
-        """03 1.3: drop queued periodic jobs, rerun the first tick when ready.
+        """03 1.3: drop queued periodic jobs, tell the workers, rerun tick 0.
 
-        The running job finishes with the profile snapshot it started with.
+        Every registered worker that has ``on_profile_changed(profile_id)``
+        gets it (the analyzer forgets its failures there). The running job
+        finishes with the profile snapshot it started with.
         """
         logger.info("active profile changed to %s; ticks restart", profile_id)
         with self._cond:
             self._drop_queued((PRIORITY_PERIODIC,))
             self._restart_ticks = True
             self._tick_requested = True
+            workers = [record.worker for record in self._workers.values()]
+        for worker in workers:
+            self._tell_profile_changed(worker, profile_id)
         self._wake_tick_loop()
+
+    @staticmethod
+    def _tell_profile_changed(worker: Worker, profile_id: str | None) -> None:
+        """A worker's own hook; one that raises is logged and does not stop others."""
+        hook = getattr(worker, PROFILE_HOOK, None)
+        if not callable(hook):
+            return
+        try:
+            hook(profile_id)
+        except Exception:
+            logger.exception("worker %s did not follow the profile change", worker.name)
 
     def _wake_tick_loop(self) -> None:
         loop, wake = self._loop, self._wake
@@ -654,16 +691,25 @@ def vault_writes_healthy(ctx: AppContext) -> bool:
     )
 
 
+def resolve_recovered_suspension(ctx: AppContext) -> None:
+    """Close ``writes_suspended`` once the writer takes agent writes (02 7.5)."""
+    writer = ctx.writer
+    if writer is not None:
+        writer.resolve_suspension_if_recovered()
+
+
 def install(ctx: AppContext) -> None:
     """Register ``JobService`` (``JOBS``) and the supervisor (``WORKERS``).
 
-    The supervisor follows ``ctx.apply_profile_change()`` (03 1.3).
+    The supervisor follows ``ctx.apply_profile_change()`` (03 1.3) and closes
+    ``writes_suspended`` at the tick that sees writes healthy again (03 1.2).
     """
     jobs = ensure_jobs(ctx)
     supervisor = WorkerSupervisor(
         jobs,
         can_run=lambda: workers_can_run(ctx),
         writes_healthy=lambda: vault_writes_healthy(ctx),
+        on_writes_recovered=lambda: resolve_recovered_suspension(ctx),
     )
     ctx.services.register(WORKERS, supervisor, lifecycle=True)
 

@@ -276,7 +276,11 @@ class BatchClosedError(RuntimeError):
 
 @runtime_checkable
 class Notifier(Protocol):
-    """``NotificationService.notify`` (03 8.1), the only call the writer makes."""
+    """``NotificationService.notify`` and ``resolve`` (03 8.1).
+
+    The writer raises its notifications with ``notify`` and closes them with
+    ``resolve`` once their cause is gone (02 7.5).
+    """
 
     def notify(
         self,
@@ -286,6 +290,8 @@ class Notifier(Protocol):
         *,
         path: str | None = None,
     ) -> object: ...
+
+    def resolve(self, type: str, path: str | None) -> int: ...
 
 
 # --- small helpers -----------------------------------------------------------------
@@ -545,6 +551,8 @@ class VaultWriter:
             reason = self._suspension_reason(origin)
             if reason is not None:
                 self.notify(NOTIFY_WRITES_SUSPENDED, {"reason": reason}, reason)
+            elif not human:  # a human batch does not look at Git, audit or policy
+                self.resolve(NOTIFY_WRITES_SUSPENDED)
             batch = WriteBatch(
                 self, origin, origin_detail, clean_action(action), reason
             )
@@ -570,6 +578,17 @@ class VaultWriter:
         except GitError as error:
             return f"git_{error.code}"
         return None if git_state == "ok" else f"git_{git_state}"
+
+    def resolve_suspension_if_recovered(self) -> bool:
+        """Close ``writes_suspended`` when an agent batch would be allowed now.
+
+        For callers that notice recovery without opening a batch (the
+        supervisor's tick, 03 1.2). ``True`` when writes are no longer suspended.
+        """
+        recovered = self._suspension_reason(WriteOrigin.AGENT) is None
+        if recovered:
+            self.resolve(NOTIFY_WRITES_SUSPENDED)
+        return recovered
 
     def _finish(self, batch: WriteBatch) -> None:
         """End of batch: the human idle timer or the ``[agent]`` commit (7.3)."""
@@ -620,6 +639,8 @@ class VaultWriter:
                 NOTIFY_BATCH_COMMIT_FAILED, {"reason": error.reason}, error.reason
             )
             return
+        if result.commit is not None:
+            self.resolve(NOTIFY_BATCH_COMMIT_FAILED)
         self.record(
             batch.entry(
                 "batch_committed",
@@ -729,6 +750,15 @@ class VaultWriter:
             self._notifier.notify(kind, params, fingerprint, path=path)
         except Exception:  # a notification never fails a write
             logger.exception("notification %s failed", kind)
+
+    def resolve(self, kind: str, path: str | None = None) -> None:
+        """Close the open ``kind`` notifications: their cause is gone (02 7.5)."""
+        if self._notifier is None:
+            return
+        try:
+            self._notifier.resolve(kind, path)
+        except Exception:  # closing a notification never fails a write
+            logger.exception("resolving notification %s failed", kind)
 
 
 # --- one batch ------------------------------------------------------------------------
@@ -969,7 +999,7 @@ class WriteBatch:
     ) -> RollbackResult:
         writer = self._writer
         try:
-            return writer.git.rollback(
+            result = writer.git.rollback(
                 batch_id, rollback_batch_id=self.id, restorable=frozenset(authorized)
             )
         except SnapshotFailedError as error:
@@ -985,6 +1015,10 @@ class WriteBatch:
                 NOTIFY_BATCH_COMMIT_FAILED, {"reason": error.reason}, error.reason
             )
             raise
+        writer.resolve(NOTIFY_SNAPSHOT_FAILED)  # the rollback took its snapshot
+        if result.commit is not None:
+            writer.resolve(NOTIFY_BATCH_COMMIT_FAILED)
+        return result
 
     def _record_restore(self, path: str, decision: PolicyDecision | None) -> None:
         rel = _nfc(path)
@@ -1234,6 +1268,7 @@ class WriteBatch:
         except SnapshotFailedError as error:
             self._report_snapshot_failure(error)
             raise
+        self._writer.resolve(NOTIFY_SNAPSHOT_FAILED)
         self._snapshot_taken = True
         self.snapshot_sha = info.sha if info is not None else None
         return True
