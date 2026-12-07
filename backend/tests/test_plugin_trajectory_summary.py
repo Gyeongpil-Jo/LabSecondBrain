@@ -848,3 +848,233 @@ def test_missing_thermo_columns_are_named_not_computed_and_not_in_fields(
     assert set(result.not_computed) == {"pressure_mean", "compressibility", "rg_mean"}
     assert not set(result.not_computed) & set(result.fields)
     assert result.quality == "ok", result.quality_reasons
+
+
+# --- observable candidates for an empty note observable (01 7.2, 10) ------------------
+
+CANDIDATE_PARAMS: Mapping[str, JsonValue] = {
+    **DEFAULT_PARAMS,
+    "observable": ["energy", "potential_kJmol"],
+}
+
+
+def test_read_settings_single_string_observable_is_one_candidate(
+    module: ModuleType,
+) -> None:
+    assert module.read_settings(DEFAULT_PARAMS).observables == ("energy",)
+
+
+def test_read_settings_observable_list_keeps_order_and_drops_repeats(
+    module: ModuleType,
+) -> None:
+    params = {**DEFAULT_PARAMS, "observable": [" potential_kJmol", "energy", "energy"]}
+
+    assert module.read_settings(params).observables == ("potential_kJmol", "energy")
+
+
+@pytest.mark.parametrize("value", [[], [""], ["energy", 3], " ", None])
+def test_read_settings_bad_observable_param_raises_value_error(
+    module: ModuleType, value: JsonValue
+) -> None:
+    with pytest.raises(ValueError, match="observable"):
+        module.read_settings({**DEFAULT_PARAMS, "observable": value})
+
+
+def test_choose_observable_empty_note_takes_first_candidate_in_header(
+    module: ModuleType,
+) -> None:
+    settings = module.read_settings(CANDIDATE_PARAMS)
+    header = ["time", "potential_kJmol", "energy"]
+
+    assert module.choose_observable({"observable": ""}, settings, header) == "energy"
+    assert (
+        module.choose_observable({}, settings, ["time", "potential_kJmol"])
+        == "potential_kJmol"
+    )
+
+
+def test_choose_observable_note_value_wins_over_candidates(module: ModuleType) -> None:
+    settings = module.read_settings(CANDIDATE_PARAMS)
+
+    chosen = module.choose_observable({"observable": " rg_nm "}, settings, ["time"])
+
+    assert chosen == "rg_nm"
+
+
+def test_choose_observable_without_candidate_in_header_names_every_candidate(
+    module: ModuleType,
+) -> None:
+    settings = module.read_settings(CANDIDATE_PARAMS)
+
+    with pytest.raises(PluginInputError) as error:
+        module.choose_observable({"observable": "⟦?⟧"}, settings, ["time", "rg_nm"])
+
+    assert "'energy' or 'potential_kJmol'" in str(error.value)
+
+
+def test_empty_note_observable_on_npt_csv_summarises_potential_column(
+    plugin: BaseAnalysisPlugin, tmp_path: Path
+) -> None:
+    csv = _write_columns(tmp_path / "npt.csv", _npt_columns())
+    ctx = _context(tmp_path, csv, params=CANDIDATE_PARAMS, properties={"kind": "md"})
+
+    result = plugin.run(ctx)
+
+    assert result.quality == "ok", result.quality_reasons
+    assert result.fields["obs_mean"] == pytest.approx(-2.0e6)
+
+
+def test_empty_note_observable_prefers_earlier_candidate_when_both_present(
+    plugin: BaseAnalysisPlugin, tmp_path: Path
+) -> None:
+    time, energy = _series()
+    # the second column is potential_kJmol, the constant third column is energy
+    csv = _write_csv(
+        tmp_path / "both.csv", time, energy, header="time,potential_kJmol,energy"
+    )
+    ctx = _context(
+        tmp_path, csv, params=CANDIDATE_PARAMS, properties={"observable": ""}
+    )
+
+    result = plugin.run(ctx)
+
+    assert result.fields["obs_mean"] == pytest.approx(300.0)
+
+
+def test_empty_note_observable_without_candidate_column_raises_plugin_input_error(
+    plugin: BaseAnalysisPlugin, tmp_path: Path
+) -> None:
+    csv = _write_csv(
+        tmp_path / "none.csv", *_series(), header="time,pressure,temperature"
+    )
+    ctx = _context(tmp_path, csv, params=CANDIDATE_PARAMS, properties={})
+
+    with pytest.raises(PluginInputError, match="'energy' or 'potential_kJmol'"):
+        plugin.run(ctx)
+
+
+def test_profile_observable_param_lists_energy_then_potential() -> None:
+    params = _profile_plugin_spec()["params"]
+    assert isinstance(params, dict)
+
+    assert params["observable"] == ["energy", "potential_kJmol"]
+
+
+@pytest.mark.parametrize("run", MD_RUNS)
+def test_md_sample_run_with_empty_observable_equals_explicit_potential(
+    plugin: BaseAnalysisPlugin, tmp_path: Path, run: str
+) -> None:
+    explicit = _run_with_profile(plugin, tmp_path, MD_RAW / run, "potential_kJmol")
+    empty = _run_with_profile(plugin, tmp_path, MD_RAW / run, "")
+
+    assert empty == explicit
+
+
+@pytest.mark.parametrize("note", sorted(TBG_OBS_FIELDS))
+def test_tbg_seed_csv_with_empty_observable_keeps_obs_values(
+    plugin: BaseAnalysisPlugin, tmp_path: Path, note: str
+) -> None:
+    result = _run_with_profile(plugin, tmp_path, TBG_SIM_RAW / f"{note}.csv", "")
+
+    assert result.quality_reasons == ()
+    assert dict(result.fields) == TBG_OBS_FIELDS[note]
+
+
+# --- bad rows in the thermo columns (03 3.4) ------------------------------------------
+
+
+def _spoil_cells(path: Path, column: str, rows: range) -> Path:
+    """Replace ``column`` in the given data rows (0-based) with text."""
+    lines = path.read_text(encoding="utf-8").splitlines()
+    index = lines[0].split(",").index(column)
+    for row in rows:
+        cells = lines[row + 1].split(",")
+        cells[index] = "n/a"
+        lines[row + 1] = ",".join(cells)
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return path
+
+
+def test_thermo_column_bad_rows_over_fraction_returns_check_with_column_reason(
+    plugin: BaseAnalysisPlugin, tmp_path: Path
+) -> None:
+    csv = _write_columns(tmp_path / "npt.csv", _npt_columns())
+    _spoil_cells(csv, "pressure_bar", range(100, 110))  # 10 of 400 rows
+
+    result = plugin.run(_npt_context(tmp_path, csv))
+
+    assert result.quality == "check"
+    assert result.quality_reasons == ("pressure_bar: 2.5% bad rows",)
+    assert set(result.fields) == OUTPUT_FIELDS | THERMO_FIELDS
+    assert result.shape_errors() == ()
+
+
+def test_thermo_column_bad_rows_under_fraction_keep_quality_ok(
+    plugin: BaseAnalysisPlugin, tmp_path: Path
+) -> None:
+    csv = _write_columns(tmp_path / "npt.csv", _npt_columns())
+    _spoil_cells(csv, "rg_nm", range(200, 204))  # 4 of 400 rows = 1%
+
+    result = plugin.run(_npt_context(tmp_path, csv))
+
+    assert result.quality == "ok", result.quality_reasons
+    assert result.fields["rg_mean"] == pytest.approx(2.7)
+
+
+def test_thermo_column_bad_rows_before_production_do_not_lower_quality(
+    plugin: BaseAnalysisPlugin, tmp_path: Path
+) -> None:
+    columns = _npt_columns()
+    columns["potential_kJmol"] = (
+        np.concatenate(
+            (np.linspace(-1.9e6, -2.0e6, 100), np.full(NPT_FRAMES - 100, -2.0e6))
+        )
+        + 0.5 * ALTERNATING
+    )
+    spoiled = range(20)
+    csv = _spoil_cells(
+        _write_columns(tmp_path / "relax.csv", columns), "volume_nm3", spoiled
+    )
+
+    result = plugin.run(_npt_context(tmp_path, csv))
+
+    assert result.fields["equil_time"] > float(columns["time"][spoiled[-1]])
+    assert result.quality == "ok", result.quality_reasons
+    assert "compressibility" in result.fields
+
+
+def test_bad_row_fraction_counts_window_rows_without_a_number(
+    module: ModuleType,
+) -> None:
+    rows = [["0", "1"], ["1", "x"], ["2"], ["3", "nan"], ["4", "5"], ["y", "x"]]
+    table = module.Table(["time", "rg_nm"], rows)
+
+    assert module.bad_row_fraction(table, "time", "rg_nm", 1.0) == pytest.approx(3 / 4)
+    assert module.bad_row_fraction(table, "time", "rg_nm", 0.0) == pytest.approx(3 / 5)
+
+
+def test_bad_row_fraction_of_absent_column_or_empty_window_is_none(
+    module: ModuleType,
+) -> None:
+    table = module.Table(["time", "rg_nm"], [["0", "1"]])
+
+    assert module.bad_row_fraction(table, "time", "pressure_bar", 0.0) is None
+    assert module.bad_row_fraction(table, "time", "rg_nm", 5.0) is None
+
+
+def test_bad_row_reasons_name_each_present_column_once(module: ModuleType) -> None:
+    params = {**DEFAULT_PARAMS, "density_column": "pressure_bar"}
+    settings = module.read_settings(params)
+    rows = [["0", "x", "1"], ["1", "2", "1"]]
+    table = module.Table(["time", "pressure_bar", "rg_nm"], rows)
+
+    reasons = module.bad_row_reasons(table, settings, 0.0)
+
+    assert reasons == ("pressure_bar: 50.0% bad rows",)
+
+
+def test_missing_thermo_columns_add_no_bad_row_reason(module: ModuleType) -> None:
+    settings = module.read_settings(DEFAULT_PARAMS)
+    table = module.Table(["time", "energy"], [["0", "x"]])
+
+    assert module.bad_row_reasons(table, settings, 0.0) == ()

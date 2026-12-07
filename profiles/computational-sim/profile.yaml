@@ -271,7 +271,8 @@ analysis_plugins:
                     heat_capacity, compressibility]
     params:
       time_column: time
-      observable: energy
+      # an empty note observable uses the first of these the CSV has (01 7.2, 10)
+      observable: [energy, potential_kJmol]
       min_frames: 100
       equil_tol: 0.25
       max_discard: 0.5

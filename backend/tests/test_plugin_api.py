@@ -183,3 +183,26 @@ def test_result_not_computed_entry_not_a_name_is_flagged() -> None:
 def test_result_not_computed_lone_string_is_flagged() -> None:
     result = AnalysisResult(fields={}, quality="ok", not_computed="pressure_mean")
     assert any("sequence" in error for error in result.shape_errors())
+
+
+@pytest.mark.parametrize("not_computed", [None, 5])
+def test_result_not_computed_not_iterable_is_flagged_without_raising(
+    not_computed: object,
+) -> None:
+    result = AnalysisResult(
+        fields={},
+        quality="ok",
+        not_computed=not_computed,  # type: ignore[arg-type]
+    )
+    assert any("sequence" in error for error in result.shape_errors())
+
+
+def test_result_not_computed_generator_is_read_once_for_both_checks() -> None:
+    result = AnalysisResult(
+        fields={"pressure_mean": 1.0},
+        quality="ok",
+        not_computed=(name for name in ("pressure_mean", "")),  # type: ignore[arg-type]
+    )
+    errors = result.shape_errors()
+    assert any("both returned" in error for error in errors)
+    assert any("not_computed entry" in error for error in errors)

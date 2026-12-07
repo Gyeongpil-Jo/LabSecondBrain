@@ -250,11 +250,13 @@ def commit(self, job_id: str, *, skip_invalid: bool = False) -> BatchCommitResul
 | `heat_capacity` | `enthalpy_kJmol`, `temperature_K` | C_p = var(H) / (R · T̄²), R = 0.0083144626 kJ/(mol·K) | kJ/(mol·K) |
 | `compressibility` | `volume_nm3`, `temperature_K` | κ_T = var(V) / (k_B · T̄ · ⟨V⟩) × 10⁻²², k_B = 1.380649 × 10⁻²³ J/K | 1/bar |
 
+- **관측량**: 평형 구간을 정하는 관측량 열은 노트의 `observable`이고, 비어 있으면 `params.observable`의 후보(`[energy, potential_kJmol]`) 가운데 CSV 헤더에 있는 첫 열이다. 후보가 하나도 없으면 후보 이름을 모두 적은 입력 오류로 실행이 실패한다(`01` 7.2, 10장).
 - **열용량**: NPT 앙상블의 엔탈피 요동식이다. H는 계 전체의 엔탈피(kJ/mol, 계 1몰당)이므로 C_p도 계 전체의 값이다. T̄는 같은 구간의 평균 온도다.
 - **등온 압축률**: NPT 앙상블의 부피 요동식이다. V는 nm³이고 var(V)/⟨V⟩(nm³ = 10⁻²⁷ m³)를 k_B·T̄(J)로 나누면 1/Pa이 되며, 1/bar = 10⁵ × (1/Pa)이라 두 환산을 합쳐 10⁻²²을 곱한다. 상온의 물은 약 4.5 × 10⁻⁵ /bar다.
 - **에너지 드리프트**: 시간 열(`time_column`)을 ps로 보고 기울기(kJ/mol/ps)에 1000을 곱해 ns당으로 적는다.
 - **열이 없을 때**: 읽는 열이 CSV에 없는 출력은 계산하지 않는다. 플러그인은 그 필드를 결과에서 빼고 이름을 `AnalysisResult.not_computed`에 적어 분석기에 알리며(`result.json`의 `not_computed`), 분석기는 그 필드를 빈 값으로 두되 품질을 낮추지 않는다(3.3의 표, `01` 7.1). C_p와 κ_T는 온도 열도 있어야 한다. 그래서 이 열들이 없는 `tbg` 세트의 LAMMPS CSV(`sample_raw_data/sim/`)는 `obs_*`만 채우고 품질은 이 변경 전과 같다. 열은 있는데 유한한 값을 구하지 못하면 3.3의 표대로 빈 값이고 품질은 `check`다.
-- 새 출력은 품질 판정을 바꾸지 않는다. `quality: check`의 조건은 `01` 7.2 표의 `obs_*` 조건 그대로다.
+- **나쁜 행**: 열이 있는 출력은 그 열이 유한한 숫자인 행만으로 계산한다. 평형 구간 안(시간이 평형 시점 이상인 행)에서 읽는 열이 숫자가 아닌 행의 비율이 `max_bad_row_fraction`을 넘으면, 그 열마다 이유 `<열>: <비율> bad rows`(예: `pressure_bar: 2.5% bad rows`)를 더하고 품질은 `check`다. 출력 값은 그대로 남은 행으로 계산해 기록한다. 시간이 숫자가 아닌 행은 구간에 넣지 않는다(관측량 열의 나쁜 행으로 이미 세어진다). 열이 없는 출력은 위처럼 이 판정에서도 빠진다.
+- 이 밖에 새 출력은 품질 판정을 바꾸지 않는다. 나머지 `quality: check`의 조건은 `01` 7.2 표의 `obs_*` 조건 그대로다.
 
 ## 4. PPT 수집기
 
@@ -812,3 +814,5 @@ class NotificationService:                               # backend/core/notifica
 | 1.1(역할 폴더 규칙) | 워커별 규칙을 한곳에 적음: 지식 연결기와 웹 클리퍼는 대체하고 실패 코드가 다르다(`role_folder_missing`, `param_invalid`), 수집기와 점검기는 활성 프로파일만 쓰고 `role_folder_missing` | `knowledge_store.role_folder()`, `web_clipper._inbox_folder()`, `ppt_watcher._ImportRun._folder()`, `vault_auditor`의 `NO_FOLDER_CODE`; `01` 12장과 같은 표현 |
 | 3.3(패치 표), 3.4 | 입력에 열이 없어 계산하지 않은 출력은 빈 값이고 품질을 바꾸지 않는다는 행을 더하고, `trajectory_summary`의 열역학·구조 출력 여덟 개(`temperature_mean`, `pressure_mean`, `density_mean`, `energy_drift`, `rmsd_mean`, `rg_mean`, `heat_capacity`, `compressibility`)의 식, 단위, 계산 구간, 열이 없을 때의 처리를 적은 3.4를 새로 넣음 | 기본 샘플을 실제 단백질 NPT MD 데이터로 바꾸면서(개요 D-33, `07` 6.3) 런 요약에 열역학·구조 값이 필요해졌다. 이 열이 없는 `tbg` 세트의 LAMMPS CSV는 품질이 바뀌지 않아야 한다(`01` 10장) |
 | 3.3(3, 5, 패치 표, 테스트), 3.4(열이 없을 때) | 열이 없어 계산하지 않은 출력을 알리는 통로를 `result.json`의 `not_computed`(`AnalysisResult.not_computed`)로 적고, 이 키가 없는 결과는 빈 목록, 목록도 문자열도 아니면 읽을 수 없는 결과, `output_fields` 밖의 이름이면 결과 전체를 버린다고 적음. 패치 표의 두 행을 `not_computed`에 있는지로 나누고 테스트 이름을 더함 | 이름을 정한 통로 없이는 분석기가 결과에 없는 출력마다 품질을 `check`로 낮춰 `tbg` 세트의 SIM 런(열역학 열 없음)이 `check`가 됐다(`plugin_runner.result_payload`, `measurement_analyzer.parse_result`·`result_errors`·`build_patch`, `01` 7.1) |
+| 3.4(나쁜 행) | 열이 있는 열역학·구조 열에서 평형 구간 안의 숫자가 아닌 행 비율이 `max_bad_row_fraction`을 넘으면 이유 `<열>: <비율> bad rows`를 더하고 품질을 `check`로 한다. 값은 남은 행으로 계산하고, 열이 없는 출력은 품질을 낮추지 않는다. "새 출력은 품질 판정을 바꾸지 않는다"를 이 예외를 뺀 나머지로 좁힘 | 이 열의 나쁜 행이 아무 표시 없이 버려졌다(`max_bad_row_fraction`은 관측량 열만 셌다). `trajectory_summary.bad_row_fraction`·`bad_row_reasons`. `tbg`와 `md` 샘플 CSV에는 나쁜 행이 없어 시드 결과가 같다 |
+| 3.4(관측량) | 관측량 열이 노트의 `observable`, 비어 있으면 `params.observable` 후보 중 헤더에 있는 첫 열이라고 적음 | 관측량을 비운 `md` 런이 `energy`를 찾다가 실패했다. 프로파일 값을 후보 목록 `[energy, potential_kJmol]`로 바꿨다(`01` 7.2, 10장, `trajectory_summary.choose_observable`) |

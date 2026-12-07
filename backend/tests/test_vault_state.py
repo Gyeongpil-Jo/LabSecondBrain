@@ -107,6 +107,7 @@ def make_state(
     *,
     seed: bool = True,
     sample: Path | None = SAMPLE_VAULT,
+    foreign_profiles: tuple[str, ...] = (),
     initial_profile: str | None = DEFAULT_PROFILE,
 ) -> VaultState:
     git = GitSnapshotManager(vault, state)
@@ -115,6 +116,7 @@ def make_state(
         state,
         git=git,
         sample_vault_path=sample,
+        seed_foreign_profiles=foreign_profiles,
         seed_sample_vault=seed,
         initial_profile=initial_profile,
         generated_attachment_folders=[PLOT_FOLDER],
@@ -224,6 +226,80 @@ def test_seeding_with_missing_sample_reports_unavailable_and_writes_nothing(
     assert status.vault == "unavailable"
     assert status.reason == "seed_source_missing"
     assert list(vault_dir.iterdir()) == []
+
+
+def test_seeding_under_foreign_profile_reports_seed_profile_mismatch_and_writes_nothing(
+    vault_dir: Path, state_dir: Path, started_states: list[VaultState]
+) -> None:
+    state = make_state(vault_dir, state_dir, foreign_profiles=(DEFAULT_PROFILE,))
+    start(started_states, state)
+
+    status = state.status()
+    assert (status.vault, status.reason) == ("unavailable", "seed_profile_mismatch")
+    assert list(vault_dir.iterdir()) == []
+
+
+def test_seeding_under_profile_not_foreign_seeds_the_vault(
+    vault_dir: Path, state_dir: Path, started_states: list[VaultState]
+) -> None:
+    state = make_state(vault_dir, state_dir, foreign_profiles=(OTHER_PROFILE,))
+    start(started_states, state)
+
+    assert state.status().vault == "initialized"
+    assert read_vault_config(vault_dir).bootstrap == "seeded"
+
+
+def test_seeding_disabled_ignores_seed_profile_mismatch(
+    vault_dir: Path, state_dir: Path, started_states: list[VaultState]
+) -> None:
+    state = make_state(
+        vault_dir, state_dir, seed=False, foreign_profiles=(DEFAULT_PROFILE,)
+    )
+    start(started_states, state)
+
+    assert state.status().vault == "initialized"
+    assert read_vault_config(vault_dir).bootstrap == "empty"
+
+
+def test_initialized_vault_ignores_seed_profile_mismatch(
+    vault_dir: Path, state_dir: Path
+) -> None:
+    first = make_state(vault_dir, state_dir)
+    first.start()
+    first.close()
+
+    second = make_state(vault_dir, state_dir, foreign_profiles=(DEFAULT_PROFILE,))
+    second.start()
+    try:
+        assert second.status().vault == "initialized"
+    finally:
+        second.close()
+
+
+@pytest.mark.parametrize(
+    ("foreign_profiles", "initial_profile", "expected"),
+    [
+        ((), DEFAULT_PROFILE, False),
+        ((OTHER_PROFILE,), DEFAULT_PROFILE, False),
+        ((OTHER_PROFILE,), None, False),
+        ((OTHER_PROFILE, DEFAULT_PROFILE), DEFAULT_PROFILE, True),
+    ],
+)
+def test_seed_profile_mismatch_is_initial_profile_among_foreign_profiles(
+    vault_dir: Path,
+    state_dir: Path,
+    foreign_profiles: tuple[str, ...],
+    initial_profile: str | None,
+    expected: bool,
+) -> None:
+    state = make_state(
+        vault_dir,
+        state_dir,
+        foreign_profiles=foreign_profiles,
+        initial_profile=initial_profile,
+    )
+
+    assert state.seed_profile_mismatch() is expected
 
 
 def test_restart_keeps_vault_yaml_and_ignores_new_active_profile_default(

@@ -91,6 +91,11 @@ export const ko: Messages = {
     title: '볼트를 쓸 수 없습니다',
     description: '볼트 폴더가 없거나 폴더가 아니거나 쓸 수 없습니다. 호스트에서 고친 뒤 다시 시작하세요.',
     pathLabel: '볼트 경로',
+    reason: {
+      seedSourceMissing: '볼트 폴더가 비어 있지만 SEED_SAMPLE_SET이 고른 샘플 볼트가 앱에 없습니다.',
+      seedProfileMismatch:
+        '볼트 폴더가 비어 있지만 샘플 세트(SEED_SAMPLE_SET)가 ACTIVE_PROFILE과 다른 프로파일용이라 아무것도 복사하지 않았습니다. .env에서 SEED_SAMPLE_SET을 ACTIVE_PROFILE에 맞추거나(computational-sim은 md, evidence-lab은 tbg) SEED_SAMPLE_VAULT=false로 둔 뒤 다시 시작하세요.',
+    },
   },
   adoption: {
     title: '이 폴더를 볼트로 쓰기',

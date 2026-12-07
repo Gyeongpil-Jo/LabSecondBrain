@@ -158,7 +158,7 @@ function apiSend<T>(method: 'POST' | 'PUT' | 'PATCH' | 'DELETE', path: string,
 | 조건 | 표시 |
 |---|---|
 | `status.vault`가 `adoption_required` | 라우트 대신 `AdoptionGate`를 그린다. `GET /api/vault/adoption`의 미리보기와 프로파일 선택을 보여 주고 확인을 받아 `POST`한다. 미리보기는 백엔드가 주는 필드(`md_count`, `canvas_count`, `git_layout`, `adoptable` 등)를 그대로 표로 보여 주고 빈 값은 `—`로 적는다. 기존 Git 저장소의 작업 트리가 깨끗하지 않으면 `preview.dirty_paths`의 경로 목록과 "먼저 커밋하거나 되돌려라"를 보여 주고 확인 버튼을 끈다. 작업 트리가 깨끗해도 `preview.adoptable`이 거짓이면 "지금은 편입할 수 없다"를 띄우고 확인 버튼을 끈다. `POST`의 409 `adoption_dirty_worktree`는 `details.paths`로 같은 목록을 다시 그린다(`05` 3.1). `GET`이나 `POST`가 409 `adoption_unsafe_git_config`이면 `details.keys`의 저장소 설정 키 목록과 "호스트에서 지운 뒤(`git config --unset <키>`) 다시 시도하라"를, "다시 시도" 버튼과 함께 보여 주고 확인 버튼은 끈 채로 둔다 |
-| `status.vault`가 `unavailable` | 전체 화면 오류와 `GET /api/settings`의 `paths.vault` |
+| `status.vault`가 `unavailable` | 전체 화면 오류와 `GET /api/settings`의 `paths.vault`. 설명은 `status.reason`이 첫 기동 시드의 이유(`seed_source_missing`, `seed_profile_mismatch`, `02` 8.3)면 그 이유의 문구(`vaultUnavailable.reason.*`. `seed_profile_mismatch`는 `.env`의 `SEED_SAMPLE_SET`을 `ACTIVE_PROFILE`에 맞추거나 `SEED_SAMPLE_VAULT=false`로 두고 다시 시작하라는 안내)이고, 그 밖에는 "없거나 폴더가 아니거나 쓸 수 없다"는 공통 문구다 |
 | `status.vault`가 `read_only` | 상단 띠 "읽기 전용". 에디터와 모든 쓰기 버튼을 끈다 |
 | `git`, `audit`, `policy` 중 하나가 정상이 아님 | 상단 띠 "자동 쓰기 중단"과 원인. 원인 문구는 Git 상태(`locked`, `detached_head`, `operation_in_progress`, `unsupported_layout`, `unsafe_config`)마다 하나씩이고, 감사 로그와 정책 오류를 덧붙인다. 사람의 저장은 시도하고 503 `writes_suspended`가 오면 그대로 알린다 |
 | `status.index`가 `building` 또는 503 `index_not_ready` | 상단 띠 "색인 생성 중". 색인을 읽는 영역은 골격만 그리고 준비되면 다시 받는다 |
@@ -691,3 +691,4 @@ function layoutLineage(nodes: { id: string; column: number; name?: string }[], e
 | 7.1(미리보기 조건) | 이름 토큰이나 노트 이름이 빈 지연 요청은 미리보기를 부르지 않고 이전 미리보기를 숨긴다 | `QuickCaptureModal.tsx`, `formState.ts`의 `nameTokenMissing()`; wave-7 P1 |
 | 6.3(롤백 미리보기) | 롤백 성공 뒤 자기 미리보기를 다시 받지 않는다(무효화 predicate와 `enabled`) | `RollbackDialog.tsx`; wave-7 P1 |
 | 2.1(진입 청크 크기) | 진입 청크 크기를 590 kB, gzip 약 189 kB로 고침 | wave-7 통합 빌드의 `vite build` 보고값(589.69 kB, gzip 188.76 kB) |
+| 2.4(`unavailable` 화면) | `status.reason`이 `seed_source_missing`이나 `seed_profile_mismatch`면 공통 설명 대신 그 이유의 문구를 보인다 | 시드 이유에는 공통 문구("없거나 폴더가 아니거나 쓸 수 없다")가 틀리고, `seed_profile_mismatch`는 사용자가 `.env`를 고쳐야 풀린다(`AppShell.vaultUnavailableReasonText`, `02` 8.3) |

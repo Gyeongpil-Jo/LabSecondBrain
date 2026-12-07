@@ -2,8 +2,11 @@
 
 Input is a UTF-8 CSV time series (BOM allowed, comma separated, header row) with
 a time column (``params.time_column``) and at least one numeric observable
-column. The column summarised is the note's ``observable`` value, or
-``params.observable`` when the note leaves it empty.
+column. The column summarised is the note's ``observable`` value. When the note
+leaves it empty, ``params.observable`` names the column: one name, or an ordered
+list of candidates of which the first one in the CSV header is used (a LAMMPS
+``energy`` or a GROMACS ``potential_kJmol``). Without any of them the run is an
+input error that names the candidates.
 
 Equilibration: discard 0%, 10%, ... up to ``max_discard`` of the frames from the
 front; the first cut whose remaining segment has front-half and back-half means
@@ -23,8 +26,11 @@ selected by time (frames at or after its first time): ``temperature_mean``,
 (kappa_T = var(V) / (kB T <V>) in 1/bar, V in nm^3). Their columns are the
 ``*_column`` params. An output whose column is absent from the CSV is not
 computed: it is left out of the fields and named in the result's
-``not_computed``, so the analyzer writes it empty without lowering the quality,
-which stays decided by the observable alone (01 7.1, 7.2, 03 3.4).
+``not_computed``, so the analyzer writes it empty without lowering the quality
+(01 7.1, 7.2, 03 3.4). A column that is present is computed from its numeric
+rows; when more than ``max_bad_row_fraction`` of its rows inside the production
+window are not numeric, the reason ``"<column>: <pct> bad rows"`` is added and
+the quality is ``check``.
 
 The plugin is deterministic: no clock, no randomness, no global plotting state.
 """
@@ -95,7 +101,7 @@ THERMO_OUTPUTS: Final = (
 
 DEFAULT_PARAMS: Final[Mapping[str, JsonValue]] = {
     "time_column": "time",
-    "observable": "energy",
+    "observable": ["energy", "potential_kJmol"],
     "min_frames": 100,
     "equil_tol": 0.25,
     "max_discard": 0.5,
@@ -127,7 +133,7 @@ COLUMN_PARAMS: Final = (
 @dataclass(frozen=True)
 class Settings:
     time_column: str
-    observable: str
+    observables: tuple[str, ...]  # candidate columns for an empty note observable
     min_frames: int
     equil_tol: float
     max_discard: float
@@ -175,6 +181,7 @@ class Summary:
 class ThermoSummary:
     fields: dict[str, float]
     absent: tuple[str, ...]  # outputs not computed because a column is missing
+    reasons: tuple[str, ...] = ()  # columns with too many bad rows in production
 
 
 def _number(params: Mapping[str, JsonValue], key: str) -> float:
@@ -191,13 +198,24 @@ def _text(params: Mapping[str, JsonValue], key: str) -> str:
     return value.strip()
 
 
+def _names(params: Mapping[str, JsonValue], key: str) -> tuple[str, ...]:
+    """One non-empty column name or a non-empty list of them, as a tuple."""
+    value = params.get(key, DEFAULT_PARAMS[key])
+    items = value if isinstance(value, list | tuple) else [value]
+    if not items or not all(isinstance(item, str) and item.strip() for item in items):
+        raise ValueError(
+            f"param {key} must be a non-empty string or list of them: {value!r}"
+        )
+    return tuple(dict.fromkeys(item.strip() for item in items))
+
+
 def read_settings(params: Mapping[str, JsonValue]) -> Settings:
     n_blocks = int(_number(params, "n_blocks"))
     if n_blocks < MIN_BLOCKS:
         raise ValueError(f"param n_blocks must be at least {MIN_BLOCKS}: {n_blocks}")
     return Settings(
         time_column=_text(params, "time_column"),
-        observable=_text(params, "observable"),
+        observables=_names(params, "observable"),
         min_frames=int(_number(params, "min_frames")),
         equil_tol=_number(params, "equil_tol"),
         max_discard=_number(params, "max_discard"),
@@ -209,12 +227,22 @@ def read_settings(params: Mapping[str, JsonValue]) -> Settings:
     )
 
 
-def choose_observable(properties: Mapping[str, JsonValue], settings: Settings) -> str:
-    """The note's observable unless it is empty (01 3.1), else the param default."""
+def choose_observable(
+    properties: Mapping[str, JsonValue], settings: Settings, header: Sequence[str]
+) -> str:
+    """The note's observable unless it is empty (01 3.1), else a param candidate.
+
+    The candidate is the first of ``settings.observables`` in ``header``; when
+    none is there the run is an input error naming every candidate.
+    """
     value = properties.get(OBSERVABLE_PROPERTY)
     if isinstance(value, str) and value.strip() and value.strip() != UNCERTAIN_MARKER:
         return value.strip()
-    return settings.observable
+    for candidate in settings.observables:
+        if candidate in header:
+            return candidate
+    names = " or ".join(repr(name) for name in settings.observables)
+    raise PluginInputError(f"missing column {names}; found {list(header)}")
 
 
 def _parse_float(text: str) -> float | None:
@@ -386,6 +414,41 @@ def column_segment(
     return kept[:, 0], kept[:, 1]
 
 
+def bad_row_fraction(
+    table: Table, time_column: str, column: str, start_time: float
+) -> float | None:
+    """Share of the rows from ``start_time`` whose ``column`` is not a finite number.
+
+    A row is in the window when its time is a finite number at or after
+    ``start_time``; ``None`` when no row is (or the column is absent).
+    """
+    if column not in table.header:
+        return None
+    time_index = table.header.index(time_column)
+    value_index = table.header.index(column)
+    in_window = bad = 0
+    for row in table.rows:
+        time = _parse_float(row[time_index]) if len(row) > time_index else None
+        if time is None or time < start_time:
+            continue
+        in_window += 1
+        if len(row) <= value_index or _parse_float(row[value_index]) is None:
+            bad += 1
+    return bad / in_window if in_window else None
+
+
+def bad_row_reasons(
+    table: Table, settings: Settings, start_time: float
+) -> tuple[str, ...]:
+    """Quality reasons for present thermo columns over ``max_bad_row_fraction``."""
+    reasons: list[str] = []
+    for column in dict.fromkeys(settings.columns[param] for param in COLUMN_PARAMS):
+        fraction = bad_row_fraction(table, settings.time_column, column, start_time)
+        if fraction is not None and fraction > settings.max_bad_row_fraction:
+            reasons.append(f"{column}: {fraction:.1%} bad rows")
+    return tuple(reasons)
+
+
 def mean_or_none(values: np.ndarray) -> float | None:
     return float(np.mean(values)) if values.size else None
 
@@ -440,6 +503,7 @@ def thermo_summary(
 
     An output is listed in ``absent`` when one of its columns is not in the
     header; it is left out of ``fields`` when it is absent or has no value.
+    ``reasons`` names the present columns with too many bad production rows.
     """
     columns = settings.columns
     absent = absent_outputs(table.header, columns)
@@ -477,7 +541,7 @@ def thermo_summary(
         for name, value in values.items()
         if value is not None and math.isfinite(value)
     }
-    return ThermoSummary(fields, absent)
+    return ThermoSummary(fields, absent, bad_row_reasons(table, settings, start))
 
 
 def write_quicklook(
@@ -525,13 +589,13 @@ def write_quicklook(
 class Plugin(BaseAnalysisPlugin):
     def run(self, ctx: AnalysisContext) -> AnalysisResult:
         settings = read_settings(ctx.params)
-        observable = choose_observable(ctx.properties, settings)
         table = read_table(ctx.data_path)
+        observable = choose_observable(ctx.properties, settings, table.header)
         series = series_from_table(table, settings.time_column, observable)
         production = find_production(series, settings)
         summary = summarize(production, settings)
         thermo = thermo_summary(table, production, settings)
-        reasons = series_reasons(series, settings) + summary.reasons
+        reasons = series_reasons(series, settings) + summary.reasons + thermo.reasons
         write_quicklook(
             ctx.output_dir / PLOT_FILE, ctx.note_name, series, production, summary
         )

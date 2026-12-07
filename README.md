@@ -85,7 +85,7 @@ Apple Silicon(arm64, CPU 8개), Docker Desktop 29.9.3, Compose v5.7.0에서 잰 
 
 1. **노트 편집.** "작업 공간"의 "파일" 탭에서 `70_Projects/apoE2–FH 복합체 안정성.md`를 연다. 미리보기에 코드베이스에서 분석까지의 Mermaid 그림과 Cp 식이 그려진다. 본문의 `[[SIM-261112-01]]`을 누르면 그 런 노트로 가고, 오른쪽 "노트의 링크" 패널의 백링크에 프로젝트 노트와 비교 분석 `SAN-261115-01`이 보인다. 한 줄을 고치고 "저장"(⌘S 또는 Ctrl+S)을 누른다. 사람의 저장은 마지막 저장 뒤 10분이 지나거나 앱이 멈출 때 `[human] edits (<n> files)` 커밋으로 묶인다.
 2. **두 역장의 런 비교.** "표" 화면의 "타입별 표"에서 "노트 타입"을 "시뮬레이션 런"으로 고른다. `SIM-261112-01`(CHARMM36m)과 `SIM-261112-02`(ff14SB) 두 행의 "평균 밀도", "평균 골격 RMSD", "평균 회전 반경", "정압 열용량", "등온 압축률" 열을 나란히 본다(열이 보이지 않으면 "열"에서 켠다). 행의 이름을 누르면 오른쪽 결과 서랍에 값과 단위, 품질, 마지막 실행, 그리고 `SIM-261112-02`의 퀵룩 플롯이 나온다. `SIM-261112-01`은 시드에 값만 들어 있어 플롯이 없다. 그 서랍의 "다시 분석"을 누르고 확인 창에서 "이미 결과가 있습니다." 조건에 표시한 뒤 "다시 분석"을 누르면 같은 값과 함께 플롯이 생긴다. 앱이 채운 `SIM-261112-02`의 값은 `SAN-261115-01`의 비교 표에서 ff14SB 열(Cp 6,027 kJ/mol/K, κ_T 6.63 × 10⁻⁵ 1/bar 등)과 같다.
-3. **Quick-Capture로 새 런을 만들어 분석.** 작업 공간 머리줄의 "새 노트(Quick Capture)"나 명령 팔레트의 "새 노트(빠른 생성)"를 열고 "새 노트"에서 "시뮬레이션 런"을 고른다. 이름에 쓰이는 "실행일"이 오늘로 미리 채워져 있어서 미리보기에 이름(`SIM-<오늘 YYMMDD>-<순번>`)과 경로(`25_Sim_Runs/`)가 바로 보인다. "입력" `INP-261110-02`, "종류" `md`, "데이터 경로" `apoe-fh/practice.csv`(ff14SB 런의 앞 60 ns를 떼어 둔 연습용 CSV), "요약할 관측량" `potential_kJmol`을 넣고 "만들기"를 누른다. 데이터 경로는 원본 루트 기준 상대 경로이고, 폼 아래에 호스트 쪽 전체 경로가 함께 보인다. 관측량을 비우면 플러그인의 기본 열 이름(`energy`)을 찾다가 분석이 실패하므로 꼭 넣는다. 1분쯤 뒤 자동으로 분석되며, 바로 돌리려면 2의 표에서 그 행의 "분석 실행"을 누른다. 끝나면 `status`가 `processed`, 품질이 `ok`가 되고 출력 필드가 채워진다. 이름에 쓰이지 않는 필수 값은 비워도 저장이 막히지 않고 그 자리에 `⟦?⟧`가 들어가며 화면이 어떤 키를 채웠는지 알려 준다. 플롯은 `_attachments/Analysis_Plots/`에 저장되고 노트 본문은 바뀌지 않는다.
+3. **Quick-Capture로 새 런을 만들어 분석.** 작업 공간 머리줄의 "새 노트(Quick Capture)"나 명령 팔레트의 "새 노트(빠른 생성)"를 열고 "새 노트"에서 "시뮬레이션 런"을 고른다. 이름에 쓰이는 "실행일"이 오늘로 미리 채워져 있어서 미리보기에 이름(`SIM-<오늘 YYMMDD>-<순번>`)과 경로(`25_Sim_Runs/`)가 바로 보인다. "입력" `INP-261110-02`, "종류" `md`, "데이터 경로" `apoe-fh/practice.csv`(ff14SB 런의 앞 60 ns를 떼어 둔 연습용 CSV), "요약할 관측량" `potential_kJmol`을 넣고 "만들기"를 누른다. 데이터 경로는 원본 루트 기준 상대 경로이고, 폼 아래에 호스트 쪽 전체 경로가 함께 보인다. 관측량을 비워 두면 플러그인이 프로파일의 후보 열(`energy`, `potential_kJmol`) 가운데 CSV 헤더에 있는 첫 열을 요약하므로 이 CSV에서도 `potential_kJmol`이 쓰인다. 후보가 하나도 없는 CSV는 후보 이름을 적은 입력 오류로 실패한다. 1분쯤 뒤 자동으로 분석되며, 바로 돌리려면 2의 표에서 그 행의 "분석 실행"을 누른다. 끝나면 `status`가 `processed`, 품질이 `ok`가 되고 출력 필드가 채워진다. 이름에 쓰이지 않는 필수 값은 비워도 저장이 막히지 않고 그 자리에 `⟦?⟧`가 들어가며 화면이 어떤 키를 채웠는지 알려 준다. 플롯은 `_attachments/Analysis_Plots/`에 저장되고 노트 본문은 바뀌지 않는다.
 4. **PPT 근거 후보 승인.** "승인" 화면의 "대기" 탭에 샘플 후보 하나(대상 노트 `Isothermal compressibility`, `LabMeeting-261118`의 Slide 05)가 있다. 왼쪽에 슬라이드 그림과 텍스트, 강조된 근거 문장("In the NPT runs the fluctuations of the box volume …")이, 오른쪽에 대상 노트와 "모델 출력"(이유, 신뢰도)이 보인다. "승인"을 누르면 지식 노트 `30_Analysis/PPT_Knowledge/LabMeeting-261118.knowledge.md`가 다시 생성되어 자동 연결 2건(`RMSD`, `@chernyaeva2023apoe`)에 이 연결이 더해진다. 가져오기 노트 `30_Analysis/PPT_Imports/apoE-FH/SYS-001/LabMeeting-261118.import.md`에는 숨김 슬라이드를 포함한 6장의 그림이 들어 있다.
 5. **계보 보기.** "계보" 화면의 "계보도"에서 계 `SYS-001`을 고르고 "이 계보만 보기"를 누르면 코드베이스, 프로토콜, 입력, 런, 분석으로 이어진 CHARMM36m 쪽 계보가 보인다. "보기"를 "캔버스"로 바꾸면 `90_Dashboards/Simulation lineage.canvas`(노드 9개, 엣지 10개)를 열어 노드를 옮기고 저장할 수 있다. 노드 하나를 옮겨 저장하면 파일에서 그 노드의 줄 하나만 바뀐다(`git -C data/vault diff`로 볼 수 있다). "표" 화면의 프리셋 "계 계보"는 계 하나를 골라 그 자손 노드를 목록으로 보여 준다.
 
@@ -112,7 +112,8 @@ PPT_WATCH_PATH=./sample_ppt_watch
 
 이 변경 전에는 기본 샘플이 `tbg`였다. `git pull` 뒤에도 내 `.env`와 `data/vault`는 그대로다.
 
-- **그대로 쓰기.** 예전 `env.example`을 복사한 `.env`에는 `RAW_DATA_PATH=./sample_raw_data`, `PPT_WATCH_PATH=./sample_ppt_watch`, `ACTIVE_PROFILE=evidence-lab`이 적혀 있어 아무것도 바꾸지 않아도 전과 같이 동작한다. 다만 `.env`에서 `RAW_DATA_PATH`나 `PPT_WATCH_PATH`를 비워 두었다면 그 기본값이 이제 `md` 폴더이므로, 위 네 값을 `tbg`로 적어 둔다.
+- **그대로 쓰기.** 이미 시드된 볼트는 그대로 동작한다. 예전 `env.example`을 복사한 `.env`에는 `RAW_DATA_PATH=./sample_raw_data`, `PPT_WATCH_PATH=./sample_ppt_watch`, `ACTIVE_PROFILE=evidence-lab`이 적혀 있고, `SEED_SAMPLE_SET`은 볼트를 처음 만들 때만 쓰이므로 아무것도 바꾸지 않아도 된다. 다만 `.env`에서 `RAW_DATA_PATH`나 `PPT_WATCH_PATH`를 비워 두었다면 그 기본값이 이제 `md` 폴더이므로, 위 네 값을 `tbg`로 적어 둔다.
+- **같은 `.env`로 새 빈 볼트를 만들 때.** 예전 `.env`에는 `SEED_SAMPLE_SET`이 없어 기본값 `md`가 쓰이는데, `md` 시드는 `computational-sim`용이라 `ACTIVE_PROFILE=evidence-lab`과 맞지 않는다. 이때 앱은 시드하지 않고 "볼트를 쓸 수 없습니다" 화면에 이유(`seed_profile_mismatch`)를 보인다. `.env`에 `SEED_SAMPLE_SET=tbg`를 더하고(또는 빈 볼트로 시작하려면 `SEED_SAMPLE_VAULT=false`) 다시 시작한다. `tbg` 시드는 세 내장 프로파일의 노트를 모두 담으므로 어느 내장 프로파일로도 시드되지만, `md` 시드는 `ACTIVE_PROFILE`이 `evidence-lab`이나 `device-lineage-eln`이면 시드되지 않는다.
 - **`md` 샘플로 옮겨 보기.** 기존 볼트는 남겨 두고 새 빈 폴더를 쓴다. 예: `mkdir -p data/vault-md` 뒤 `.env`에 `VAULT_PATH=./data/vault-md`, `SEED_SAMPLE_SET=md`, `ACTIVE_PROFILE=computational-sim`, `RAW_DATA_PATH=./sample_raw_data_md`, `PPT_WATCH_PATH=./sample_ppt_watch_md`를 적고 `docker compose up -d`를 한다. 돌아가려면 다섯 값을 예전대로 되돌린다. 노트와 Git 기록은 볼트 폴더에 있으므로 어느 쪽도 지워지지 않는다. 상태 볼륨은 볼트가 바뀐 것을 알아보고 색인을 다시 만들며, 앱 기록(알림, 어시스턴트 대화, 분석 실행 기록, 플러그인 신뢰 확인)은 상태 볼륨 안의 `app.sqlite.<볼트 id 앞 8자>.bak`으로 옮겨 두고 새로 시작한다.
 - 기존 `data/vault`를 비우고 같은 폴더에 `md`를 다시 시드할 수도 있지만, 그 볼트의 노트와 스냅샷·롤백 기록이 모두 사라지는 **되돌릴 수 없는 작업**이다. 샘플로만 띄운 볼트라도 새 폴더를 쓰는 쪽을 권한다.
 
@@ -157,7 +158,7 @@ USER_PROFILES_PATH=./data/user_profiles
 | `CLAUDE_MODEL` | `claude-sonnet-5-5` | `claude-sonnet-5-5` | Claude 모델 |
 | `ACTIVE_PROFILE` | `computational-sim` | `computational-sim` | 처음 활성 프로파일. 볼트를 처음 만들 때만 쓴다 |
 | `SEED_SAMPLE_VAULT` | `true` | `true` | `true`이면 빈 볼트에 샘플을 복사한다. 값은 `true` \| `false` |
-| `SEED_SAMPLE_SET` | `md` | `md` | 빈 볼트에 복사할 샘플 세트. `md`(`sample_vault_md/`, 단백질 MD) \| `tbg`(`sample_vault/`, 그래핀 소자). 다른 값은 기동 오류다 |
+| `SEED_SAMPLE_SET` | `md` | `md` | 빈 볼트에 복사할 샘플 세트. `md`(`sample_vault_md/`, 단백질 MD) \| `tbg`(`sample_vault/`, 그래핀 소자). 다른 값은 기동 오류다. `md`는 `ACTIVE_PROFILE`이 `evidence-lab`이나 `device-lineage-eln`이면 시드하지 않고 볼트를 쓸 수 없다고 알린다(`tbg`는 세 내장 프로파일 모두 시드한다) |
 | `PUID`, `PGID` | `1000`, `1000` | 쓰지 않는다 | 컨테이너 실행 사용자(compose의 `user`) |
 | `TZ` | `Asia/Seoul` | `Asia/Seoul` | 시간대 |
 | `APP_PORT` | `8080` | 형식만 검사한다 | 호스트에 게시하는 포트(`127.0.0.1`에만). 로컬 실행의 포트는 `uvicorn --port`가 정한다 |
@@ -459,13 +460,15 @@ PLAYWRIGHT_BROWSERS_PATH=.cache/ms-playwright .venv/bin/playwright install chrom
 ```
 
 - `LSB_E2E_KEEP=1`이면 끝난 뒤에도 컨테이너를 남긴다. 화면 캡처는 `data/e2e/shots/`에 쓴다.
-- 이미지 안에서 LibreOffice 렌더링 테스트를 돌리려면 `dev` 이미지를 만든 뒤 샘플 폴더를 읽기 전용으로 붙인다. 이미지에는 두 시드 폴더(`sample_vault/`, `sample_vault_md/`)만 들어 있고 원본·PPT 폴더(`sample_raw_data/`, `sample_ppt_watch/`, `sample_raw_data_md/`, `sample_ppt_watch_md/`)와 `env.example`은 들어 있지 않다. 아래 명령은 `Dockerfile`의 `dev` 단계 주석, CI와 같고 `tbg` 폴더만 붙인다.
+- 이미지 안에서 LibreOffice 렌더링 테스트를 돌리려면 `dev` 이미지를 만든 뒤 샘플 폴더를 읽기 전용으로 붙인다. 이미지에는 두 시드 폴더(`sample_vault/`, `sample_vault_md/`)만 들어 있고 원본·PPT 폴더(`sample_raw_data/`, `sample_ppt_watch/`, `sample_raw_data_md/`, `sample_ppt_watch_md/`)와 `env.example`은 들어 있지 않다. 아래 명령은 `Dockerfile`의 `dev` 단계 주석, CI와 같고 두 세트의 원본·PPT 폴더를 모두 붙인다. `md` 테스트 모듈이 `sample_ppt_watch_md`를 import하고 `md` 첫 틱 테스트가 그 덱을 렌더링하기 때문이다.
 
 ```bash
 docker compose -f docker-compose.yml -f docker-compose.dev.yml build app
 docker run --rm --network none \
   -v "$PWD/sample_raw_data:/app/sample_raw_data:ro" \
   -v "$PWD/sample_ppt_watch:/app/sample_ppt_watch:ro" \
+  -v "$PWD/sample_raw_data_md:/app/sample_raw_data_md:ro" \
+  -v "$PWD/sample_ppt_watch_md:/app/sample_ppt_watch_md:ro" \
   -v "$PWD/env.example:/app/env.example:ro" \
   lab-second-brain-web:dev pytest backend/tests -m requires_soffice -p no:cacheprovider -rs
 ```

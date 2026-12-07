@@ -6,7 +6,7 @@ other backend imports so plugin child processes load nothing else from the app.
 
 import re
 from abc import ABC, abstractmethod
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import ClassVar, Final, Literal, TypeAlias
@@ -79,17 +79,23 @@ class AnalysisResult:
         return tuple(errors)
 
     def _not_computed_errors(self) -> list[str]:
-        """``not_computed`` is a sequence of names that ``fields`` does not hold."""
-        if isinstance(self.not_computed, str | bytes):
-            return [f"not_computed must be a sequence of names: {self.not_computed!r}"]
+        """``not_computed`` is a sequence of names that ``fields`` does not hold.
+
+        A lone string or a value that cannot be iterated (``None``, a number) is
+        one contract error, not a ``TypeError``.
+        """
+        value: object = self.not_computed
+        if isinstance(value, str | bytes) or not isinstance(value, Iterable):
+            return [f"not_computed must be a sequence of names: {value!r}"]
+        names = tuple(value)
         errors = [
             f"not_computed entry is not a non-empty string: {name!r}"
-            for name in self.not_computed
+            for name in names
             if not isinstance(name, str) or not name.strip()
         ]
         errors.extend(
             f"field {name!r} is both returned and not computed"
-            for name in self.not_computed
+            for name in names
             if isinstance(name, str) and name in self.fields
         )
         return errors
