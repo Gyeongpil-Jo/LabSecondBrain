@@ -121,7 +121,7 @@ entities:
     label: {ko: 문헌 가져오기, en: Literature import}
     folder: "{literature}"
     id_pattern: '^@[a-z][a-z0-9_-]{2,63}\.import$'
-    id_example: "@kim2026twist.import"
+    id_example: "@chernyaeva2023apoe.import"
     filename_template: "@{citekey}.import"
     template: literature_import.knap.md
     quick_capture: false
@@ -141,7 +141,7 @@ entities:
     label: {ko: 문헌 해석, en: Literature note}
     folder: "{literature}"
     id_pattern: "^@[a-z][a-z0-9_-]{2,63}$"
-    id_example: "@kim2026twist"
+    id_example: "@chernyaeva2023apoe"
     filename_template: "@{citekey}"
     template: literature.knap.md
     required_fields: [citekey]
@@ -153,7 +153,7 @@ entities:
   concept:
     label: {ko: 개념, en: Concept}
     folder: "{concepts}"
-    id_example: Fraunhofer pattern
+    id_example: Isothermal compressibility
     template: concept.knap.md
     fields:
       - {key: aliases, type: list, label: {ko: 별칭, en: Aliases}}
@@ -161,7 +161,7 @@ entities:
   project:
     label: {ko: 프로젝트 허브, en: Project hub}
     folder: "{projects}"
-    id_example: 트위스트 이중층 그래핀
+    id_example: apoE2–FH 복합체 안정성
     template: project.knap.md
     status_enum: [active, paused, done]
     fields:

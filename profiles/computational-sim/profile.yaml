@@ -27,7 +27,7 @@ entities:
     label: {ko: 코드베이스, en: Codebase}
     folder: 15_Codebases
     id_pattern: "^CODE-[A-Za-z0-9_-]+$"
-    id_example: CODE-lammps
+    id_example: CODE-gromacs
     template: codebase.knap.md
     fields:
       - {key: repo_url, type: text, label: {ko: 저장소 주소, en: Repository URL}}
@@ -38,7 +38,7 @@ entities:
     label: {ko: 시뮬레이션 프로토콜, en: Simulation protocol}
     folder: 16_Sim_Protocols
     id_pattern: "^SPR-[A-Za-z0-9]+-v[0-9]+$"
-    id_example: SPR-nvt-v1
+    id_example: SPR-npt298-v1
     template: sim_protocol.knap.md
     required_fields: [version]
     fields:
@@ -60,6 +60,11 @@ entities:
       - {key: protocol, type: link, label: {ko: 프로토콜, en: Protocol}, link_to: [sim_protocol]}
       - {key: composition, type: text, label: {ko: 조성, en: Composition}}
       - {key: n_atoms, type: number, label: {ko: 원자 수, en: Atoms}}
+      - {key: force_field, type: text, label: {ko: 역장, en: Force field}}
+      - {key: water_model, type: text, label: {ko: 물 모델, en: Water model}}
+      - {key: ions, type: text, label: {ko: 이온 구성, en: Ions}}
+      - {key: box, type: text, label: {ko: 상자, en: Box}}
+      - {key: structure_path, type: path, label: {ko: 시작 구조 파일, en: Structure file}}
       - {key: status, type: enum, label: {ko: 상태, en: Status}, default: prepared}
     parent_link_fields:
       - {field: codebase, parent: codebase, cardinality: one, required: false}
@@ -69,7 +74,7 @@ entities:
     label: {ko: 입력, en: Input}
     folder: 18_Sim_Inputs
     id_pattern: "^INP-[0-9]{6}-[0-9]{2,}$"
-    id_example: INP-261101-01
+    id_example: INP-261110-01
     filename_template: "INP-{date:YYMMDD}-{seq:02d}"
     sequence: {scope: [date]}
     template: sim_input.knap.md
@@ -79,6 +84,9 @@ entities:
       - {key: date, type: date, label: {ko: 작성일, en: Date}, default: "$today"}
       - {key: ensemble, type: text, label: {ko: 앙상블, en: Ensemble}}
       - {key: temperature_K, type: number, label: {ko: 온도, en: Temperature}, unit: K}
+      - {key: pressure_bar, type: number, label: {ko: 압력, en: Pressure}, unit: bar}
+      - {key: thermostat, type: text, label: {ko: 온도 조절기, en: Thermostat}}
+      - {key: barostat, type: text, label: {ko: 압력 조절기, en: Barostat}}
       - {key: timestep_fs, type: number, label: {ko: 시간 간격, en: Timestep}, unit: fs}
       - {key: n_steps, type: number, label: {ko: 스텝 수, en: Steps}}
       - {key: input_path, type: path, label: {ko: 입력 파일 경로, en: Input file path}}
@@ -89,7 +97,7 @@ entities:
     label: {ko: 시뮬레이션 런, en: Simulation run}
     folder: 25_Sim_Runs
     id_pattern: "^SIM-[0-9]{6}-[0-9]{2,}$"
-    id_example: SIM-261101-01
+    id_example: SIM-261112-01
     filename_template: "SIM-{date:YYMMDD}-{seq:02d}"
     sequence: {scope: [date]}
     template: sim_run.knap.md
@@ -112,6 +120,22 @@ entities:
          owner: plugin}
       - {key: equil_time, type: number, label: {ko: 평형 시점, en: Equilibration time},
          owner: plugin}
+      - {key: temperature_mean, type: number, label: {ko: 평균 온도, en: Mean temperature},
+         unit: K, owner: plugin}
+      - {key: pressure_mean, type: number, label: {ko: 평균 압력, en: Mean pressure},
+         unit: bar, owner: plugin}
+      - {key: density_mean, type: number, label: {ko: 평균 밀도, en: Mean density},
+         unit: kg/m^3, owner: plugin}
+      - {key: energy_drift, type: number, label: {ko: 보존 에너지 드리프트, en: Conserved energy drift},
+         unit: kJ/mol/ns, owner: plugin}
+      - {key: rmsd_mean, type: number, label: {ko: 평균 골격 RMSD, en: Mean backbone RMSD},
+         unit: nm, owner: plugin}
+      - {key: rg_mean, type: number, label: {ko: 평균 회전 반경, en: Mean radius of gyration},
+         unit: nm, owner: plugin}
+      - {key: heat_capacity, type: number, label: {ko: 정압 열용량, en: Heat capacity (Cp)},
+         unit: kJ/mol/K, owner: plugin}
+      - {key: compressibility, type: number, label: {ko: 등온 압축률, en: Isothermal compressibility},
+         unit: 1/bar, owner: plugin}
       - {key: status, type: enum, label: {ko: 분석 상태, en: Status}, owner: system, default: raw}
       - {key: quality, type: enum, label: {ko: 품질, en: Quality}, values: [ok, check], owner: system}
     parent_link_fields:
@@ -121,7 +145,7 @@ entities:
     label: {ko: 시뮬레이션 분석, en: Simulation analysis}
     folder: 35_Sim_Analysis
     id_pattern: "^SAN-[0-9]{6}-[0-9]{2,}$"
-    id_example: SAN-261105-01
+    id_example: SAN-261115-01
     filename_template: "SAN-{date:YYMMDD}-{seq:02d}"
     sequence: {scope: [date]}
     template: sim_analysis.knap.md
@@ -137,7 +161,7 @@ entities:
     label: {ko: 문헌 가져오기, en: Literature import}
     folder: "{literature}"
     id_pattern: '^@[a-z][a-z0-9_-]{2,63}\.import$'
-    id_example: "@kim2026twist.import"
+    id_example: "@chernyaeva2023apoe.import"
     filename_template: "@{citekey}.import"
     template: literature_import.knap.md
     quick_capture: false
@@ -157,7 +181,7 @@ entities:
     label: {ko: 문헌 해석, en: Literature note}
     folder: "{literature}"
     id_pattern: "^@[a-z][a-z0-9_-]{2,63}$"
-    id_example: "@kim2026twist"
+    id_example: "@chernyaeva2023apoe"
     filename_template: "@{citekey}"
     template: literature.knap.md
     required_fields: [citekey]
@@ -169,7 +193,7 @@ entities:
   concept:
     label: {ko: 개념, en: Concept}
     folder: "{concepts}"
-    id_example: Fraunhofer pattern
+    id_example: Isothermal compressibility
     template: concept.knap.md
     fields:
       - {key: aliases, type: list, label: {ko: 별칭, en: Aliases}}
@@ -177,7 +201,7 @@ entities:
   project:
     label: {ko: 프로젝트 허브, en: Project hub}
     folder: "{projects}"
-    id_example: 트위스트 이중층 그래핀
+    id_example: apoE2–FH 복합체 안정성
     template: project.knap.md
     status_enum: [active, paused, done]
     fields:
@@ -242,7 +266,9 @@ analysis_plugins:
   - id: trajectory_summary
     when: [md, mc]
     module: trajectory_summary
-    output_fields: [obs_mean, obs_std, obs_drift, obs_sem, equil_time]
+    output_fields: [obs_mean, obs_std, obs_drift, obs_sem, equil_time, temperature_mean,
+                    pressure_mean, density_mean, energy_drift, rmsd_mean, rg_mean,
+                    heat_capacity, compressibility]
     params:
       time_column: time
       observable: energy
@@ -253,6 +279,14 @@ analysis_plugins:
       max_drift_sigma: 1.0
       max_rel_sem: 0.02
       max_bad_row_fraction: 0.01
+      temperature_column: temperature_K
+      pressure_column: pressure_bar
+      density_column: density_kgm3
+      volume_column: volume_nm3
+      enthalpy_column: enthalpy_kJmol
+      conserved_column: conserved_kJmol
+      rmsd_column: rmsd_backbone_nm
+      rg_column: rg_nm
     timeout_s: 60
 
 ppt_target_entities:
