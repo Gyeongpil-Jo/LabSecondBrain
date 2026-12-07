@@ -120,7 +120,7 @@ frontend/
 | `/settings` | `Settings` | `tab`(`profiles`, `guardrails`, `git`, `claude`, `env`), `profile` |
 
 - 없는 경로는 셸 안의 `NotFound`다. 필터, 정렬, 패널 폭처럼 표에 없는 화면 상태는 URL에 넣지 않고 새로고침하면 사라진다. 다른 화면이 여는 순간에만 필요한 값은 URL 대신 react-router의 라우터 state로 넘긴다: `[[노트#제목]]`의 제목은 Workspace에 `{heading}`(3.2), Overview의 KPI 카드가 거는 필터는 Tables에 `{filters}`(6.3)로 간다.
-- `CodeEditor`, `MarkdownPreview`, `PeleMermaid`, `KatexMath`, `LineageCanvas`, `CanvasBoard`는 `React.lazy`로 따로 나눈다. 셸의 `ModalHost`도 `QuickCaptureModal`, `WebClipModal`, `BatchImportModal`, `PendingDiffDialog`, `RollbackDialog`를 `React.lazy`로 불러오고, 청크를 받는 동안 골격만 있는 대화 상자를, 받지 못하면 `ErrorPanel`이 든 오류 대화 상자를 띄운다. 모호한 이름에서 고르는 `NoteChooser`만 진입 청크에 둔다. 진입 청크에는 CodeMirror, pele, KaTeX, React Flow, dagre, react-markdown이 들어가지 않는다. 진입 청크의 크기 한도는 정하지 않았다. 증명용 앱은 gzip 131 kB였고, 지금 빌드의 진입 청크는 587 kB, gzip 약 188 kB다(`vite build` 보고값).
+- `CodeEditor`, `MarkdownPreview`, `PeleMermaid`, `KatexMath`, `LineageCanvas`, `CanvasBoard`는 `React.lazy`로 따로 나눈다. 셸의 `ModalHost`도 `QuickCaptureModal`, `WebClipModal`, `BatchImportModal`, `PendingDiffDialog`, `RollbackDialog`를 `React.lazy`로 불러오고, 청크를 받는 동안 골격만 있는 대화 상자를, 받지 못하면 `ErrorPanel`이 든 오류 대화 상자를 띄운다. 모호한 이름에서 고르는 `NoteChooser`만 진입 청크에 둔다. 진입 청크에는 CodeMirror, pele, KaTeX, React Flow, dagre, react-markdown이 들어가지 않는다. 진입 청크의 크기 한도는 정하지 않았다. 증명용 앱은 gzip 131 kB였고, 지금 빌드의 진입 청크는 590 kB, gzip 약 189 kB다(`vite build` 보고값, 589.69 kB / gzip 188.76 kB).
 - 노트를 여는 코드는 `nav.ts`의 함수만 쓴다. `openNote(path, heading?)`는 `/workspace?path=`로 가고, `openVaultPath(path, heading?)`는 `.md`를 Workspace에서, `.canvas`를 `/lineage?canvas=`로 열며, `openNoteByName(target, from?, subpath?)`은 3.2의 해석을 거친다. `heading`은 URL에 넣지 않고 라우터 state `{heading}`로 넘긴다.
 
 ### 2.2 API 클라이언트
@@ -421,7 +421,7 @@ interface CodeEditorProps {
 | 점검 보고서와 알림 | `GET /api/audit/reports?limit=5`, 열린 알림 5건 | 보고서는 Workspace에서 연다 |
 
 - 카드를 누르면: `pending_analysis`와 `quality_check`는 `/tables?type=<analysis.entity>`로 가고, 라우터 state `{ filters: [{ field, value: { kind: 'enum', anyOf: [값] } }] }`로 `state_field = pending_value` 또는 `quality_field = check` 필터를 건다(`lib/columns.ts`의 `TablesRouteState`와 `routeFilters()`가 읽고, 형태가 틀린 state는 버린다). 활성 프로파일에 분석 블록이나 `quality_field`가 없으면 그 카드를 끈다. `pending_candidates`는 `/approvals?decision=pending`, 나머지는 가장 최근 점검 보고서다. 보고서가 없으면 "점검 실행"을 권한다. 보고서 목록의 `date`, `profile`, `sha256`이 `null`이면 `—`로 적는다.
-- 롤백은 버튼 한 번으로 미리보기 대화 상자(`RollbackDialog`)를 열고 확인 한 번으로 실행한다. 같은 대화 상자를 `JobTray`(2.4), 일괄 가져오기 결과(7.3), 결과 서랍의 `batch_id`(9.4)도 `ModalHost`를 거쳐 연다. 미리보기는 열 때마다 새로 받고(`staleTime` 0), 미리보기가 성공하기 전, 되돌릴 경로가 없을 때, 실행 중, 쓰기가 막혔을 때는 실행 버튼을 끈다. 미리보기는 `reverted`, `skipped`, `conflicts`를 `reason`의 문구와 함께 보여 준다. `conflicts`는 사람이 고쳐서 되돌리지 않는 파일이고 강제 옵션은 없다(`05` 3.13). 실행 결과도 같은 형태로 보여 준다.
+- 롤백은 버튼 한 번으로 미리보기 대화 상자(`RollbackDialog`)를 열고 확인 한 번으로 실행한다. 같은 대화 상자를 `JobTray`(2.4), 일괄 가져오기 결과(7.3), 결과 서랍의 `batch_id`(9.4)도 `ModalHost`를 거쳐 연다. 미리보기는 열 때마다 새로 받되(`staleTime` 0) 실행 중과 실행이 성공한 뒤에는 그 배치의 미리보기를 다시 받지 않는다(성공 때 `['git']` 무효화에서 자기 미리보기 키를 빼고 쿼리를 끈다. 다른 Git 쿼리와 `['jobs']`는 새로 받는다. 실행이 실패하면 다시 받는다), 미리보기가 성공하기 전, 되돌릴 경로가 없을 때, 실행 중, 쓰기가 막혔을 때는 실행 버튼을 끈다. 미리보기는 `reverted`, `skipped`, `conflicts`를 `reason`의 문구와 함께 보여 준다. `conflicts`는 사람이 고쳐서 되돌리지 않는 파일이고 강제 옵션은 없다(`05` 3.13). 실행 결과도 같은 형태로 보여 준다.
 
 ### 6.4 Approvals
 
@@ -481,8 +481,8 @@ Tables의 구성과 동작은 9장, Lineage와 캔버스는 8장에 있다. 두 
 1. **선택**: `GET /api/templates`의 `quick_actions`를 위에, `quick_capture: true`인 엔티티를 아래에 놓는다.
 2. **폼**: `GET /api/templates/form`의 `FormSchema`를 `FormFields`가 그린다. `widget`별 입력은 `text` 한 줄, `select` 드롭다운(`values`의 라벨), `path` 한 줄과 호스트 표시 경로, `date`·`datetime` 날짜 입력, `number` 숫자와 `unit`, `tristate` 예·아니오·미정, `note`는 거르기 입력과 단일 선택, `notes`는 거르기 입력과 확인란 묶음, `list` 칩이다. `note`와 `notes`는 볼트 전체를 찾는 `NoteCombobox`를 쓰지 않는다(아래 3의 규칙). `name_input`이 있으면 맨 위에 "노트 이름" 입력란을 두고 `example`을 자리표시로 쓴다. `required`와 `name_token`을 표시한다.
 3. **동적 선택지**: `note`와 `notes`의 선택지는 `POST /api/templates/link-options`에서만 온다(폼에서는 없는 노트를 가리킬 수 없다). `dynamic_options`나 `dynamic_default`가 참인 필드는 다른 값이 바뀔 때마다 200 ms 뒤에 다시 부른다. `default`는 사용자가 그 필드를 건드리지 않았을 때만 넣고(`dynamic_default` 필드에서 `default`가 `null`이면 건드리지 않은 필드를 비운다) `preferred`는 선택지 맨 위에 "추천" 표시와 함께 올린다. `title`이 `null`인 선택지는 이름만 적는다. 지연은 요청 본문의 JSON 문자열에 건다. 소자 드롭다운의 `status != dead`와 활성 쿨다운 자동 연결이 이 경로로 동작한다(`01` 3.3).
-4. **미리보기**: 값이 바뀌고 400 ms 뒤 `POST /api/templates/preview`를 부른다. 예상 `name`과 `path`, `filled_keys`("필수 값 N개가 `⟦?⟧`로 채워진다"와 키 목록), `auto_filled`, `warnings`, 접힌 읽기 전용 `text`를 보여 준다. 필수 필드가 비어도 막지 않는다(D-05). (검토 필요) `warnings`는 코드 없는 문자열이므로 백엔드의 `줄:열 CODE: 메시지` 형식을 읽어, 아는 knap 경고 코드(`INVALID_FILTER_INPUT`, `FILTER_WARNING`)는 `capture.templateWarning.<CODE>` 문구(줄과 열이 있으면 함께)로 바꾸고 모르는 코드와 자유 글은 받은 그대로 적는다. 원문은 툴팁에만 둔다.
-5. **만들기**: `name_token` 필드가 비었거나, 미리보기가 오류거나, 요청이 진행 중이면 버튼을 끈다. `POST /api/templates/render`가 201이면 모달을 닫고 `openNote(result.path)`로 연다. 응답의 `filled_keys`가 비어 있지 않으면 "필수 값 N개가 `⟦?⟧`로 저장됐다"와 키 목록을 알린다(D-05). 409 `name_conflict`와 422의 폼 코드는 `details.field`의 입력란에 붙인다.
+4. **미리보기**: 값이 바뀌고 400 ms 뒤 `POST /api/templates/preview`를 부른다. 다만 `name_token` 필드나 (`name_input`이 있는 생성 폼의) 노트 이름이 비어 있으면 부르지 않는다. 판단은 400 ms 지연된 요청 본문으로 한다(`nameTokenMissing()`). 그동안은 이전 미리보기의 이름과 경로를 숨기고 `capture.nameTokenMissing` 안내만 보인다. 서버가 `name_token_missing`이나 `invalid_name`으로 답할 요청이기 때문이다. 예상 `name`과 `path`, `filled_keys`("필수 값 N개가 `⟦?⟧`로 채워진다"와 키 목록), `auto_filled`, `warnings`, 접힌 읽기 전용 `text`를 보여 준다. 이름 토큰이 아닌 필수 필드가 비어도 막지 않는다(D-05). (검토 필요) `warnings`는 코드 없는 문자열이므로 백엔드의 `줄:열 CODE: 메시지` 형식을 읽어, 아는 knap 경고 코드(`INVALID_FILTER_INPUT`, `FILTER_WARNING`)는 `capture.templateWarning.<CODE>` 문구(줄과 열이 있으면 함께)로 바꾸고 모르는 코드와 자유 글은 받은 그대로 적는다. 원문은 툴팁에만 둔다.
+5. **만들기**: `name_token` 필드가 비었거나, 미리보기가 오류거나, 요청이 진행 중이면 버튼을 끈다. `POST /api/templates/render`가 201이면 모달을 닫고 `openNote(result.path)`로 연다. 응답의 `filled_keys`가 비어 있지 않으면 "필수 값 N개가 `⟦?⟧`로 저장됐다"와 키 목록을 알린다(D-05). 409 `name_conflict`와 422의 폼 코드는 `details.field`의 입력란에 붙인다. 이름 토큰이 비었을 때는 미리보기를 부르지 않으므로 `name_token_missing`이 입력란에 붙는 일은 미리보기 단계에서는 없다.
 
 ### 7.2 `WebClipModal`
 
@@ -688,3 +688,6 @@ function layoutLineage(nodes: { id: string; column: number; name?: string }[], e
 | 10.3 | `routes.json`을 다시 만드는 명령을 적음 | `backend/tests/test_api_route_list.py`의 `REGENERATE_COMMAND` |
 | 10.4(테스트 예시와 개수) | 부분 실행 상자와 팔레트 캔버스 저장의 테스트를 예시에 더하고, 테스트 개수를 문서에 적지 않는다고 적음 | 4C3에서 더한 테스트(`BatchImportModal.test.tsx`, `CanvasBoard.test.tsx`). 개수는 변경마다 바뀐다 |
 | 10.1(CI 명령) | 타입 검사 명령을 `npm run typecheck`로 적음 | `07` 3장, 8장과 `.github/workflows/ci.yml`이 같은 스크립트(`tsc --noEmit`)를 쓴다 |
+| 7.1(미리보기 조건) | 이름 토큰이나 노트 이름이 빈 지연 요청은 미리보기를 부르지 않고 이전 미리보기를 숨긴다 | `QuickCaptureModal.tsx`, `formState.ts`의 `nameTokenMissing()`; wave-7 P1 |
+| 6.3(롤백 미리보기) | 롤백 성공 뒤 자기 미리보기를 다시 받지 않는다(무효화 predicate와 `enabled`) | `RollbackDialog.tsx`; wave-7 P1 |
+| 2.1(진입 청크 크기) | 진입 청크 크기를 590 kB, gzip 약 189 kB로 고침 | wave-7 통합 빌드의 `vite build` 보고값(589.69 kB, gzip 188.76 kB) |

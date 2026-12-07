@@ -107,7 +107,7 @@ flowchart LR
 - **D-06 프로파일은 역할과 엔티티를 선언한다.** 코어는 폴더 이름을 모른다.
   - 모든 프로파일이 선언하는 폴더 역할: `inbox`, `ppt_review`, `analysis`, `ppt_imports`, `ppt_knowledge`, `literature`, `concepts`, `projects`, `dashboards`, `templates`, `attachments`. 프로파일에 따라 `instruments`, `ideas` 등을 더 둔다.
   - 엔티티 폴더는 각 엔티티 정의에 둔다(`20_Measurements/{technique}`처럼 필드로 하위 폴더를 나눌 수 있다).
-  - 볼트 하나에 여러 프로파일의 노트가 함께 있을 수 있다. 보호 규칙은 설치된 모든 프로파일의 합집합으로 항상 적용한다. 검증에 실패한 사용자 프로파일도 `folders` 블록을 읽을 수 있으면 그 역할 폴더를 합집합에 넣는다. 활성 프로파일은 Quick-Capture 템플릿, 프리셋, 계보 뷰, 분석·점검 대상만 바꾼다. 전환은 파일을 옮기거나 고치지 않는다. 지식 연결(후보와 지식 노트)과 웹 클리퍼(`{inbox}`)는 새 파일의 역할 폴더를 활성 프로파일에서 먼저 찾고, 활성 프로파일에 그 역할이 없으면 그 역할을 선언한 설치된 프로파일의 폴더를 쓴다. 어느 프로파일도 선언하지 않았을 때만 `role_folder_missing`이다. PPT 가져오기와 볼트 점검은 활성 프로파일의 폴더만 쓴다.
+  - 볼트 하나에 여러 프로파일의 노트가 함께 있을 수 있다. 보호 규칙은 설치된 모든 프로파일의 합집합으로 항상 적용한다. 검증에 실패한 사용자 프로파일도 `folders` 블록을 읽을 수 있으면 그 역할 폴더를 합집합에 넣는다. 활성 프로파일은 Quick-Capture 템플릿, 프리셋, 계보 뷰, 분석·점검 대상만 바꾼다. 전환은 파일을 옮기거나 고치지 않는다. 지식 연결(후보와 지식 노트)과 웹 클리퍼(`{inbox}`)는 새 파일의 역할 폴더를 활성 프로파일에서 먼저 찾고, 활성 프로파일에 그 역할이 없으면 그 역할을 선언한 설치된 프로파일의 폴더를 쓴다. 어느 프로파일도 선언하지 않았을 때만 실패한다(지식 연결은 `role_folder_missing`, 웹 클리퍼는 `param_invalid`). PPT 가져오기와 볼트 점검은 활성 프로파일의 폴더만 쓰고, 없으면 `role_folder_missing`이다(`03` 1.1).
   - 문헌, 개념, 프로젝트 같은 공통 엔티티는 내장 3종이 같은 선언으로 함께 갖는다(어느 프로파일이 활성이어도 Quick-Capture로 만들 수 있다). 그 밖의 `type` 값과 엔티티 폴더는 내장 3종 사이에서 겹치지 않게 한다.
   - 같은 `type`을 여러 프로파일이 선언하면(복제본 포함) 활성 프로파일, 내장 프로파일, 사용자 프로파일 순서로 먼저 찾은 선언을 쓴다.
   - 활성 프로파일은 볼트의 `.labsb/vault.yaml`에 저장한다. `ACTIVE_PROFILE`은 처음 한 번의 기본값이다.
@@ -294,3 +294,4 @@ flowchart LR
 | D-18 | 확인으로 넣은 작업이 실패하거나 멈추면 알림이 열린 채 남고 다시 확인할 수 있다는 문장을 더했다 | `NotificationService.job_finished()`는 성공만 알림을 닫는다. 소유자 쪽 결정으로 이 동작을 설계로 둔다 |
 | D-25(종료 시간) | 자식 프로세스 그룹의 2초 SIGKILL 유예, 마지막 `[human]` 커밋의 3초 잠금 대기와 건너뛴 편집의 다음 기동 커밋을 적고, "30초 보장이 없다"를 지웠다 | `proc.py`의 `KILL_GRACE_S`, `app_context.py`의 `FINAL_HUMAN_COMMIT_WAIT_S`, `VaultWriter.commit_human_edits(wait_s=…)`, `arm_human_commit_timer()`(3D의 F5) |
 | 3. 전체 구조(서비스 조립, `ServiceKey`의 위치) | `ServiceKey`와 `ServiceRegistry`가 `backend/services.py`에 있고 `app_context.py`가 다시 내보낸다고 적었다 | Step 3 수정(3D)에서 키를 쓰기 모듈 없이 불러오도록 모듈을 나눴다(`backend/services.py`의 docstring) |
+| D-06(역할 폴더의 실패 코드) | 웹 클리퍼의 실패는 `param_invalid`이고 PPT 가져오기와 점검도 `role_folder_missing`으로 실패한다고 적음 | `web_clipper._inbox_folder()`, `ppt_watcher._ImportRun._folder()`, `vault_auditor`의 `NO_FOLDER_CODE`; `03` 1.1과 맞춤 |

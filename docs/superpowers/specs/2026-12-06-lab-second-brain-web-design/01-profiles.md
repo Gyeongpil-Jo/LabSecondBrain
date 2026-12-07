@@ -695,7 +695,7 @@ WHERE s.type = 'stack' GROUP BY p.note_id, p.name, pv.text, pd.text ORDER BY pd.
 
 - 전환하면 타입 해석의 우선순위가 바뀌므로 색인을 다시 만든다(`02` 8.2). 색인은 캐시이고 볼트 파일은 바뀌지 않는다. 같은 때에 쓰기 정책과 VaultWriter의 첨부 폴더를 새로 구하고 워커에 전환을 알린다(`03-workers.md` 1.3). 이미 활성인 id로 다시 전환하면 아무것도 다시 만들지 않는다. 활성 프로파일에 없는 타입의 노트는 색인, 검색, 편집, 역링크, 표 조회가 되고 계보 뷰, 점검, 자동 분석에서는 빠진다.
 - 역할 폴더 값이 다른 사용자 프로파일로 바꾸면 워커는 새 경로에 쓰고 예전 경로의 파일은 그대로 남는다. 보호는 합집합이라 두 경로 모두에 적용된다. 전환은 폴더를 만들지 않고, 폴더는 처음 쓸 때 VaultWriter가 만든다.
-- 새 파일을 둘 역할 폴더는 활성 프로파일의 값을 먼저 쓴다. 활성 프로파일이 없거나 그 역할을 선언하지 않았으면, 지식 연결기(`ppt_review`, `ppt_knowledge`, `03-workers.md` 5장)와 웹 클리퍼(`inbox`, `03-workers.md` 7장)는 그 역할을 선언한 다른 프로파일의 값 가운데 `role_paths()`(1.2)의 첫 값, 곧 내장 프로파일(1.2의 순서)을 사용자 프로파일보다 먼저 본 첫 값을 쓴다. 그런 프로파일이 하나도 없을 때만 실패한다(지식 연결기는 `role_folder_missing`, 웹 클리퍼는 `param_invalid`). 공통 역할 11개(2.2)는 모든 프로파일이 선언하므로, 활성 프로파일이 있으면 언제나 그 값이다. PPT 감시와 점검 워커는 활성 프로파일의 값만 쓴다.
+- 새 파일을 둘 역할 폴더는 활성 프로파일의 값을 먼저 쓴다. 활성 프로파일이 없거나 그 역할을 선언하지 않았으면, 지식 연결기(`ppt_review`, `ppt_knowledge`, `03-workers.md` 5장)와 웹 클리퍼(`inbox`, `03-workers.md` 7장)는 그 역할을 선언한 설치된 프로파일의 값 가운데 `role_paths()`(1.2)의 첫 값, 곧 내장 프로파일(1.2의 순서)을 사용자 프로파일보다 먼저 본 첫 값을 쓴다. 그런 프로파일이 하나도 없을 때만 실패한다(지식 연결기는 `role_folder_missing`, 웹 클리퍼는 `param_invalid`). PPT 수집기와 볼트 점검기는 활성 프로파일의 값만 쓰고, 값이 없으면 작업이 `role_folder_missing`으로 실패한다. 공통 역할 11개(2.2)는 모든 프로파일이 선언하므로, 활성 프로파일이 있으면 언제나 그 값이다. 워커별 규칙은 `03-workers.md` 1.1에 있다.
 - 여러 프로파일이 같은 타입을 선언하면(복제본이 그렇다) 활성 프로파일의 정의가 우선하고, 그다음은 1.2의 순서다. 내장 3종끼리는 공통 엔티티(8.4)만 같은 선언으로 함께 갖고, 그 밖의 타입과 엔티티 폴더는 겹치지 않는다.
 - 공통 엔티티는 내장 3종이 모두 선언하므로 어느 내장 프로파일이 활성이어도 문헌 해석·개념·프로젝트 노트의 Quick-Capture가 나오고, 문헌 클립과 PPT 지식 연결도 그대로 동작한다. 공통 엔티티를 선언하지 않은 사용자 프로파일이 활성이면 그 Quick-Capture만 나오지 않고, 이미 있는 노트와 문헌 클립은 내장 선언으로 처리된다.
 
@@ -751,3 +751,4 @@ WHERE s.type = 'stack' GROUP BY p.note_id, p.name, pv.text, pd.text ORDER BY pd.
 | 12 | `agent_patch_keys`는 합집합이 아니라 타입별 찾기 순서로 구한다 | 구현의 동작(`ProfileRegistry.agent_patch_keys`, `guardrails`) |
 | 12 | 전환 때 정책·첨부 폴더·워커를 갱신하고 같은 id로의 전환은 아무것도 다시 만들지 않음 | 구현의 동작(`AppContext.apply_profile_change`, `api/profiles.set_active_profile`) |
 | 12 | 새 파일의 역할 폴더: 활성 프로파일 먼저, 없으면 지식 연결기와 웹 클리퍼는 그 역할을 선언한 다른 프로파일의 첫 값 | 구현의 동작을 설계로 정했다(`knowledge_store.role_folder`, `web_clipper._inbox_folder`, wave 3E G2) |
+| 12(역할 폴더) | 대체하는 워커는 설치된 프로파일에서 찾는다고 적고, PPT 수집기와 점검기의 실패 코드(`role_folder_missing`)를 더해 `03-workers.md` 1.1과 같은 표현으로 맞춤 | `knowledge_store.role_folder()`, `web_clipper._inbox_folder()`, `ppt_watcher._ImportRun._folder()`, `vault_auditor`의 `NO_FOLDER_CODE` |

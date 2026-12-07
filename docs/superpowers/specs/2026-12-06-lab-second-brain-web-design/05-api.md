@@ -11,7 +11,7 @@
 - 라우터는 모듈마다 `backend/api/<모듈>.py` 하나이고 3장의 절 제목에 파일 이름을 적는다. 공통 부분은 `backend/api/security.py`(2장), `errors.py`(1.2), `ws.py`(4장)에 둔다.
 - 본문은 UTF-8 JSON이고 키는 snake_case다. 예외는 파일 업로드(`multipart/form-data`), 첨부 응답(바이너리), 어시스턴트 스트림(`text/event-stream`)이다.
 - JSON 본문을 읽는 경로에 본문이 있는 요청을 보내면서 `Content-Type`이 `application/json`이 아니면 415 `unsupported_media_type`이다(2.1의 5번 검사). 본문이 있다는 것은 `Content-Length`가 0보다 크거나 `Transfer-Encoding` 헤더가 있다는 뜻이다. `application/json`은 대소문자를 가리지 않고 `; charset=utf-8` 같은 매개변수를 붙여도 된다. `Content-Type`이 없거나 `text/plain`, `application/*+json`이면 415다. 본문이 없는 요청(본문 없는 POST 포함), multipart 업로드 경로, JSON 본문을 읽지 않는 경로, `/mcp`(SDK가 따로 검사한다, `04` 5.3)는 이 검사를 받지 않는다.
-- 요청 모델은 모두 Pydantic `extra="forbid"`라서 모르는 키는 422다. `actor`, `origin` 같은 주체 필드는 어떤 요청에도 없다(D-04).
+- 요청 모델은 모두 Pydantic `extra="forbid"`라서 모르는 키는 422다. `backend/tests/test_api_request_models.py`가 앱의 모든 /api 라우트의 요청 모델(중첩 모델과 union 포함, 29개 라우트의 37개)을 검사한다. 모델이 없는 multipart 업로드(`POST /api/templates/batch/preview`)는 이 검사 밖이다. `actor`, `origin` 같은 주체 필드는 어떤 요청에도 없다(D-04).
 - 값이 없는 응답 필드는 생략하지 않고 `null`로 보낸다. 시각은 `now_local()` 기준의 오프셋 포함 ISO-8601 문자열, 날짜는 `YYYY-MM-DD` 문자열이다. `LocalizedText`는 응답에서 항상 `{ko, en}` 객체다. 예외는 3.12의 `profile`(`ProfileSnapshot` 그대로)이고, 그 안의 값은 `profile.yaml`에 적힌 모양 그대로 문자열 또는 `{ko, en}`이다(`01` 1.2).
 - 볼트 경로는 URL 경로 성분이 아니라 쿼리 `path`나 본문 필드로 받는다(`/`, 한글, 공백, `#`이 들어 있다). 서버는 NFC로 바꾼 뒤 `resolve_vault_path()`(`02` 1.1)에 넘긴다. 응답의 경로는 볼트 기준 NFC, `/` 구분이다.
 - GET과 HEAD는 상태를 바꾸지 않는다. 볼트, `.labsb/`, `app.sqlite`, 프로파일 폴더를 바꾸는 동작은 POST, PUT, PATCH, DELETE로만 둔다. 2.2의 헤더 검사가 이 규칙에 기대고 있다.
@@ -84,8 +84,8 @@
 
 - 계보 내보내기가 `human_edit`인 이유: `02` 3.2의 정책 표에서 `write_canvas`는 `human_edit`만 할 수 있고, 사용자가 누른 "저장"의 결과가 캔버스 파일 하나이기 때문이다.
 - `decide`와 `unlink`(3.6)가 이어서 넣는 `knowledge_sync` 작업은 `Job(knowledge_sync, source_path, agent, priority 0)`이다. 지식 노트는 그 요청이 아니라 동기화가 쓰고, 동기화는 언제나 `agent` `worker:knowledge_linker`로 쓴다(`03` 5.1). 요청 자체의 배치(후보 파일의 패치와 생성)는 표대로 `human_edit`다. 이 배치는 `{ppt_review}`의 노트를 바꾸는 `human_edit` 색인 변경이기도 하므로, 지식 링커의 색인 구독이 모든 덱의 동기화 `Job(knowledge_sync, "", agent, priority 0)`을 하나 더 넣는다(`03` 1.1). 그래서 작업 목록에는 `knowledge_sync` 작업이 둘(그 덱의 것과 모든 덱의 것) 보일 수 있다. 키가 달라 1.6의 중복 제거로 합쳐지지 않는다.
-- 주체 열이 `—`인 변경 요청은 볼트의 노트를 쓰지 않는다. 대상은 `.labsb/`의 상태 파일, `app.sqlite`, 프로파일 폴더이고 `VaultWriter`와 Git 커밋을 거치지 않는다.
-- 테스트: `test_request_models_forbid_origin_fields`(모든 요청 모델에 `actor`, `origin`, `origin_detail` 키를 넣으면 422), `test_route_origins_match_spec_table`(위 표를 코드의 상수 표와 대조).
+- 주체 열이 `—`인 변경 요청은 볼트의 노트를 쓰지 않는다. 대상은 `.labsb/`의 상태 파일, `app.sqlite`, 프로파일 폴더이고 `VaultWriter`와 Git 커밋을 거치지 않는다. 예외는 `POST /api/vault/adoption`으로, `vault.yaml`을 쓰고 저장소가 없으면 `[agent-snapshot] bootstrap` 커밋을 하나 만든다(`02` 7.2, 3.1).
+- 테스트: `test_request_models_forbid_origin_fields`(`backend/tests/test_api_request_models.py`, 모든 요청 모델에 `actor`, `origin`, `origin_detail` 키를 넣으면 422이고 볼트는 그대로다), `test_route_origins_match_spec_table`(`backend/tests/test_api_write_origins.py`, 샘플 볼트에서 쓰는 라우트를 모두 실제로 불러 감사 로그, 넣은 작업과 그 배치, 새 Git 커밋에 남은 주체를 위 표와 3장의 "주체" 열과 대조하고, 표의 라우트가 앱의 쓰는 라우트와 같은지 본다).
 
 ### 1.6 비동기 작업
 
@@ -160,7 +160,7 @@ base-uri 'none'; form-action 'self'; frame-ancestors 'none'
 
 - 헤더는 한 줄로 보낸다. `<Host>`는 2.2를 통과한 Host 헤더 값이다. Host 검사에서 거부된 응답은 믿을 Host가 없으므로 `connect-src 'self'`만 쓴다. `'self'`가 `ws:` 스킴까지 포함하는지는 브라우저마다 달랐으므로 명시한다.
 - `Cache-Control`은 라우트가 정한 값이 있으면 그대로 둔다(3.3의 첨부). 없으면 SSE는 `no-cache`, `/assets`의 200 응답은 `immutable`, 그 밖의 HTML은 `no-cache`, `/api` 아래와 JSON 응답은 `no-store`다. `/assets`의 404는 `immutable`을 받지 않는다.
-- `script-src 'self'`는 인라인 스크립트와 외부 스크립트를 막는다. 운영 빌드의 `index.html`에는 인라인 스크립트가 없어야 한다(`test_index_html_has_no_inline_script`). `frame-src 'none'`이므로 캔버스의 `link` 노드는 iframe이 아니라 링크 카드로 그린다(`06`).
+- `script-src 'self'`는 인라인 스크립트와 외부 스크립트를 막는다. 운영 빌드의 `index.html`에는 인라인 스크립트가 없어야 한다(`backend/tests/test_frontend_index_html.py`의 `test_index_html_has_no_inline_script`가 `frontend/index.html`과, 빌드돼 있으면 `frontend/dist/index.html`에서 인라인 스크립트, `on*` 속성, `javascript:` 주소를 찾는다). `frame-src 'none'`이므로 캔버스의 `link` 노드는 iframe이 아니라 링크 카드로 그린다(`06`).
 - `style-src 'unsafe-inline'`은 `pele`의 SVG, KaTeX, CodeMirror, React Flow가 인라인 스타일을 쓰기 때문이다. 빼면 `pele` 다이어그램의 색과 모양이 사라지는 것을 조사에서 확인했다. `data:`는 Vite가 4 KB 미만의 글꼴과 이미지를 data URI로 넣기 때문이다.
 - `img-src https:`는 클립한 문헌의 원격 그림을 노트 미리보기에 보이기 위한 것이다. 모델 출력(어시스턴트 답변, 후보의 `reason`)에서 원격 이미지를 그리지 않는 것은 `06`의 렌더러가 맡는다. (검토 필요)
 - FastAPI의 문서 경로는 운영에서 끈다(`docs_url=None`, `redoc_url=None`, `openapi_url=None`). 개발 모드(`LSB_DEV=1`, `07`)에서만 `/api/docs`와 `/api/openapi.json`을 켜고 이 두 응답에는 CSP를 붙이지 않는다(Swagger UI가 CDN 스크립트를 쓴다).
@@ -330,7 +330,7 @@ RenderResult = { op: "create" | "patch", path, name, sha256, filled_keys: string
 | GET | `/api/approvals` | `Q decision?`(`pending`\|`approved`\|`rejected`\|`all`, 기본 `pending`), `invalidated?`(기본 `false`), `link_method?`, `source_path?`, `q?`, `limit?`, `offset?` | 목록(`Candidate`)에 `counts: {pending, invalidated, approved, rejected}`를 더한 것 | — | 없음 |
 | GET | `/api/approvals/detail` | `Q path` | `CandidateDetail` | — | 404 `path_not_found`, 422 `validation_error`(후보 파일이 아님) |
 | POST | `/api/approvals/decide` | `IM`, `B {path, decision: "approved" \| "rejected"}` | `{candidate: Candidate, sync: Job \| null}` | `human_edit` `api:approvals.decide` | `detail`의 오류, 409 `evidence_not_found`(`details.path`) |
-| POST | `/api/approvals/suggest` | `B {source_path}` | 202 `{job}` | `human_triggered` `llm:track_b` | 404 `deck_not_found`(`details.source_path`), 409 `claude_disabled`, 503 `workers_unavailable` |
+| POST | `/api/approvals/suggest` | `B {source_path}` | 202 `{job}` | `human_triggered` `llm:track_b`(후보 갱신과 `track_b_status` 기록은 같은 작업의 `worker:knowledge_linker` 배치, 1.5의 '워커가 정한다') | 404 `deck_not_found`(`details.source_path`), 409 `claude_disabled`, 503 `workers_unavailable` |
 | POST | `/api/approvals/unlink` | `B {import_path, slide_number, target_note}` | 201 `{candidate: Candidate, sync: Job \| null}` | `human_edit` `api:approvals.unlink` | 404 `deck_not_found`(`details.import_path`); 409 `auto_link_not_found`(`details: {import_path, slide_number, target_note}`), `note_exists`; 422 `param_invalid`(`details.role`) |
 
 ```ts
@@ -595,7 +595,7 @@ def build_lineage_canvas(graph: LineageGraph, positions: Mapping[str, Box] | Non
 1. `resolve_vault_path(purpose="write")`로 경로를 확인한다. 확장자는 `.canvas`여야 한다.
 2. 디스크의 파일을 읽어 해시가 `If-Match`와 같은지 본다. 다르면 409이고 `current.document`를 싣는다.
 3. `reanchor(document, 디스크 문서)`로 요청을 디스크 문서에 맞추고 5.2의 검증을 한다.
-4. `dumps_canvas(결과)`가 `dumps_canvas(디스크 문서)`와 같으면 쓰지 않고 `changed: false`로 답한다. 디스크의 파일이 다른 들여쓰기로 적혀 있어도 내용이 같으면 다시 쓰지 않는다.
+4. `dumps_canvas(결과)`가 `dumps_canvas(디스크 문서)`와 같으면 쓰지 않고 `changed: false`로 답한다. 디스크의 파일이 다른 들여쓰기로 적혀 있어도 내용이 같으면 다시 쓰지 않는다. `sample_vault/`의 시드 `.canvas`도 이 배치로 저장돼 있어 읽어 다시 쓰면 바이트가 같고, 첫 이동부터 한 줄만 바뀐다. 다른 배치로 적힌 파일의 무변경 저장은 `test_unchanged_save_of_canvas_in_foreign_layout_keeps_its_bytes`가 라우트 수준에서 확인한다(`backend/tests/test_seed_canvas_layout.py`).
 5. `VaultWriter.batch(human_edit, "api:canvas.save", …)` 안에서 `write_canvas(path, text, if_match=…)`를 부른다. 해시는 경로 잠금 안에서 다시 확인된다(`02` 6.3).
 
 `reanchor`의 규칙:
@@ -679,3 +679,8 @@ def build_lineage_canvas(graph: LineageGraph, positions: Mapping[str, Box] | Non
 | 3.5 | 해석할 수 없는 주소와 리다이렉트의 코드, `target`의 프로파일 설정을 활성 프로파일 먼저, 없으면 다른 설치 프로파일에서 찾음을 적음 | wave-3D F4; `safe_fetch.py` `check_url()`, `_redirect_target()`, `web_clipper.py` `_inbox_folder()`, `ProfileRegistry.literature()` |
 | 3.6 | `unlink`의 422 `param_invalid`(`details.role`), 역할 폴더의 대체 순서, 링커 실패의 매핑, 읽을 수 없는 가져오기 노트의 404, 읽을 수 없는 후보·대상 노트의 처리, 폴더 경로의 400, 롤백 보류 중인 경로의 `decide`·`unlink`를 적음 | wave-3E G2; `approvals.py` `_unlink_error()`, `knowledge_store.py` `read_note_file()`, `role_folder()`, `vault_writer.py`의 보류 해제 조건 |
 | 3.14 | 작업이 실패해 열린 채 남은 알림을 다시 확인할 수 있음을 적음 | `core/notifications.py` `confirm()`, `_require_open()` |
+| 1.1(요청 모델 검사) | 모든 /api 요청 모델을 검사하는 테스트 파일과 범위(29개 라우트의 37개 모델), 검사 밖의 multipart 업로드를 적음 | `backend/tests/test_api_request_models.py`; wave-7 P2 |
+| 1.5(주체 테스트) | 두 테스트의 파일과 관찰 방식(감사 로그, 작업과 배치, 새 커밋)을 적고, `—` 규칙의 예외로 편입의 bootstrap 커밋을 적음 | `test_api_request_models.py`, `test_api_write_origins.py`(`SPEC_TABLE`, `BOOTSTRAP_COMMIT`); wave-7 P2 |
+| 2.3(index.html 테스트) | 인라인 스크립트 테스트의 파일과 검사 대상(`frontend/index.html`, 빌드돼 있으면 `frontend/dist/index.html`)을 적음 | `backend/tests/test_frontend_index_html.py`; wave-7 P2 |
+| 3.6(`suggest`의 주체) | 후보 갱신과 `track_b_status` 기록이 같은 작업의 `worker:knowledge_linker` 배치임을 적음 | `test_api_write_origins.py`의 관찰(Track B가 `worker:knowledge_linker` 배치를 연다); wave-7 P2 |
+| 5.3(시드 캔버스 배치) | 시드 `.canvas`가 앱의 배치로 저장돼 첫 이동부터 한 줄만 바뀌고, 다른 배치 파일의 무변경 저장을 확인하는 테스트를 적음 | `sample_vault/90_Dashboards/Device lineage.canvas`, `backend/tests/test_seed_canvas_layout.py`; wave-7 P4 |
