@@ -246,7 +246,9 @@ function CaptureForm({ schema, onBack, onClose }: { schema: FormSchema; onBack?:
     return () => clearTimeout(timer)
   }, [requestJson])
   const previewRequest = useMemo(() => JSON.parse(previewJson) as RenderRequest, [previewJson])
-  const previewEnabled = gate === null && (!patch || previewRequest.target !== undefined)
+  // Judged on the delayed request itself: the server answers it with name_token_missing or invalid_name.
+  const previewNameMissing = nameTokenMissing(schema, previewRequest.values, previewRequest.name ?? '')
+  const previewEnabled = gate === null && !previewNameMissing && (!patch || previewRequest.target !== undefined)
   const preview = useQuery({
     queryKey: keys.renderPreview(previewRequest),
     queryFn: ({ signal }) => previewRender(previewRequest, signal),
@@ -395,7 +397,7 @@ function CaptureForm({ schema, onBack, onClose }: { schema: FormSchema; onBack?:
           {renderErrors.other !== null && <ErrorPanel error={renderErrors.other} />}
         </div>
         <PreviewPanel
-          preview={preview.data}
+          preview={previewNameMissing ? undefined : preview.data}
           pending={preview.isFetching || previewJson !== requestJson}
           error={previewErrors.other}
           needsTarget={patch && targetPath === ''}
