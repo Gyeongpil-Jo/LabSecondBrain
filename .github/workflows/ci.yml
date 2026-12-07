@@ -1,0 +1,144 @@
+# CI of Lab Second Brain Web (docs 07 chapter 8). No secrets are used and
+# ANTHROPIC_API_KEY is never set: every job runs the app without Claude.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # The uv version that produced backend/requirements*.txt byte for byte; the
+  # backend job recompiles them and fails on any difference.
+  UV_VERSION: "0.11.16"
+  NODE_VERSION: "24"
+
+jobs:
+  backend:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+      - uses: astral-sh/setup-uv@v6
+        with:
+          version: ${{ env.UV_VERSION }}
+          enable-cache: true
+          cache-dependency-glob: backend/requirements*.txt
+      - uses: actions/setup-node@v5
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: backend/node_tools/package-lock.json
+      - name: Python environment
+        run: |
+          uv venv --python 3.11
+          uv pip sync backend/requirements.txt backend/requirements-dev.txt
+      - name: Node tools (knap, clip bridge)
+        run: npm ci --ignore-scripts --prefix backend/node_tools
+      - name: ruff
+        run: .venv/bin/ruff check .
+      - name: black
+        run: .venv/bin/black --check .
+      - name: pytest
+        run: .venv/bin/pytest backend/tests -rs
+      - name: Compiled requirements are up to date
+        run: |
+          uv pip compile backend/requirements.in --python-version 3.11 -o backend/requirements.txt
+          uv pip compile backend/requirements-dev.in -c backend/requirements.txt \
+            --python-version 3.11 -o backend/requirements-dev.txt
+          git diff --exit-code backend/requirements.txt backend/requirements-dev.txt
+
+  frontend:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      # The whole repository: vitest reads the shared vectors in ../backend/tests/data/.
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci --ignore-scripts
+      - name: typecheck
+        run: npm run typecheck
+      - name: lint
+        run: npm run lint
+      - name: prettier
+        run: npx prettier --check .
+      - name: vitest
+        run: npm test
+      - name: build
+        run: npm run build
+
+  docker:
+    needs: [backend, frontend]
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      # e2e/conftest.py looks for Chromium here (docs 07 2).
+      PLAYWRIGHT_BROWSERS_PATH: ${{ github.workspace }}/.cache/ms-playwright
+    steps:
+      - uses: actions/checkout@v5
+      # Compose needs VAULT_PATH to load the file at all; env.example supplies it.
+      # The build itself reads no variable.
+      - name: Build the runtime image
+        run: docker compose --env-file env.example build app
+      - name: Build the dev image
+        run: >-
+          docker compose --env-file env.example
+          -f docker-compose.yml -f docker-compose.dev.yml build app
+      # The sample folders and env.example are not in the image (.dockerignore);
+      # the tests that read them get them mounted read-only (Dockerfile, dev stage).
+      - name: Slide rendering tests inside the dev image
+        run: |
+          docker run --rm --network none \
+            -v "$PWD/sample_raw_data:/app/sample_raw_data:ro" \
+            -v "$PWD/sample_ppt_watch:/app/sample_ppt_watch:ro" \
+            -v "$PWD/env.example:/app/env.example:ro" \
+            lab-second-brain-web:dev pytest backend/tests -m requires_soffice -p no:cacheprovider -rs
+      - uses: astral-sh/setup-uv@v6
+        with:
+          version: ${{ env.UV_VERSION }}
+          enable-cache: true
+          cache-dependency-glob: backend/requirements*.txt
+      - name: Python environment for the end-to-end tests
+        run: |
+          uv venv --python 3.11
+          uv pip sync backend/requirements.txt backend/requirements-dev.txt
+      - name: Playwright Chromium
+        id: browser
+        run: .venv/bin/playwright install --with-deps chromium
+      # Each pytest session starts its own compose project lsb-e2e (e2e/compose.env)
+      # and wipes data/e2e/ first, so the logs of one run are uploaded before the next.
+      - name: API end-to-end tests
+        run: .venv/bin/pytest e2e -m e2e -rs
+      - name: Upload end-to-end logs
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-logs
+          path: data/e2e/logs/
+          if-no-files-found: ignore
+      - name: Screen smoke tests
+        if: ${{ !cancelled() && steps.browser.outcome == 'success' }}
+        run: .venv/bin/pytest e2e -m ui -rs
+      - name: Upload screen captures and logs
+        if: ${{ !cancelled() && steps.browser.outcome == 'success' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: ui-shots-and-logs
+          path: |
+            data/e2e/shots/
+            data/e2e/logs/
+          if-no-files-found: ignore
