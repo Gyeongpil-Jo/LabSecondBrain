@@ -1,7 +1,7 @@
 # Lab Second Brain Web — 설계 문서 (개요)
 
 - 작성일: 2026-12-06
-- 요구 사항 원문: [`develop.md`](../../../develop.md), 스키마 기준: [`schema.md`](../../../schema.md)
+- 요구 사항 원문: [`develop.md`](../../requirements/develop.md), 스키마 기준: [`schema.md`](../../requirements/schema.md)
 - 상태: 확정. 2026-12-06에 사용자가 검토 없이 구현을 진행하도록 지시했다. 9장의 항목은 기본값으로 구현한다.
 
 이 문서는 전체 설계의 기준이다. 영역별 상세는 [7장](#7-문서-구성)의 하위 문서에 있고, 하위 문서는 이 문서의 결정(D-번호)과 이름 규칙을 따른다. 서로 어긋나면 이 문서가 우선한다.
@@ -283,3 +283,4 @@ flowchart LR
 | 6. 공통 이름 규칙(환경 변수) | `LSB_DEV`를 더했다 | 앱이 읽는 환경 변수다(`backend/settings.py`) |
 | 6. 공통 이름 규칙(불확실성 표기) | 색인, 표 조회 결과 행, SQL 뷰에서 `⟦?⟧`가 어떻게 보이는지 적었다 | `table_service.py`가 결과 행에 `⟦?⟧`를 넣는다(`Indexer.raw_properties_of()`) |
 | 9. 기본값으로 진행하는 항목(2번) | 바꾸는 곳이 `.labsb/vault.yaml`의 `git.track_generated_attachments`라고 적었다 | `vault_state.py`의 `new_vault_mapping` |
+| 머리말 | 요구 사항 원문과 스키마 기준의 링크를 `docs/requirements/`의 파일로 바꿨다 | Step 6에서 `develop.md`, `schema.md`를 `docs/requirements/`로 옮긴다(9장 5) |
