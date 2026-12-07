@@ -2,16 +2,21 @@
 
 from __future__ import annotations
 
+import hashlib
 import logging
 import re
+import subprocess
 from collections.abc import Iterator
 from pathlib import Path
 
 import anyio
 import pytest
-from fastapi import FastAPI, Request, WebSocket
+from fastapi import FastAPI, Request, UploadFile, WebSocket
+from fastapi.params import Form
 from fastapi.responses import JSONResponse, Response, StreamingResponse
+from fastapi.routing import iter_route_contexts
 from fastapi.testclient import TestClient
+from pydantic import BaseModel
 from starlette.types import Message, Receive, Scope, Send
 from starlette.websockets import WebSocketDisconnect
 
@@ -25,7 +30,13 @@ from backend.api.security import (
     content_security_policy,
     install_frontend_routes,
 )
-from backend.tests.conftest import ApiTestClient, api_routes
+from backend.settings import Settings
+from backend.tests.conftest import (
+    INDEX_READY_TIMEOUT_S,
+    ApiTestClient,
+    api_routes,
+    open_api_client,
+)
 
 ALLOWED_HOSTS = ("localhost", "127.0.0.1", "[::1]")
 GOOD_HOST = "localhost:8080"
@@ -35,6 +46,9 @@ UNSAFE_METHODS = ("POST", "PUT", "PATCH", "DELETE")
 REQUEST_ID = re.compile(r"[0-9a-f]{16}")
 INDEX_HTML = b"<!doctype html><html><body><div id=root></div></body></html>"
 MIB = 1024 * 1024
+JSON_LOOKING_BODY = b'{"name": "x"}'
+PATH_PARAMETER = re.compile(r"\{[^}]+\}")
+PATH_PARAMETER_VALUE = "x"
 
 EXPECTED_CSP = (
     "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
@@ -46,6 +60,10 @@ EXPECTED_CSP = (
 
 def _sse() -> Iterator[bytes]:
     yield b"data: hi\n\n"
+
+
+class _NamePayload(BaseModel):
+    name: str
 
 
 def _build_app(dist: Path, *, dev: bool = False) -> FastAPI:
@@ -71,6 +89,18 @@ def _build_app(dist: Path, *, dev: bool = False) -> FastAPI:
     @app.post("/api/notes")
     async def create_note(request: Request) -> dict[str, int]:
         return {"size": len(await request.body())}
+
+    @app.post("/api/json-body")
+    def json_body(payload: _NamePayload) -> dict[str, str]:
+        return {"name": payload.name}
+
+    @app.post("/api/optional-json-body")
+    def optional_json_body(payload: _NamePayload | None = None) -> dict[str, bool]:
+        return {"empty": payload is None}
+
+    @app.post("/api/upload")
+    async def upload(file: UploadFile) -> dict[str, int]:
+        return {"size": len(await file.read())}
 
     @app.get("/api/events")
     def events() -> StreamingResponse:
@@ -683,6 +713,208 @@ def test_note_creation_accepts_larger_body(client: TestClient) -> None:
     response = client.post("/api/notes", content=b"x" * size, headers=LSB_OK)
 
     assert response.json() == {"size": size}
+
+
+# --- 1.1 JSON content type ------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "content_type",
+    [
+        "text/plain",
+        "text/plain; charset=utf-8",
+        "application/x-www-form-urlencoded",
+        "multipart/form-data; boundary=x",
+        "application/merge-patch+json",
+        "application/jsonx",
+        "",
+    ],
+)
+def test_json_body_route_with_other_content_type_returns_415(
+    client: TestClient, content_type: str
+) -> None:
+    response = client.post(
+        "/api/json-body",
+        content=JSON_LOOKING_BODY,
+        headers={**LSB_OK, "content-type": content_type},
+    )
+
+    assert response.status_code == 415
+    assert _code(response) == "unsupported_media_type"
+    assert response.json()["error"]["request_id"] == response.headers["x-request-id"]
+
+
+@pytest.mark.parametrize(
+    "content_type",
+    ["application/json", "application/json; charset=utf-8", "Application/JSON"],
+)
+def test_json_body_route_with_json_content_type_is_accepted(
+    client: TestClient, content_type: str
+) -> None:
+    response = client.post(
+        "/api/json-body",
+        content=JSON_LOOKING_BODY,
+        headers={**LSB_OK, "content-type": content_type},
+    )
+
+    assert response.status_code == 200
+    assert response.json() == {"name": "x"}
+
+
+def test_json_body_route_without_content_type_returns_415(client: TestClient) -> None:
+    response = client.post("/api/json-body", content=JSON_LOOKING_BODY, headers=LSB_OK)
+
+    assert "content-type" not in response.request.headers
+    assert response.status_code == 415
+    assert _code(response) == "unsupported_media_type"
+
+
+def test_streamed_json_body_with_text_plain_returns_415(client: TestClient) -> None:
+    def chunks() -> Iterator[bytes]:
+        yield JSON_LOOKING_BODY
+
+    response = client.post(
+        "/api/json-body",
+        content=chunks(),
+        headers={**LSB_OK, "content-type": "text/plain"},
+    )
+
+    assert response.status_code == 415
+    assert _code(response) == "unsupported_media_type"
+
+
+def test_json_body_route_without_body_is_not_media_checked(client: TestClient) -> None:
+    response = client.post(
+        "/api/optional-json-body", headers={**LSB_OK, "content-type": "text/plain"}
+    )
+
+    assert response.status_code == 200
+    assert response.json() == {"empty": True}
+
+
+def test_multipart_upload_route_is_not_media_checked(client: TestClient) -> None:
+    response = client.post(
+        "/api/upload", files={"file": ("rows.csv", b"a,b\n1,2\n")}, headers=LSB_OK
+    )
+
+    assert response.status_code == 200
+    assert response.json() == {"size": 8}
+
+
+@pytest.mark.parametrize(
+    ("method", "path"),
+    [
+        ("POST", "/api/echo"),
+        ("POST", "/mcp"),
+        ("POST", "/mcp/"),
+        ("GET", "/api/events"),
+    ],
+)
+def test_routes_without_json_body_are_not_media_checked(
+    client: TestClient, method: str, path: str
+) -> None:
+    response = client.request(
+        method,
+        path,
+        content=JSON_LOOKING_BODY,
+        headers={**LSB_OK, "content-type": "text/plain"},
+    )
+
+    assert response.status_code == 200
+
+
+def test_oversized_text_body_returns_413_before_415(client: TestClient) -> None:
+    response = client.post(
+        "/api/json-body",
+        content=b"x" * (JSON_BODY_LIMIT + 1),
+        headers={**LSB_OK, "content-type": "text/plain"},
+    )
+
+    assert response.status_code == 413
+    assert _code(response) == "payload_too_large"
+
+
+def _json_body_routes(app: FastAPI) -> list[tuple[str, str]]:
+    """``(method, path)`` of every route whose handler reads a JSON body."""
+    found: list[tuple[str, str]] = []
+    for context in iter_route_contexts(app.routes):
+        body_field = getattr(context, "body_field", None)
+        if body_field is None or isinstance(body_field.field_info, Form):
+            continue
+        for method in sorted(context.methods or ()):
+            found.append((method, str(context.path)))
+    return found
+
+
+def _vault_fingerprint(vault: Path) -> tuple[str, dict[str, str]]:
+    """Git ``HEAD`` and the sha256 of every file outside ``.git``."""
+    head = subprocess.run(
+        ["git", "-C", str(vault), "rev-parse", "HEAD"],
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.strip()
+    files = {
+        path.relative_to(vault)
+        .as_posix(): hashlib.sha256(path.read_bytes())
+        .hexdigest()
+        for path in vault.rglob("*")
+        if path.is_file() and ".git" not in path.relative_to(vault).parts
+    }
+    return head, files
+
+
+@pytest.fixture
+def default_routes_client(app_settings: Settings) -> Iterator[ApiTestClient]:
+    """The served app's routes (``/mcp`` included); no Step 3 services run."""
+    from backend.main import DEFAULT_ROUTE_INSTALLERS, create_app
+
+    app = create_app(app_settings, route_installers=DEFAULT_ROUTE_INSTALLERS)
+    with open_api_client(app) as client:
+        assert client.ctx.wait_index_ready(INDEX_READY_TIMEOUT_S)
+        yield client
+
+
+def test_every_json_body_route_rejects_text_plain_with_415_and_keeps_vault(
+    default_routes_client: ApiTestClient, app_settings: Settings
+) -> None:
+    app = default_routes_client.app
+    assert isinstance(app, FastAPI)
+    routes = _json_body_routes(app)
+    before = _vault_fingerprint(app_settings.vault_path)
+
+    for method, path in routes:
+        url = PATH_PARAMETER.sub(PATH_PARAMETER_VALUE, path)
+        response = default_routes_client.request(
+            method,
+            url,
+            content=JSON_LOOKING_BODY,
+            headers={"content-type": "text/plain"},
+        )
+        assert response.status_code == 415, (method, path, response.text)
+        assert _code(response) == "unsupported_media_type", (method, path)
+
+    assert _vault_fingerprint(app_settings.vault_path) == before
+    assert {
+        ("POST", "/api/notes"),
+        ("PUT", "/api/notes/file"),
+        ("PATCH", "/api/notes/properties"),
+        ("PUT", "/api/canvas/file"),
+        ("POST", "/api/vault/adoption"),
+        ("PUT", "/api/profiles/{profile_id}/file"),
+    } <= set(routes)
+    assert ("POST", "/api/templates/batch/preview") not in routes
+
+
+def test_assembled_multipart_upload_route_is_not_media_checked(
+    default_routes_client: ApiTestClient,
+) -> None:
+    response = default_routes_client.post(
+        "/api/templates/batch/preview",
+        files={"file": ("rows.csv", b"a,b\n1,2\n")},
+    )
+
+    assert response.status_code != 415
 
 
 # --- unexpected errors and logging ------------------------------------------------

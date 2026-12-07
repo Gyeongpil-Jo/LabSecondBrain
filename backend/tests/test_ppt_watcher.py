@@ -8,9 +8,14 @@ tools (they run in the Docker image, docs 07).
 
 from __future__ import annotations
 
+import errno
+import io
 import os
 import shutil
-from collections.abc import Iterator, Sequence
+import struct
+import zipfile
+import zlib
+from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
@@ -26,13 +31,26 @@ from backend.core.note_file import UNCERTAIN, parse_note
 from backend.core.notifications import NotificationService
 from backend.core.ppt_format import parse_import_note, slide_label
 from backend.core.proc import ToolResult, ToolUnavailableError
+from backend.core.vault_indexer import DEFAULT_TREE_KINDS, Indexer, TreeResult
 from backend.settings import build_settings
 from backend.tests.conftest import INDEX_READY_TIMEOUT_S, app_environ
 from backend.tests.worker_fakes import make_supervisor, running_supervisor, wait_for_job
+from backend.workers import ppt_deck as deck_module
 from backend.workers import ppt_watcher as watcher_module
 from backend.workers import supervisor as supervisor_module
-from backend.workers.jobs import PRIORITY_HUMAN, PRIORITY_PERIODIC, Job, JobHandle
-from backend.workers.ppt_deck import copy_with_hash, extract_slides
+from backend.workers.jobs import (
+    PRIORITY_HUMAN,
+    PRIORITY_PERIODIC,
+    Job,
+    JobFailedError,
+    JobHandle,
+)
+from backend.workers.ppt_deck import (
+    DeckError,
+    content_hash,
+    copy_with_hash,
+    extract_slides,
+)
 from backend.workers.ppt_gate import SeenEntry, StabilityGate, list_decks
 from backend.workers.ppt_render import (
     SlideRenderer,
@@ -70,6 +88,13 @@ QUIET_S: Final = 2.0
 GIVE_UP_S: Final = 120.0
 HUNDRED: Final = 100
 REQUIRE_SOFFICE_ENV: Final = "LSB_REQUIRE_SOFFICE"
+COPIED_NOTE: Final = SAMPLE_NOTE.removesuffix(".import.md") + ".import 1.md"
+MOVED_NOTE: Final = "00_Inbox/LabMeeting-261006.import.md"
+CORRUPT_MEMBER: Final = "ppt/slides/slide1.xml"
+LOCAL_HEADER_BYTES: Final = 30
+LOCAL_NAME_LENGTHS_AT: Final = 26
+SMALL_FILE_LIMIT: Final = 10
+SHORT_TREE_LIMIT: Final = 1
 
 
 # --- fakes ------------------------------------------------------------------------
@@ -274,6 +299,73 @@ def edited_slides(text: str) -> tuple[SlideSpec, ...]:
     """The sample deck with the first slide's body replaced."""
     first = SlideSpec(SLIDES[0].title, (text,), notes=SLIDES[0].notes)
     return (first, *SLIDES[1:])
+
+
+def refresh(ctx: AppContext, *paths: str) -> None:
+    assert ctx.indexer is not None
+    ctx.indexer.refresh_paths(list(paths))
+
+
+def write_deck_with_corrupt_member(target: Path) -> None:
+    """The sample deck with one deflate byte of a slide flipped (a zlib error).
+
+    The central directory and ``[Content_Types].xml`` stay intact, so the deck
+    passes the gate and fails only when the member is unpacked.
+    """
+    data = DECK_PATH.read_bytes()
+    with zipfile.ZipFile(io.BytesIO(data)) as archive:
+        info = archive.getinfo(CORRUPT_MEMBER)
+    assert info.compress_type == zipfile.ZIP_DEFLATED
+    lengths_at = info.header_offset + LOCAL_NAME_LENGTHS_AT
+    name_length, extra_length = struct.unpack("<HH", data[lengths_at : lengths_at + 4])
+    start = info.header_offset + LOCAL_HEADER_BYTES + name_length + extra_length
+    end = start + info.compress_size
+    for offset in range(start, end):
+        trial = bytearray(data)
+        trial[offset] ^= 0xFF
+        try:
+            zlib.decompress(bytes(trial[start:end]), -zlib.MAX_WBITS)
+        except zlib.error:
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(bytes(trial))
+            return
+    raise AssertionError("no byte flip gives a zlib error")
+
+
+def default_tree_limit(
+    monkeypatch: pytest.MonkeyPatch, indexer: Indexer, default_limit: int
+) -> None:
+    """``indexer.tree()`` cuts at ``default_limit`` unless the caller passes one."""
+    original: Callable[..., TreeResult] = indexer.tree
+
+    def tree(
+        *, kinds: Sequence[str] = DEFAULT_TREE_KINDS, limit: int = default_limit
+    ) -> TreeResult:
+        return original(kinds=kinds, limit=limit)
+
+    monkeypatch.setattr(indexer, "tree", tree)
+
+
+@dataclass
+class CountingCopy:
+    """``copy_with_hash`` that counts its calls and may raise instead."""
+
+    error: OSError | None = None
+    calls: int = 0
+
+    def __call__(self, source: Path, target: Path) -> str:
+        self.calls += 1
+        if self.error is not None:
+            raise self.error
+        return copy_with_hash(source, target)
+
+
+def periodic_rescan_queued(watcher: PptWatcher, clock: FakeClock) -> int:
+    submitted = Submitted()
+    summary = watcher.rescan(origin=WriteOrigin.AGENT, submit=submitted)
+    clock.advance(QUIET_S)
+    watcher.drain_gate(submitted)
+    return int(str(summary["queued"]))
 
 
 # --- the folder and the stabilisation gate (03 4.1) ----------------------------------
@@ -789,6 +881,283 @@ def test_corrupt_deck_raises_ppt_failed_and_same_bytes_are_not_retried(
 
     assert retried.result["error_code"] == "unreadable"
     assert open_notifications(ctx, "ppt_failed")[0]["count"] == 2
+
+
+def test_deck_with_corrupt_member_raises_ppt_failed_and_is_not_retried(
+    watcher: PptWatcher, ctx: AppContext, ppt_root: Path, clock: FakeClock
+) -> None:
+    broken = f"{PROJECT}/broken-member.pptx"
+    write_deck_with_corrupt_member(ppt_root / broken)
+
+    run = run_import(watcher, broken)
+
+    assert run.result["outcome"] == "failed"
+    assert run.result["error_code"] == "unreadable"
+    [notification] = open_notifications(ctx, "ppt_failed")
+    assert notification["params"] == {"code": "unreadable", "source_path": broken}
+    seen = watcher.cache.get(broken)
+    assert seen is not None and seen.failed is True
+    assert periodic_rescan_queued(watcher, clock) == 0
+
+
+def test_failed_deck_that_later_imports_resolves_its_ppt_failed(
+    watcher: PptWatcher, ctx: AppContext, ppt_root: Path
+) -> None:
+    broken = f"{PROJECT}/later-fixed.pptx"
+    other = f"{PROJECT}/still-broken.pptx"
+    (ppt_root / broken).write_bytes(b"this is not a presentation")
+    (ppt_root / other).write_bytes(b"also not a presentation")
+    assert run_import(watcher, broken).result["outcome"] == "failed"
+    assert run_import(watcher, other).result["outcome"] == "failed"
+    assert len(open_notifications(ctx, "ppt_failed")) == 2
+
+    save_deck(ppt_root / broken, [SlideSpec("Fixed", ("now readable",))])
+    fixed = run_import(watcher, broken)
+
+    assert fixed.result["outcome"] == "imported"
+    [left] = open_notifications(ctx, "ppt_failed")
+    assert left["params"] == {"code": "unreadable", "source_path": other}
+
+
+def test_deck_restored_to_imported_bytes_resolves_its_ppt_failed(
+    watcher: PptWatcher, ctx: AppContext, ppt_root: Path
+) -> None:
+    target = copy_sample(ppt_root)
+    assert run_import(watcher).result["outcome"] == "imported"
+    target.write_bytes(b"this is not a presentation")
+    assert run_import(watcher).result["outcome"] == "failed"
+    assert len(open_notifications(ctx, "ppt_failed")) == 1
+
+    copy_sample(ppt_root)
+    restored = run_import(watcher)
+
+    assert restored.result["outcome"] == "unchanged"
+    assert open_notifications(ctx, "ppt_failed") == []
+
+
+def test_deck_restored_to_imported_content_resolves_its_ppt_failed(
+    watcher: PptWatcher, ctx: AppContext, ppt_root: Path
+) -> None:
+    target = save_deck(ppt_root / SAMPLE_DECK, SLIDES)
+    assert run_import(watcher).result["outcome"] == "imported"
+    imported_sha = frontmatter(ctx, SAMPLE_NOTE)["source_sha256"]
+    target.write_bytes(b"this is not a presentation")
+    assert run_import(watcher).result["outcome"] == "failed"
+    assert len(open_notifications(ctx, "ppt_failed")) == 1
+    resaved = build_deck(SLIDES)
+    resaved.core_properties.revision = 2
+    resaved.save(str(target))
+
+    restored = run_import(watcher)
+
+    assert restored.result["outcome"] == "unchanged"
+    seen = watcher.cache.get(SAMPLE_DECK)
+    assert seen is not None and seen.source_sha256 != imported_sha
+    assert open_notifications(ctx, "ppt_failed") == []
+
+
+def test_content_hash_of_corrupt_member_raises_deck_error(tmp_path: Path) -> None:
+    broken = tmp_path / "broken-member.pptx"
+    write_deck_with_corrupt_member(broken)
+
+    with pytest.raises(DeckError) as raised:
+        content_hash(broken)
+
+    assert raised.value.code == "unreadable"
+
+
+def test_extract_slides_over_slide_limit_raises_too_many_slides(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    deck = save_deck(tmp_path / "deck.pptx", SLIDES)
+    monkeypatch.setattr(deck_module, "MAX_SLIDES", 1)
+
+    with pytest.raises(DeckError) as raised:
+        extract_slides(deck)
+
+    assert raised.value.code == "too_many_slides"
+
+
+def test_unexpected_error_reading_deck_marks_failed_and_is_not_retried(
+    watcher: PptWatcher,
+    ctx: AppContext,
+    ppt_root: Path,
+    clock: FakeClock,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    copy_sample(ppt_root)
+
+    def broken_extract(path: Path) -> tuple[object, ...]:
+        raise RuntimeError("python-pptx surprise")
+
+    monkeypatch.setattr(watcher_module, "extract_slides", broken_extract)
+
+    run = run_import(watcher)
+
+    assert run.result["outcome"] == "failed"
+    assert run.result["error_code"] == "unreadable"
+    assert len(open_notifications(ctx, "ppt_failed")) == 1
+    seen = watcher.cache.get(SAMPLE_DECK)
+    assert seen is not None and seen.failed is True
+    assert periodic_rescan_queued(watcher, clock) == 0
+
+
+def test_import_copy_oserror_marks_failed_and_is_not_retried(
+    watcher: PptWatcher,
+    ctx: AppContext,
+    ppt_root: Path,
+    clock: FakeClock,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    copy_sample(ppt_root)
+    failing = CountingCopy(OSError(errno.ENOSPC, "No space left on device"))
+    monkeypatch.setattr(watcher_module, "copy_with_hash", failing)
+
+    run = run_import(watcher)
+
+    assert run.result["outcome"] == "failed"
+    assert run.result["error_code"] == "unreadable"
+    assert not vault_path(ctx, SAMPLE_NOTE).exists()
+    deck = watcher_module.deck_file(ppt_root, SAMPLE_DECK)
+    assert deck is not None
+    seen = watcher.cache.unchanged(deck)
+    assert seen is not None and seen.failed is True
+    [notification] = open_notifications(ctx, "ppt_failed")
+    assert notification["params"] == {"code": "unreadable", "source_path": SAMPLE_DECK}
+    assert periodic_rescan_queued(watcher, clock) == 0
+    assert run_import(watcher).result["error_code"] == "unreadable"
+    assert failing.calls == 1
+
+
+def test_import_deck_over_size_limit_is_refused_without_copy(
+    watcher: PptWatcher,
+    ctx: AppContext,
+    ppt_root: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    copy_sample(ppt_root)
+    counting = CountingCopy()
+    monkeypatch.setattr(watcher_module, "copy_with_hash", counting)
+    monkeypatch.setattr(deck_module, "MAX_FILE_BYTES", SMALL_FILE_LIMIT)
+
+    run = run_import(watcher)
+
+    assert run.result["outcome"] == "failed"
+    assert run.result["error_code"] == "too_large"
+    assert counting.calls == 0
+    [notification] = open_notifications(ctx, "ppt_failed")
+    assert notification["params"] == {"code": "too_large", "source_path": SAMPLE_DECK}
+    seen = watcher.cache.get(SAMPLE_DECK)
+    assert seen is not None and seen.failed is True
+
+
+def test_reimport_with_copied_import_note_updates_original(
+    watcher: PptWatcher, ctx: AppContext, ppt_root: Path
+) -> None:
+    target = save_deck(ppt_root / SAMPLE_DECK, SLIDES)
+    run_import(watcher)
+    copied = read_note(ctx, SAMPLE_NOTE)
+    vault_path(ctx, COPIED_NOTE).write_text(copied, encoding="utf-8")
+    refresh(ctx, COPIED_NOTE)
+    save_deck(target, edited_slides("A new first slide"))
+
+    run = run_import(watcher)
+
+    assert run.result["outcome"] == "imported"
+    assert run.result["path"] == SAMPLE_NOTE
+    assert "A new first slide" in read_note(ctx, SAMPLE_NOTE)
+    assert read_note(ctx, COPIED_NOTE) == copied
+
+
+def test_reimport_refused_by_policy_fails_once_and_notifies(
+    watcher: PptWatcher, ctx: AppContext, ppt_root: Path
+) -> None:
+    target = save_deck(ppt_root / SAMPLE_DECK, SLIDES)
+    run_import(watcher)
+    vault_path(ctx, SAMPLE_NOTE).rename(vault_path(ctx, MOVED_NOTE))
+    refresh(ctx, SAMPLE_NOTE, MOVED_NOTE)
+    moved = read_note(ctx, MOVED_NOTE)
+    save_deck(target, edited_slides("A new first slide"))
+
+    run = run_import(watcher)
+    again = run_import(watcher)
+
+    assert run.result["outcome"] == "failed"
+    assert run.result["error_code"] == "default_deny"
+    assert again.result == {
+        "outcome": "failed",
+        "path": None,
+        "slides_rendered": None,
+        "error_code": run.result["error_code"],
+    }
+    assert read_note(ctx, MOVED_NOTE) == moved
+    [notification] = open_notifications(ctx, "ppt_failed")
+    assert notification["count"] == 1
+    assert notification["params"] == {
+        "code": run.result["error_code"],
+        "source_path": SAMPLE_DECK,
+    }
+    seen = watcher.cache.get(SAMPLE_DECK)
+    assert seen is not None and seen.failed is True
+
+
+def test_imported_decks_ignores_tree_limit(
+    watcher: PptWatcher,
+    ctx: AppContext,
+    ppt_root: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    copy_sample(ppt_root)
+    run_import(watcher)
+    assert ctx.indexer is not None
+    default_tree_limit(monkeypatch, ctx.indexer, SHORT_TREE_LIMIT)
+
+    decks = imported_decks(ctx.indexer)
+
+    assert [deck.path for deck in decks] == [SAMPLE_NOTE]
+
+
+def test_imported_decks_found_beyond_tree_limit(
+    watcher: PptWatcher,
+    ctx: AppContext,
+    ppt_root: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    assert ctx.indexer is not None
+    default_tree_limit(monkeypatch, ctx.indexer, SHORT_TREE_LIMIT)
+    target = save_deck(ppt_root / SAMPLE_DECK, SLIDES)
+    first = run_import(watcher)
+    save_deck(target, edited_slides("A new first slide"))
+
+    second = run_import(watcher)
+
+    assert first.result["path"] == SAMPLE_NOTE
+    assert second.result["outcome"] == "imported"
+    assert second.result["path"] == SAMPLE_NOTE
+    folder = vault_path(ctx, SAMPLE_NOTE).parent
+    assert [entry.name for entry in folder.iterdir()] == [Path(SAMPLE_NOTE).name]
+
+
+def test_profile_without_imports_folder_fails_with_role_folder_missing(
+    watcher: PptWatcher,
+    ctx: AppContext,
+    ppt_root: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    copy_sample(ppt_root)
+    profile = ctx.registry.active()
+    folders = {
+        role: folder
+        for role, folder in profile.folders.items()
+        if role != "ppt_imports"
+    }
+    without = profile.model_copy(update={"folders": folders})
+    monkeypatch.setattr(ctx.registry, "active", lambda: without)
+
+    with pytest.raises(JobFailedError) as raised:
+        run_import(watcher)
+
+    assert raised.value.code == "role_folder_missing"
 
 
 def test_missing_source_file_is_failed_without_notification(

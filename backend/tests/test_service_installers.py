@@ -65,6 +65,9 @@ class _RecordingNotifier:
         self.calls.append(type)
         return None
 
+    def resolve(self, type: str, path: str | None) -> int:
+        return 0
+
 
 def test_app_with_wave3_installers_starts_and_stops_cleanly(
     app_settings: Settings, caplog: pytest.LogCaptureFixture

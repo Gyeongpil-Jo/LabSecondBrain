@@ -345,7 +345,11 @@ class AnalysisChecker:
         ids: set[str] = set()
         for index, plugin in enumerate(self.context.profile.analysis_plugins):
             path = f"analysis_plugins[{index}]"
-            if plugin.id in ids:
+            if not ITEM_ID_PATTERN.fullmatch(plugin.id):
+                # The id is the name in ``origin_detail`` ``plugin:<id>`` (01 2.5).
+                message = f"bad plugin id {plugin.id!r}"
+                self.context.add("schema_error", f"{path}.id", message)
+            elif plugin.id in ids:
                 self.context.add("schema_error", f"{path}.id", "repeated plugin id")
             ids.add(plugin.id)
             for value in plugin.when:

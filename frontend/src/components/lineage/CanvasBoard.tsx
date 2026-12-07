@@ -19,7 +19,7 @@ import {
   type XYPosition,
 } from '@xyflow/react'
 import { FileText, Group, Link2, Save, Trash2, Type } from 'lucide-react'
-import { useMemo, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { createCanvas, getCanvas, saveCanvas } from '@/api/canvas'
 import { isApiError } from '@/api/client'
 import { keys } from '@/api/keys'
@@ -37,6 +37,7 @@ import {
 } from '@/components/lineage/canvasConflict'
 import { CanvasBoardContext, canvasNodeTypes, type CanvasBoardContextValue } from '@/components/lineage/canvasNodes'
 import { useColorMode } from '@/components/lineage/useColorMode'
+import { usePaletteSave } from '@/components/shell/CommandPalette'
 import { useFeatureGates } from '@/components/shell/useFeatureGates'
 import { errorMessage, useLanguage, useT, type Translate } from '@/i18n'
 import {
@@ -426,6 +427,18 @@ function CanvasEditor({ path, disk }: { path: string; disk: CanvasDoc }) {
 
   const pickViolation = (violation: CanvasViolation): void => selectElement(violation.element_id)
   const saving = save.isPending || recreate.isPending
+
+  // 06 2.7: the palette's "note.save" saves the open canvas like the toolbar button, with the
+  // editor's rules: registered only while there are changes and the vault can be written.
+  const latestSave = useRef<() => void>(() => {})
+  useEffect(() => {
+    latestSave.current = () => {
+      if (!saving) save.mutate({ document: out, ifMatch: base.sha256 })
+    }
+  })
+  const saveNow = useCallback(() => latestSave.current(), [])
+  usePaletteSave(dirty && !readOnly ? saveNow : null)
+
   const savedViewport = viewports.get(path)
   const counts = conflict?.current ? conflictCounts(out, conflict.current.document) : null
 

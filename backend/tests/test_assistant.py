@@ -7,6 +7,8 @@ import hashlib
 import json
 import logging
 import sqlite3
+import subprocess
+import sys
 from collections.abc import AsyncIterator, Callable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
@@ -26,16 +28,22 @@ from backend.core.assistant import (
     AssistantService,
     ConversationStore,
     NewTurn,
+    NoteInfo,
     NoteLookup,
     body_blocks,
     build_service,
+    lineage_line,
+    property_lines,
     question_terms,
 )
 from backend.core.claude_client import DEFAULT_MODEL, ClaudeService
 from backend.core.claude_prompts import (
+    BLOCK_MAX_CHARS,
     EXCERPT_CHAR_BUDGET,
+    EXCERPT_TITLE_MAX_CHARS,
     PROMPT_VERSION,
     QA_SYSTEM_PROMPT,
+    TRUNCATION_MARK,
     Excerpt,
 )
 from backend.core.note_file import patch_frontmatter
@@ -270,6 +278,133 @@ def test_retrieve_import_note_sends_matching_slides_instead_of_body(
     assert slides[0].title == f"{DECK}, Slide 02 [generated: {DECK_GENERATED_BY}]"
     assert slides[0].blocks == [SLIDE_TWO_TEXT, SLIDE_TWO_NOTES]
     assert f"vault://{DECK_PATH}" not in sources_of(excerpts)
+
+
+HUGE_TITLE: Final = "graphene raman peak " * 2250
+OTHER_NOTE_SOURCE: Final = "vault://40_Literature/@park2024disorder.import.md"
+
+
+def huge_title_clip() -> str:
+    """An inbox clip as the web clipper writes it, with a 45,000-character title."""
+    return (
+        "---\n"
+        f'title: "{HUGE_TITLE}"\n'
+        'url: "https://example.com/page"\n'
+        'site: "example"\n'
+        'clipped: "2026-12-06"\n'
+        'generated_by: "worker:web_clipper"\n'
+        "---\n"
+        "# Clipped page\n\nSome clipped text.\n"
+    )
+
+
+def test_retrieve_note_with_huge_title_property_keeps_other_excerpts(
+    harness: Harness,
+) -> None:
+    question = "graphene raman peak"
+    before = harness.retriever().retrieve(question)
+    assert any(e.source.startswith(OTHER_NOTE_SOURCE) for e in before)
+    add_note(harness.ctx, "00_Inbox/long title clip.md", huge_title_clip())
+
+    excerpts = harness.retriever().retrieve(question)
+
+    assert all(len(b) <= BLOCK_MAX_CHARS for e in excerpts for b in e.blocks)
+    assert all(len(e.title) <= EXCERPT_TITLE_MAX_CHARS for e in excerpts)
+    assert any(e.source.startswith(OTHER_NOTE_SOURCE) for e in excerpts)
+    clip_props = [
+        e for e in excerpts if e.source == "vault://00_Inbox/long title clip.md#props"
+    ]
+    assert len(clip_props) == 1
+    title_lines = [b for b in clip_props[0].blocks if b.startswith("title: ")]
+    assert len(title_lines) == 1 and title_lines[0].endswith(TRUNCATION_MARK)
+
+
+def test_property_lines_cap_each_key_to_one_block() -> None:
+    info = NoteInfo(
+        path="00_Inbox/x.md",
+        name="x",
+        type=None,
+        title=None,
+        generated_by=None,
+        properties=(("title", ("t" * 5_000,)), ("site", ("example", "other"))),
+    )
+
+    lines = property_lines(info)
+
+    assert len(lines) == 2
+    assert len(lines[0]) <= BLOCK_MAX_CHARS and lines[0].startswith("title: ttt")
+    assert lines[1] == "site: example, other"
+
+
+def test_lineage_line_keeps_short_line_and_caps_long_one() -> None:
+    assert (
+        lineage_line("parent", "sample", "S-261006-01", "sample")
+        == "parent (sample): S-261006-01, via sample"
+    )
+
+    long_line = lineage_line("child", "analysis", "A" * 5_000, "measurements")
+
+    assert len(long_line) <= BLOCK_MAX_CHARS
+    assert long_line.endswith(TRUNCATION_MARK)
+
+
+# --- the guarded note reader (claude-mcp-5) ------------------------------------------
+
+OUTSIDE_TEXT: Final = "zebrafishword OUTSIDE-VAULT-SECRET-TEXT"
+
+
+def outside_folder(ctx: AppContext) -> Path:
+    """A folder next to the vault (not inside it)."""
+    folder = ctx.vault_state.vault_path.parent / "outside"
+    folder.mkdir(exist_ok=True)
+    return folder
+
+
+def test_retrieve_note_swapped_for_symlink_is_not_read(harness: Harness) -> None:
+    rel = "80_Ideas/Symlinked idea.md"
+    add_note(harness.ctx, rel, "# Idea\n\nzebrafishword inside the vault\n")
+    outside = outside_folder(harness.ctx) / "secret.md"
+    outside.write_text(f"# Outside\n\n{OUTSIDE_TEXT}\n", encoding="utf-8")
+    note = harness.ctx.vault_state.vault_path / rel
+    note.unlink()
+    note.symlink_to(outside)
+
+    excerpts = harness.retriever().retrieve("zebrafishword")
+
+    blocks = [block for excerpt in excerpts for block in excerpt.blocks]
+    assert not any("OUTSIDE-VAULT-SECRET" in block for block in blocks)
+    assert f"vault://{rel}" not in sources_of(excerpts)
+
+
+def test_retrieve_note_under_symlinked_folder_is_not_read(harness: Harness) -> None:
+    rel = "80_Ideas/Linked/Inner idea.md"
+    add_note(harness.ctx, rel, "# Inner\n\nzebrafishword inside the vault\n")
+    outside = outside_folder(harness.ctx) / "linked"
+    outside.mkdir()
+    (outside / "Inner idea.md").write_text(
+        f"# Outside\n\n{OUTSIDE_TEXT}\n", encoding="utf-8"
+    )
+    folder = harness.ctx.vault_state.vault_path / "80_Ideas" / "Linked"
+    (folder / "Inner idea.md").unlink()
+    folder.rmdir()
+    folder.symlink_to(outside, target_is_directory=True)
+
+    excerpts = harness.retriever().retrieve("zebrafishword")
+
+    blocks = [block for excerpt in excerpts for block in excerpt.blocks]
+    assert not any("OUTSIDE-VAULT-SECRET" in block for block in blocks)
+
+
+@pytest.mark.parametrize(
+    "rel", [".obsidian/notes.md", ".labsb/notes.md", ".trash/notes.md"]
+)
+def test_note_lookup_reserved_folder_is_not_read(harness: Harness, rel: str) -> None:
+    target = harness.ctx.vault_state.vault_path / rel
+    target.parent.mkdir(exist_ok=True)
+    target.write_text("# Reserved\n\nreserved text\n", encoding="utf-8")
+
+    assert harness.retriever().lookup.read_text(rel) is None
+    assert harness.retriever().lookup.read_text(RAMAN_PATH) is not None
 
 
 def test_retrieve_cuts_excerpts_at_turn_budget(harness: Harness) -> None:
@@ -870,6 +1005,29 @@ def test_claude_and_mcp_modules_do_not_import_vault_writer() -> None:
     for path in [*claude_modules, *mcp_modules]:
         modules = set(imported_modules(path))
         assert not any("vault_writer" in module for module in modules), path.name
+
+
+REPO_ROOT: Final = Path(__file__).resolve().parents[2]
+WRITING_MODULES: Final = ("backend.core.vault_writer", "backend.core.git_manager")
+
+
+def test_importing_assistant_loads_no_vault_writer_or_git_manager() -> None:
+    """04 1.1 / D-05 on the whole import graph, in a fresh interpreter."""
+    probe = (
+        "import json, sys\n"
+        "import backend.core.assistant\n"
+        f"print(json.dumps([m for m in {list(WRITING_MODULES)!r} if m in sys.modules]))"
+    )
+
+    result = subprocess.run(
+        [sys.executable, "-c", probe],
+        cwd=REPO_ROOT,
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+
+    assert json.loads(result.stdout) == []
 
 
 def test_built_service_holds_no_writer(harness: Harness) -> None:

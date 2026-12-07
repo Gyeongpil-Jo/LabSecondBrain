@@ -45,7 +45,7 @@ const pptFailed = notification({
   type: 'ppt_failed',
   severity: 'error',
   path: null,
-  params: { code: 'encrypted' },
+  params: { code: 'encrypted', source_path: 'LabMeeting/2026-12-06.pptx' },
   actions: ['confirm', 'dismiss'],
   count: 3,
 })
@@ -59,7 +59,8 @@ beforeEach(() => {
 
 describe('NotificationCenter', () => {
   it('test_notification_text_by_type_and_params', () => {
-    expect(notificationText('en', pptFailed)).toBe('A slide deck could not be imported: encrypted')
+    // A code the catalogue does not know gets the generic text with the raw code.
+    expect(notificationText('en', pptFailed)).toBe('A slide deck could not be imported: Unexpected error (encrypted).')
     expect(
       notificationText('en', notification({ type: 'analysis_path_invalid', params: { code: 'raw_outside_root' } })),
     ).toBe('Analysis cannot run: The raw data path points outside the raw data folder.')
@@ -87,6 +88,44 @@ describe('NotificationCenter', () => {
         notification({ type: 'analysis_failed', params: { code: 'plugin_timeout', plugin_id: 'raman' } }),
       ),
     ).toBe('분석에 실패했습니다: 분석 플러그인의 시간이 초과되었습니다.')
+  })
+
+  it('test_ppt_failed_every_code_the_backend_sends_reads_as_text', () => {
+    // 03 4.2 / 4.6 deck codes and, since wave 3D, the policy refusal of the import write.
+    const deckCodes = ['unreadable', 'too_large', 'unpacked_too_large', 'too_many_slides', 'extraction_failed']
+    const policyCodes = [
+      'default_deny',
+      'human_area',
+      'rollback_hold',
+      'size_limit',
+      'frontmatter_invalid',
+      'not_generated',
+      'delete_forbidden',
+      'llm_origin_forbidden',
+      'candidate_decision_forged',
+      'patch_key_not_allowed',
+      'patch_unknown_type',
+      'restore_out_of_scope',
+    ]
+    for (const code of [...deckCodes, 'incomplete_or_corrupt', ...policyCodes]) {
+      for (const language of ['en', 'ko'] as const) {
+        const text = notificationText(
+          language,
+          notification({ type: 'ppt_failed', params: { code, source_path: 'a.pptx' } }),
+        )
+        expect(text, `${language} ${code}`).not.toContain(code)
+        expect(text, `${language} ${code}`).not.toMatch(/Unexpected error|알 수 없는 오류/)
+      }
+    }
+    expect(
+      notificationText(
+        'en',
+        notification({ type: 'ppt_failed', params: { code: 'default_deny', source_path: 'a.pptx' } }),
+      ),
+    ).toBe('A slide deck could not be imported: The guardrails do not allow this write.')
+    expect(
+      notificationText('ko', notification({ type: 'ppt_failed', params: { code: 'mystery', source_path: 'a.pptx' } })),
+    ).toBe('슬라이드 덱을 가져오지 못했습니다: 알 수 없는 오류입니다(mystery).')
   })
 
   it('test_notification_text_suspension_reason_is_translated', () => {
@@ -129,6 +168,8 @@ describe('NotificationCenter', () => {
     )
 
     expect(within(pptItem).getByText('×3')).toBeInTheDocument()
+    // ppt_failed has no vault path: the deck's path in the PPT folder says which deck it is.
+    expect(within(pptItem).getByText('LabMeeting/2026-12-06.pptx')).toBeInTheDocument()
     expect(within(pptItem).getByRole('button', { name: 'Confirm' })).toBeInTheDocument()
     expect(within(pluginItem).getByRole('link', { name: 'Open profile settings' })).toHaveAttribute(
       'href',

@@ -165,6 +165,28 @@ describe('WebClipModal', () => {
     expect(getUi().modal).toBeNull()
   })
 
+  it.each([
+    [
+      422,
+      'bad_input',
+      'the URL is not valid',
+      'This is not a valid http or https web address, or the page redirects to one that is not.',
+    ],
+    [
+      502,
+      'fetch_failed',
+      'the page redirects to an invalid URL',
+      'The page could not be fetched. Check the address, or try again later.',
+    ],
+  ])('test_web_clip_error_%#_shows_own_text_not_server_message', async (status, code, serverMessage, text) => {
+    mockApi({ 'POST /api/clip/preview': envelope(status, code, { message: serverMessage }) })
+    renderModal()
+    await fetchClip()
+    const alert = await screen.findByRole('alert')
+    expect(alert).toHaveTextContent(text)
+    expect(alert).not.toHaveTextContent(serverMessage)
+  })
+
   it('test_clip_overrides_only_carry_changed_values', () => {
     const preview = clip()
     const draft = clipDraft(preview)

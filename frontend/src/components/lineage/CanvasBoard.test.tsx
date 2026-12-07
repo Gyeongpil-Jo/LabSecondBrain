@@ -3,9 +3,25 @@ import userEvent from '@testing-library/user-event'
 import type { CanvasDoc, CanvasViolation } from '@/api/types'
 import { CanvasBoard } from '@/components/lineage/CanvasBoard'
 import { CANVAS_SHA, CANVAS_SHA_2, canvasDocFixture } from '@/components/lineage/fixtures'
+import { usePaletteCommands } from '@/components/shell/CommandPalette'
 import { createTestQueryClient, renderWithProviders, seedShell, statusFixture } from '@/components/shell/testing'
 import { initUi } from '@/lib/store'
 import { envelope, json, mockApi, type MockApi } from '@/test/api'
+
+/** The palette's `note.save` command as the palette builds it (06 2.7), as a plain button. */
+function PaletteSaveButton() {
+  const command = usePaletteCommands('').find((candidate) => candidate.id === 'note.save')
+  return (
+    <button
+      type="button"
+      disabled={command?.disabledReason !== undefined}
+      title={command?.disabledReason}
+      onClick={() => command?.run()}
+    >
+      palette save
+    </button>
+  )
+}
 
 /** The fixture's text card renders Markdown: its `**bold**` becomes <strong>. */
 const MARKDOWN_BOLD = { selector: 'strong' }
@@ -32,12 +48,18 @@ function renderBoard(
   doc: CanvasDoc = canvasDocFixture(),
   routes: Parameters<typeof mockApi>[0] = {},
   readOnly = false,
+  withPalette = false,
 ) {
-  const api = mockApi({ 'GET /api/canvas/file': json(doc), ...routes })
+  const api = mockApi({
+    'GET /api/canvas/file': json(doc),
+    'GET /api/templates': json({ profile_id: 'evidence-lab', entities: [], quick_actions: [] }),
+    ...routes,
+  })
   const client = createTestQueryClient()
   seedShell(client, statusFixture(readOnly ? { vault: 'read_only' } : {}))
   const rendered = renderWithProviders(
     <div style={{ width: 1200, height: 800 }}>
+      {withPalette && <PaletteSaveButton />}
       <CanvasBoard path={PATH} />
     </div>,
     { client },
@@ -196,5 +218,28 @@ describe('CanvasBoard', () => {
     await screen.findByText('bold', MARKDOWN_BOLD)
     expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled()
     expect(screen.getByRole('button', { name: 'Add text' })).toBeDisabled()
+  })
+
+  it('test_canvas_board_palette_save_saves_open_canvas_only_when_dirty', async () => {
+    const { api } = renderBoard(canvasDocFixture(), { [SAVE_ROUTE]: json(savedResult()) }, false, true)
+    await screen.findByText('bold', MARKDOWN_BOLD)
+    // 06 2.7: like the note editor, the palette's save needs changes.
+    const paletteSave = screen.getByRole('button', { name: 'palette save' })
+    expect(paletteSave).toBeDisabled()
+    expect(paletteSave).toHaveAttribute('title', 'Nothing to save.')
+    await userEvent.click(screen.getByRole('button', { name: 'Add text' }))
+    await waitFor(() => expect(paletteSave).toBeEnabled())
+    await userEvent.click(paletteSave)
+    await waitFor(() => expect(api.calls(SAVE_ROUTE)).toHaveLength(1))
+    expect(api.last(SAVE_ROUTE)?.headers.get('If-Match')).toBe(`"${CANVAS_SHA}"`)
+    expect(lastBody(api).document.nodes as unknown[]).toHaveLength(8)
+    // Saved: nothing left to save, so the palette command is off again.
+    await waitFor(() => expect(paletteSave).toBeDisabled())
+  })
+
+  it('test_canvas_board_palette_save_off_in_read_only_vault', async () => {
+    renderBoard(canvasDocFixture(), {}, true, true)
+    await screen.findByText('bold', MARKDOWN_BOLD)
+    expect(screen.getByRole('button', { name: 'palette save' })).toHaveAttribute('title', 'The vault is read-only.')
   })
 })

@@ -8,6 +8,7 @@ import sys
 import threading
 import time
 from collections.abc import Callable
+from dataclasses import dataclass, field
 from pathlib import Path
 
 import pytest
@@ -22,6 +23,7 @@ from backend.core.guardrails import (
     writes_suspended_error,
 )
 from backend.core.proc import run_tool, running_tool_groups
+from backend.tests.test_vault_writer import RecordingNotifier
 from backend.tests.worker_fakes import (
     WAIT_TIMEOUT_S,
     EventRecorder,
@@ -310,6 +312,56 @@ def test_writes_suspended_ends_job_suspended_and_blocks_periodic_jobs(
     assert len(worker.runs) == 2  # the human job, then the tick after recovery
 
 
+def test_tick_after_writes_recover_calls_recovery_hook_once(
+    jobs: JobService,
+) -> None:
+    healthy = False
+    recoveries: list[str] = []
+    worker = FakeWorker(
+        "knowledge_linker",
+        {"knowledge_sync"},
+        handler=_raising(writes_suspended_error(INTENT, "git_locked")),
+    )
+    supervisor = WorkerSupervisor(
+        jobs,
+        writes_healthy=lambda: healthy,
+        on_writes_recovered=lambda: recoveries.append("recovered"),
+    )
+    supervisor.register(worker)
+
+    with running_supervisor(supervisor):
+        wait_for_job(jobs, supervisor.submit(make_job()).id)
+        run_tick(supervisor)
+        assert recoveries == []
+        healthy = True
+        run_tick(supervisor)
+        run_tick(supervisor)
+
+    assert recoveries == ["recovered"]
+
+
+def test_failing_recovery_hook_is_logged_and_ticks_go_on(
+    jobs: JobService, caplog: pytest.LogCaptureFixture
+) -> None:
+    def broken() -> None:
+        raise RuntimeError("hook broke")
+
+    worker = FakeWorker(
+        "knowledge_linker",
+        {"knowledge_sync"},
+        handler=_raising(writes_suspended_error(INTENT, "git_locked")),
+    )
+    supervisor = WorkerSupervisor(jobs, on_writes_recovered=broken)
+    supervisor.register(worker)
+
+    with running_supervisor(supervisor):
+        wait_for_job(jobs, supervisor.submit(make_job()).id)
+        run_tick(supervisor)
+
+    assert len(worker.ticks) == 1
+    assert any("hook broke" in (r.exc_text or "") for r in caplog.records)
+
+
 def test_snapshot_failure_ends_job_suspended(jobs: JobService) -> None:
     worker = FakeWorker(
         "ppt_watcher",
@@ -459,6 +511,50 @@ def test_profile_change_drops_periodic_jobs_and_restarts_first_tick(
     assert jobs.get(human.id) is not None
     runnable = True
     assert run_tick(supervisor).first is True
+
+
+@dataclass
+class _ProfileAwareWorker(FakeWorker):
+    """A worker that records the profile changes the supervisor forwards."""
+
+    profile_changes: list[str | None] = field(default_factory=list)
+    broken: bool = False
+
+    def on_profile_changed(self, profile_id: str | None = None) -> None:
+        if self.broken:
+            raise RuntimeError("profile hook broke")
+        self.profile_changes.append(profile_id)
+
+
+def test_profile_change_is_forwarded_to_every_worker_that_listens(
+    jobs: JobService,
+) -> None:
+    first = _ProfileAwareWorker("knowledge_linker", {"knowledge_sync"})
+    second = _ProfileAwareWorker("measurement_analyzer", {"analyze"})
+    silent = FakeWorker("vault_auditor", {"vault_audit"})
+    supervisor = make_supervisor(jobs)
+    for worker in (first, second, silent):
+        supervisor.register(worker)
+
+    supervisor.on_profile_changed("device-lineage-eln")
+
+    assert first.profile_changes == ["device-lineage-eln"]
+    assert second.profile_changes == ["device-lineage-eln"]
+
+
+def test_failing_worker_profile_hook_is_logged_and_others_still_hear(
+    jobs: JobService, caplog: pytest.LogCaptureFixture
+) -> None:
+    broken = _ProfileAwareWorker("knowledge_linker", {"knowledge_sync"}, broken=True)
+    listening = _ProfileAwareWorker("measurement_analyzer", {"analyze"})
+    supervisor = make_supervisor(jobs)
+    supervisor.register(broken)
+    supervisor.register(listening)
+
+    supervisor.on_profile_changed(None)
+
+    assert listening.profile_changes == [None]
+    assert any("profile hook broke" in (r.exc_text or "") for r in caplog.records)
 
 
 # --- status -------------------------------------------------------------------------
@@ -706,6 +802,42 @@ def test_apply_profile_change_restarts_ticks_after_index_rebuild(
 
     assert supervisor.queued_count() == 0
     assert run_tick(supervisor).first is True
+
+
+def test_apply_profile_change_reaches_worker_with_the_active_profile(
+    app_ctx: AppContext,
+) -> None:
+    install(app_ctx)
+    worker = _ProfileAwareWorker("measurement_analyzer", {"analyze"})
+    app_ctx.services.get(SUPERVISOR).register(worker)
+
+    app_ctx.apply_profile_change()
+    assert app_ctx.wait_index_ready(WAIT_TIMEOUT_S * 6)
+
+    assert worker.profile_changes == ["evidence-lab"]
+
+
+def test_installed_supervisor_resolves_writes_suspended_once_writes_recover(
+    app_ctx: AppContext,
+) -> None:
+    install(app_ctx)
+    notifier = RecordingNotifier()
+    assert app_ctx.writer is not None
+    app_ctx.writer.set_notifier(notifier)
+    supervisor = app_ctx.services.get(SUPERVISOR)
+    supervisor.register(
+        FakeWorker(
+            "knowledge_linker",
+            {"knowledge_sync"},
+            handler=_raising(writes_suspended_error(INTENT, "git_locked")),
+        )
+    )
+
+    with running_supervisor(supervisor):
+        wait_for_job(supervisor.jobs, supervisor.submit(make_job()).id)
+        run_tick(supervisor)
+
+    assert notifier.resolved == [("writes_suspended", None)]
 
 
 def test_workers_cannot_run_while_index_rebuild_is_pending(

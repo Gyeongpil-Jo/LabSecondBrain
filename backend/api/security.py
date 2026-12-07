@@ -4,9 +4,10 @@
 files, ``/api``, ``/ws`` and ``/mcp``. Per request it assigns an id, then checks
 in order: (1) the Host allow-list, (2) Origin on unsafe ``/api`` requests and on
 WebSocket handshakes, (3) ``X-LSB-Request: 1`` on unsafe ``/api`` requests,
-(4) the body size. It adds the docs 05 2.3 headers to every response and never
-adds CORS headers. ``/mcp`` is outside ``/api`` and so needs no custom header;
-its Origin is checked by the MCP SDK (docs 04 5.3).
+(4) the body size, (5) that a body sent to a route reading JSON is declared
+``application/json`` (docs 05 1.1, 415). It adds the docs 05 2.3 headers to
+every response and never adds CORS headers. ``/mcp`` is outside ``/api`` and so
+needs no custom header; its Origin is checked by the MCP SDK (docs 04 5.3).
 """
 
 from __future__ import annotations
@@ -20,11 +21,12 @@ from pathlib import Path
 from typing import Final
 
 from fastapi import FastAPI, Request
-from fastapi.routing import iter_route_contexts
+from fastapi.params import Form
+from fastapi.routing import RouteContext, iter_route_contexts
 from starlette.datastructures import MutableHeaders
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.responses import FileResponse, Response
-from starlette.routing import BaseRoute, compile_path
+from starlette.routing import BaseRoute, Match, compile_path
 from starlette.staticfiles import StaticFiles
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
@@ -59,6 +61,10 @@ LSB_HEADER_VALUE: Final = "1"
 HOST_HEADER: Final = b"host"
 ORIGIN_HEADER: Final = b"origin"
 CONTENT_LENGTH_HEADER: Final = b"content-length"
+CONTENT_TYPE_HEADER: Final = b"content-type"
+TRANSFER_ENCODING_HEADER: Final = b"transfer-encoding"
+JSON_MEDIA_TYPE: Final = "application/json"
+MEDIA_TYPE_PARAMETER_SEPARATOR: Final = ";"
 ORIGIN_SCHEME: Final = "http://"
 HEADER_ENCODING: Final = "latin-1"
 WS_POLICY_VIOLATION: Final = 1008
@@ -94,6 +100,7 @@ REJECTION_MESSAGES: Final = {
     ErrorCode.ORIGIN_NOT_ALLOWED: "The Origin header must match this server.",
     ErrorCode.CSRF_HEADER_MISSING: "Unsafe requests must send X-LSB-Request: 1.",
     ErrorCode.PAYLOAD_TOO_LARGE: "The request body is too large.",
+    ErrorCode.UNSUPPORTED_MEDIA_TYPE: "JSON request bodies must be application/json.",
 }
 
 _HOST_HEADER_VALUE = re.compile(r"(?P<name>\[[^\]]*\]|[^:\[\]]+)(?::(?P<port>[0-9]+))?")
@@ -159,6 +166,55 @@ def _declared_length(scope: Scope) -> int | None:
     if value is None or not value.isascii() or not value.isdigit():
         return None
     return int(value)
+
+
+def _has_body(scope: Scope) -> bool:
+    """A positive ``Content-Length`` or a streamed (``Transfer-Encoding``) body."""
+    if _header_values(scope, TRANSFER_ENCODING_HEADER):
+        return True
+    return (_declared_length(scope) or 0) > 0
+
+
+def _declares_json(scope: Scope) -> bool:
+    """One ``Content-Type`` header naming ``application/json``; parameters allowed."""
+    value = _single_header(scope, CONTENT_TYPE_HEADER)
+    if value is None:
+        return False
+    media_type = value.split(MEDIA_TYPE_PARAMETER_SEPARATOR, 1)[0]
+    return media_type.strip().lower() == JSON_MEDIA_TYPE
+
+
+def _reads_json_body(context: RouteContext) -> bool:
+    """FastAPI parses a body for the route and it is not a form or upload."""
+    body_field = getattr(context, "body_field", None)
+    return body_field is not None and not isinstance(body_field.field_info, Form)
+
+
+def _matched_route_reads_json_body(scope: Scope) -> bool:
+    """Whether the route the app will pick for ``scope`` reads a JSON body.
+
+    The middleware runs before routing, so the app's routes (included routers
+    opened up) are matched here in routing order; the first full match wins.
+    """
+    routes = getattr(getattr(scope.get("app"), "router", None), "routes", None)
+    if routes is None:
+        return False
+    for context in iter_route_contexts(routes):
+        match, _ = context.matches(scope)
+        if match is Match.FULL:
+            return _reads_json_body(context)
+    return False
+
+
+def _sends_non_json_body_to_json_route(scope: Scope) -> bool:
+    """Docs 05 1.1: a body for a JSON route must be declared ``application/json``.
+
+    Requests without a body, multipart uploads, raw-body routes, the event
+    stream and ``/mcp`` (whose SDK checks its own content type) pass.
+    """
+    if not _has_body(scope) or _declares_json(scope):
+        return False
+    return _matched_route_reads_json_body(scope)
 
 
 def _default_cache_control(path: str, status: int, media_type: str) -> str | None:
@@ -261,8 +317,8 @@ class SecurityMiddleware:
         rejection = self._http_rejection(scope, method, path, host)
         secure_send = _SecureSend(send, path, host, self.dev, request_id)
         limit = self.body_limit(method, path)
-        if rejection is None and (_declared_length(scope) or 0) > limit:
-            rejection = ErrorCode.PAYLOAD_TOO_LARGE
+        if rejection is None:
+            rejection = _body_rejection(scope, limit)
         if rejection is not None:
             _log_rejection(scope, method, rejection)
             error = ApiError(rejection, REJECTION_MESSAGES[rejection])
@@ -315,6 +371,15 @@ class SecurityMiddleware:
         if _single_header(scope, LSB_HEADER) != LSB_HEADER_VALUE:
             return ErrorCode.CSRF_HEADER_MISSING
         return None
+
+
+def _body_rejection(scope: Scope, limit: int) -> ErrorCode | None:
+    """Check 4 (declared size) then the JSON content type of docs 05 1.1."""
+    if (_declared_length(scope) or 0) > limit:
+        return ErrorCode.PAYLOAD_TOO_LARGE
+    if _sends_non_json_body_to_json_route(scope):
+        return ErrorCode.UNSUPPORTED_MEDIA_TYPE
+    return None
 
 
 def _checked_allowed_hosts(allowed_hosts: Iterable[str]) -> frozenset[str]:

@@ -22,6 +22,7 @@ from __future__ import annotations
 import csv
 import io
 import json
+import logging
 import re
 import shutil
 import threading
@@ -98,6 +99,7 @@ from backend.core.vault_writer import (
 from backend.plugin_api import JsonValue
 
 __all__ = [
+    "MAX_COLUMNS",
     "MAX_ROWS",
     "MAX_UPLOAD_BYTES",
     "ORIGIN_DETAIL",
@@ -107,6 +109,7 @@ __all__ = [
     "BatchImportError",
     "BatchImportService",
     "BatchParamInvalidError",
+    "BatchPartiallyCommittedError",
     "BatchPreview",
     "BatchPreviewStore",
     "BatchRow",
@@ -122,9 +125,13 @@ __all__ = [
     "reference_identity",
 ]
 
+logger = logging.getLogger(__name__)
+
 ORIGIN_DETAIL: Final = "api:templates.batch"
 MAX_UPLOAD_BYTES: Final = 5 * 1024 * 1024
 MAX_ROWS: Final = 2000
+MAX_COLUMNS: Final = 1000
+"""Columns of a CSV header or keys across a JSON upload (03 2.3, review fix)."""
 PREVIEW_TTL: Final = timedelta(minutes=30)
 MAX_RENDER_ERRORS: Final = 10
 """More render failures than this reject the whole preview (03 2.3 step 6)."""
@@ -170,6 +177,7 @@ NAME_CONFLICT: Final = "name_conflict"
 DUPLICATE_IN_UPLOAD: Final = "duplicate_in_upload"
 SEQUENCE_EXHAUSTED: Final = "sequence_exhausted"
 CITEKEY_SUFFIXED: Final = "citekey_suffixed"
+INTERNAL_CAUSE: Final = "internal"
 
 CITEKEY_FOREIGN_CHARS: Final = re.compile(r"[^a-z0-9_-]")
 SLUG_FOREIGN_CHARS: Final = re.compile(r"[^a-z0-9]")
@@ -238,6 +246,16 @@ class BatchHasErrorsError(BatchImportError):
 
 class ImportExpiredError(BatchImportError):
     code = "import_expired"
+
+
+class BatchPartiallyCommittedError(BatchImportError):
+    """A commit stopped after some rows were created and committed.
+
+    ``details``: ``batch_id`` (roll it back with ``POST /api/git/rollback``),
+    ``created`` (the paths written) and ``cause`` (the stopping error's code).
+    """
+
+    code = "batch_partially_committed"
 
 
 # --- results ------------------------------------------------------------------------
@@ -426,6 +444,12 @@ class BatchPreviewStore:
         with self._lock:
             return self._items.get(job_id)
 
+    def take(self, job_id: str) -> _StagedImport | None:
+        """Remove and return a preview: only one caller can ever commit it."""
+        self.sweep()
+        with self._lock:
+            return self._items.pop(job_id, None)
+
     def discard(self, job_id: str) -> None:
         with self._lock:
             self._items.pop(job_id, None)
@@ -613,19 +637,31 @@ def _decode(upload: bytes) -> str:
 
 
 def _parse_csv(upload: bytes) -> _Table:
+    """Header and non-blank rows; the limits are checked while reading.
+
+    The header is refused before any row is read. A row keeps at most one cell
+    per column and is not padded (a missing cell reads as blank, ``_cell``);
+    rows past ``MAX_ROWS`` are counted, not kept. Memory follows the upload.
+    """
+    reader = csv.reader(io.StringIO(_decode(upload), newline=""))
     try:
-        rows = list(csv.reader(io.StringIO(_decode(upload), newline="")))
+        header = next(reader, None)
+        if header is None:
+            return _Table((), ())
+        _check_column_count(len(header))
+        columns = tuple(_nfc(cell).strip() for cell in header)
+        records: list[tuple[object, ...]] = []
+        count = 0
+        for row in reader:
+            if not any(cell.strip() for cell in row):
+                continue
+            count += 1
+            if count <= MAX_ROWS:
+                records.append(tuple(row[: len(columns)]))
     except csv.Error as error:
         raise UploadInvalidError(f"the file is not CSV: {error}") from error
-    if not rows:
-        return _Table((), ())
-    columns = tuple(_nfc(cell).strip() for cell in rows[0])
-    records = tuple(
-        tuple(row[index] if index < len(row) else "" for index in range(len(columns)))
-        for row in rows[1:]
-        if any(cell.strip() for cell in row)
-    )
-    return _Table(columns, records)
+    _check_row_count(count)
+    return _Table(columns, tuple(records))
 
 
 def _json_array(upload: bytes) -> list[object]:
@@ -633,21 +669,27 @@ def _json_array(upload: bytes) -> list[object]:
         data = json.loads(_decode(upload))
     except json.JSONDecodeError as error:
         raise UploadInvalidError(f"the file is not JSON: {error}") from error
+    except RecursionError:
+        raise UploadInvalidError("the JSON file nests values too deeply") from None
     if not isinstance(data, list) or not all(isinstance(i, dict) for i in data):
         raise UploadInvalidError("the JSON file must be an array of objects")
+    _check_row_count(len(data))
     return data
 
 
 def _parse_json(upload: bytes) -> _Table:
-    items = [item for item in _json_array(upload) if isinstance(item, dict)]
+    """One record per object; each object's keys are normalised once."""
     columns: dict[str, None] = {}
-    for item in items:
-        columns.update(dict.fromkeys(_nfc(str(key)) for key in item))
+    normalised: list[dict[str, object]] = []
+    for item in _json_array(upload):
+        if not isinstance(item, dict):
+            continue
+        record = {_nfc(str(key)): value for key, value in item.items()}
+        columns.update(dict.fromkeys(record))
+        _check_column_count(len(columns))
+        normalised.append(record)
     names = tuple(columns)
-    records = tuple(
-        tuple({_nfc(str(k)): v for k, v in item.items()}.get(name) for name in names)
-        for item in items
-    )
+    records = tuple(tuple(record.get(name) for name in names) for record in normalised)
     return _Table(names, records)
 
 
@@ -707,6 +749,7 @@ def _csl_reference(item: Mapping[str, object]) -> Reference:
 
 
 def _references(upload: bytes, upload_format: ImportFormat) -> list[Reference]:
+    """The upload's references; the row limit is checked before mapping them."""
     if upload_format == "csl_json":
         return [
             _csl_reference(item)
@@ -719,6 +762,7 @@ def _references(upload: bytes, upload_format: ImportFormat) -> list[Reference]:
         raise UploadInvalidError(
             f"the file is not BibTeX: {error}", details={"line": error.line}
         ) from error
+    _check_row_count(len(entries))
     return [reference_from_entry(entry) for entry in entries]
 
 
@@ -1009,10 +1053,8 @@ class BatchImportService:
     ) -> tuple[list[_Row], list[str]]:
         if upload_format in LITERATURE_FORMATS:
             references = _references(upload, upload_format)
-            _check_row_count(len(references))
             return self._literature_rows(target, references), []
         table = _parse_csv(upload) if upload_format == "csv" else _parse_json(upload)
-        _check_row_count(len(table.records))
         targets, ignored = _column_targets(target.entity, table.columns, column_map)
         converter = self._notes.converter(target.entity)
         rows = [
@@ -1041,7 +1083,7 @@ class BatchImportService:
     ) -> _Row:
         row = _Row(number)
         for index, key in targets.items():
-            raw = record[index]
+            raw = _cell(record, index)
             if _is_blank(raw):
                 continue
             if key == NAME_COLUMN:
@@ -1218,28 +1260,47 @@ class BatchImportService:
     # --- commit (03 2.3 step 8) -------------------------------------------------------
 
     def commit(self, job_id: str, *, skip_invalid: bool = False) -> BatchCommitResult:
-        """Create the ``ok`` rows of a preview in one ``human_triggered`` batch."""
+        """Create the ``ok`` rows of a preview in one ``human_triggered`` batch.
+
+        The preview is taken from the store before the first write, so a second
+        or concurrent commit of the same ``job_id`` gets ``import_expired`` and a
+        retry never creates a row twice. A failure after some rows were created
+        raises ``BatchPartiallyCommittedError`` naming the batch to roll back.
+        """
         staged = self._store.get(job_id)
-        if staged is None:
-            raise ImportExpiredError(
-                "the preview has expired", details={"job_id": job_id}
-            )
-        if staged.problems and not skip_invalid:
+        if staged is not None and staged.problems and not skip_invalid:
             raise BatchHasErrorsError(
                 "the preview has error or conflict rows",
                 details={"rows": [number for number, _ in staged.problems]},
             )
+        staged = self._store.take(job_id)
+        if staged is None:
+            raise ImportExpiredError(
+                "the preview has expired", details={"job_id": job_id}
+            )
+        try:
+            return self._commit_rows(staged)
+        finally:
+            self._store.discard(job_id)
+
+    def _commit_rows(self, staged: _StagedImport) -> BatchCommitResult:
         skipped = [{"row": number, "code": code} for number, code in staged.problems]
         created: list[str] = []
         action = f"batch import {len(staged.rows)} {staged.entity}"
-        with self._writer.batch(
-            WriteOrigin.HUMAN_TRIGGERED, ORIGIN_DETAIL, action
-        ) as batch:
-            for row in staged.rows:
-                code = self._create_row(batch, row, created)
-                if code is not None:
-                    skipped.append({"row": row.number, "code": code})
-        self._store.discard(job_id)
+        opened: WriteBatch | None = None
+        try:
+            with self._writer.batch(
+                WriteOrigin.HUMAN_TRIGGERED, ORIGIN_DETAIL, action
+            ) as batch:
+                opened = batch
+                for row in staged.rows:
+                    code = self._create_row(batch, row, created)
+                    if code is not None:
+                        skipped.append({"row": row.number, "code": code})
+        except Exception as error:
+            if opened is None or not opened.written():
+                raise
+            raise _partially_committed(opened, created, error) from error
         skipped.sort(key=lambda item: int(str(item["row"])))
         return BatchCommitResult(batch.id, created, skipped)
 
@@ -1280,6 +1341,38 @@ def _check_row_count(count: int) -> None:
             f"the file has more than {MAX_ROWS} rows",
             details={"limit_rows": MAX_ROWS, "rows": count},
         )
+
+
+def _check_column_count(count: int) -> None:
+    if count > MAX_COLUMNS:
+        raise UploadTooLargeError(
+            f"the file has more than {MAX_COLUMNS} columns",
+            details={"limit_columns": MAX_COLUMNS, "columns": count},
+        )
+
+
+def _cell(record: Sequence[object], index: int) -> object:
+    """A CSV row is not padded: a cell past its end is blank."""
+    return record[index] if index < len(record) else ""
+
+
+def _partially_committed(
+    batch: WriteBatch, created: Sequence[str], error: Exception
+) -> BatchPartiallyCommittedError:
+    """The refusal for a commit that stopped after writing some rows."""
+    cause = getattr(error, "code", None)
+    written = [*created, *(path for path in batch.written() if path not in created)]
+    logger.warning(
+        "batch import %s stopped after %d notes", batch.id, len(written), exc_info=error
+    )
+    return BatchPartiallyCommittedError(
+        f"the import stopped after {len(written)} notes; roll back batch {batch.id}",
+        details={
+            "batch_id": batch.id,
+            "created": written,
+            "cause": cause if isinstance(cause, str) else INTERNAL_CAUSE,
+        },
+    )
 
 
 def _probe(target: _Target) -> str:

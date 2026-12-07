@@ -128,7 +128,7 @@ describe('CommandPalette', () => {
     const clear = setPaletteSave(save)
     act(() => setUi({ paletteOpen: true }))
     await userEvent.type(await screen.findByRole('combobox'), 'save')
-    await userEvent.click(await screen.findByRole('option', { name: 'Save the open note' }))
+    await userEvent.click(await screen.findByRole('option', { name: 'Save the open note or canvas' }))
     expect(save).toHaveBeenCalledTimes(1)
     clear()
   })

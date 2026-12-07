@@ -50,7 +50,10 @@ export type BatchPreviewRequest = {
   columnMap?: Record<string, string | null>
 }
 
-/** Multipart upload. 422 entity_not_importable, duplicate_column, too_many_render_errors. */
+/**
+ * Multipart upload. 413 size_limit (`SizeLimitDetails`: bytes, rows or columns); 422 entity_not_importable,
+ * duplicate_column, too_many_render_errors.
+ */
 export function previewBatch(request: BatchPreviewRequest, signal?: AbortSignal): Promise<BatchPreview> {
   const form = new FormData()
   if (request.fileName === undefined) form.append('file', request.file)
@@ -61,7 +64,11 @@ export function previewBatch(request: BatchPreviewRequest, signal?: AbortSignal)
   return apiSend('POST', '/api/templates/batch/preview', { form, signal })
 }
 
-/** `jobId` is BatchPreview.job_id. 404 import_expired, 422 batch_has_errors. */
+/**
+ * `jobId` is BatchPreview.job_id. A preview commits once: a second commit is 404 import_expired.
+ * 409 batch_partially_committed (`BatchPartiallyCommittedDetails`) when it stopped after writing some
+ * notes; 422 batch_has_errors.
+ */
 export function commitBatch(jobId: string, skipInvalid: boolean): Promise<BatchCommitResult> {
   return apiSend('POST', '/api/templates/batch', { body: { job_id: jobId, skip_invalid: skipInvalid } })
 }

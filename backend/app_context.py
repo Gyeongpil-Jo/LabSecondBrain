@@ -9,34 +9,30 @@ or opens it), then policy, and, once the vault is ``initialized`` or
 ``[human]`` commit and releases the instance lock.
 
 Step 3 services (supervisor, notifications, workers, MCP) live in
-``AppContext.services``, a typed registry, so they never add fields here.
+``AppContext.services``, a typed registry, so they never add fields here. The
+registry and ``ServiceKey`` are defined in ``backend.services`` (no writer in its
+import graph) and re-exported here, so existing imports keep working.
 
 ``apply_profile_change()`` is the one place that runs after the installed or
 active profiles changed (docs 02 3.4, 03 1.3, 05 3.12): it rebuilds the policy,
 hands it and the attachment folders to the writer, recomputes the Git exclusion
 of generated attachment folders (02 7.2), starts the index rebuild, publishes
-``profiles.changed`` and calls the listeners added with
-``add_profile_listener()``. ``close()`` waits for a running rebuild.
+``profiles.changed``, updates the ``profile_invalid`` notifications
+(``report_profile_problems()``, 01 1.2, 03 8.2) and calls the listeners added
+with ``add_profile_listener()``. ``close()`` waits for a running rebuild.
 """
 
 from __future__ import annotations
 
 import dataclasses
+import json
 import logging
 import shutil
 import threading
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import (
-    Any,
-    Final,
-    Generic,
-    Protocol,
-    TypeVar,
-    cast,
-    runtime_checkable,
-)
+from typing import Final, Protocol, runtime_checkable
 
 from pydantic import BaseModel
 
@@ -55,6 +51,7 @@ from backend.core.knap_runner import (
 )
 from backend.core.paths import VaultPathConfig
 from backend.core.proc import ToolError, configure_tool_home, run_tool
+from backend.core.profile_model import ProfileLoadReport
 from backend.core.profile_registry import ProfileRegistry, ProfileRegistryError
 from backend.core.vault_indexer import Indexer
 from backend.core.vault_state import (
@@ -66,6 +63,16 @@ from backend.core.vault_state import (
     read_vault_config,
 )
 from backend.core.vault_writer import Notifier, VaultWriter
+from backend.plugin_api import JsonValue
+
+# Re-exported ("X as X") so that every existing import from here keeps working.
+from backend.services import ManagedService as ManagedService
+from backend.services import (
+    ServiceAlreadyRegisteredError as ServiceAlreadyRegisteredError,
+)
+from backend.services import ServiceKey as ServiceKey
+from backend.services import ServiceNotRegisteredError as ServiceNotRegisteredError
+from backend.services import ServiceRegistry as ServiceRegistry
 from backend.settings import REPO_ROOT, Settings
 
 logger = logging.getLogger(__name__)
@@ -82,6 +89,13 @@ READY_CONDITIONS: Final = frozenset({"initialized", "read_only"})
 """Vault conditions in which the vault services exist (docs 05 1.7)."""
 START_BUILD_ATTEMPTS: Final = 3
 """Start-up index builds tried in a row; after that the indexer's tick retries."""
+FINAL_HUMAN_COMMIT_WAIT_S: Final = 3.0
+"""How long ``close()`` waits for the writer's batch mutex before the final
+``[human]`` commit (02 7.3). A job abandoned after the supervisor's 20 s grace
+(03 1.3) may hold it forever; 20 s + 2 s process-group kill + this wait + the
+commit itself must stay inside compose's 30 s ``stop_grace_period`` (07 4.2).
+Edits left behind are committed after the next start (``arm_human_commit_timer``
+or the first ``[agent-snapshot]``)."""
 
 NODE_EXECUTABLE: Final = "node"
 PDFTOPPM_EXECUTABLE: Final = "pdftoppm"
@@ -94,94 +108,11 @@ REASON_VERSION_MISMATCH: Final = "version_mismatch"
 REASON_FAILED: Final = "failed"
 REASON_TIMEOUT: Final = "timeout"
 
-T = TypeVar("T")
-
 ProfileListener = Callable[[], None]
 """Called after a profile change; takes no arguments and returns nothing."""
 
 
-# --- typed service registry -----------------------------------------------------------
-
-
-@dataclass(frozen=True)
-class ServiceKey(Generic[T]):
-    """Names one service and the type it must have (a class or a Protocol)."""
-
-    name: str
-    type: type[T]
-
-
-class ServiceNotRegisteredError(LookupError):
-    def __init__(self, key: ServiceKey[Any]) -> None:
-        super().__init__(f"no service is registered under {key.name!r}")
-        self.key = key
-
-
-class ServiceAlreadyRegisteredError(ValueError):
-    def __init__(self, key: ServiceKey[Any]) -> None:
-        super().__init__(f"a service is already registered under {key.name!r}")
-        self.key = key
-
-
-@runtime_checkable
-class ManagedService(Protocol):
-    """A service the application lifespan starts and stops (docs 03 1.1)."""
-
-    async def start(self) -> None: ...
-
-    async def stop(self) -> None: ...
-
-
-class ServiceRegistry:
-    """Services added by later steps, looked up with their type.
-
-    ``register(key, service, lifecycle=True)`` also hands the service to the
-    lifespan, which starts services in registration order and stops them in
-    reverse order.
-    """
-
-    def __init__(self) -> None:
-        self._services: dict[str, object] = {}
-        self._lifecycles: list[ManagedService] = []
-        self._lock = threading.Lock()
-
-    def register(
-        self, key: ServiceKey[T], service: T, *, lifecycle: bool = False
-    ) -> None:
-        if not isinstance(service, key.type):
-            raise TypeError(
-                f"service for {key.name!r} must be a {key.type.__name__}, "
-                f"got {type(service).__name__}"
-            )
-        if lifecycle and not isinstance(service, ManagedService):
-            raise TypeError(f"service for {key.name!r} has no start() and stop()")
-        with self._lock:
-            if key.name in self._services:
-                raise ServiceAlreadyRegisteredError(key)
-            self._services[key.name] = service
-            if lifecycle:
-                self._lifecycles.append(cast(ManagedService, service))
-
-    def get(self, key: ServiceKey[T]) -> T:
-        service = self.find(key)
-        if service is None:
-            raise ServiceNotRegisteredError(key)
-        return service
-
-    def find(self, key: ServiceKey[T]) -> T | None:
-        with self._lock:
-            service = self._services.get(key.name)
-        return cast(T, service) if service is not None else None
-
-    def lifecycles(self) -> list[ManagedService]:
-        with self._lock:
-            return list(self._lifecycles)
-
-    def __contains__(self, key: object) -> bool:
-        if not isinstance(key, ServiceKey):
-            return False
-        with self._lock:
-            return key.name in self._services
+# --- service keys of this module (the registry lives in backend.services) ----------
 
 
 @runtime_checkable
@@ -202,6 +133,108 @@ WORKERS: Final = ServiceKey("workers", WorkerStatusSource)
 NOTIFICATIONS: Final = ServiceKey("notifications", NotificationCounter)
 
 
+# --- profile_invalid notifications (docs 01 1.2, 03 8.2) ------------------------------
+
+PROFILE_INVALID: Final = "profile_invalid"
+PROFILE_ID_PARAM: Final = "profile_id"
+PROFILE_SOURCE_PARAM: Final = "source"
+PROFILE_CODES_PARAM: Final = "codes"
+OPEN_NOTIFICATIONS: Final = "open"
+NOTIFICATION_PAGE_SIZE: Final = 500
+"""Rows read per ``list()`` call; ``NotificationService`` caps a page at 500."""
+
+
+class RaisedNotification(Protocol):
+    """The fields of a ``Notification`` (03 8.3) this module reads."""
+
+    @property
+    def id(self) -> str: ...
+
+    @property
+    def type(self) -> str: ...
+
+    @property
+    def params(self) -> Mapping[str, object]: ...
+
+
+@runtime_checkable
+class ProfileProblemNotifier(Protocol):
+    """The ``NotificationService`` calls that keep ``profile_invalid`` current."""
+
+    def notify(
+        self,
+        type: str,
+        params: Mapping[str, JsonValue],
+        fingerprint: str,
+        *,
+        path: str | None = None,
+    ) -> object: ...
+
+    def resolve_param(self, type: str, key: str, value: str) -> int: ...
+
+    def list(
+        self, *, state: str = ..., limit: int = ..., before: str | None = None
+    ) -> Sequence[RaisedNotification]: ...
+
+
+def profile_problem_params(report: ProfileLoadReport) -> dict[str, JsonValue]:
+    """``params`` of one invalid profile: its id, source and sorted error codes."""
+    codes: list[JsonValue] = sorted({error.code for error in report.errors})
+    return {
+        PROFILE_ID_PARAM: report.id,
+        PROFILE_SOURCE_PARAM: report.source,
+        PROFILE_CODES_PARAM: codes,
+    }
+
+
+def _open_profile_problems(
+    notifier: ProfileProblemNotifier,
+) -> dict[str, list[Mapping[str, object]]]:
+    """The params of every open ``profile_invalid`` row, by profile id."""
+    found: dict[str, list[Mapping[str, object]]] = {}
+    before: str | None = None
+    while True:
+        page = notifier.list(
+            state=OPEN_NOTIFICATIONS, limit=NOTIFICATION_PAGE_SIZE, before=before
+        )
+        for item in page:
+            profile_id = item.params.get(PROFILE_ID_PARAM)
+            if item.type == PROFILE_INVALID and isinstance(profile_id, str):
+                found.setdefault(profile_id, []).append(item.params)
+        if len(page) < NOTIFICATION_PAGE_SIZE:
+            return found
+        before = page[-1].id
+
+
+def sync_profile_problems(
+    notifier: ProfileProblemNotifier, reports: Sequence[ProfileLoadReport]
+) -> None:
+    """One open ``profile_invalid`` per invalid profile, none for the others.
+
+    A row whose profile became valid, was removed or now has other errors is
+    resolved; a profile without an open row with its current params is raised.
+    The fingerprint is the params, so a dismissal holds until the errors change.
+    """
+    current = {
+        report.id: profile_problem_params(report)
+        for report in reports
+        if not report.valid
+    }
+    raised = _open_profile_problems(notifier)
+    stale = {
+        profile_id
+        for profile_id, open_params in raised.items()
+        if any(params != current.get(profile_id) for params in open_params)
+    }
+    for profile_id in sorted(stale):
+        notifier.resolve_param(PROFILE_INVALID, PROFILE_ID_PARAM, profile_id)
+    for profile_id, params in current.items():
+        if profile_id in raised and profile_id not in stale:
+            continue
+        fingerprint = json.dumps(params, sort_keys=True, ensure_ascii=False)
+        notifier.notify(PROFILE_INVALID, params, fingerprint)
+
+
 # --- external tools (docs 03 1.4) -----------------------------------------------------
 
 
@@ -215,12 +248,31 @@ class ToolCapabilities:
     reasons: Mapping[str, str] = field(default_factory=dict)
 
     def to_dict(self) -> dict[str, object]:
+        return {**self._flags(), "reasons": dict(self.reasons)}
+
+    def _flags(self) -> dict[str, bool]:
         return {
             "knap": self.knap,
             "clip_bridge": self.clip_bridge,
             "ppt_render": self.ppt_render,
-            "reasons": dict(self.reasons),
         }
+
+    def log_line(self) -> str:
+        """The start-up line of docs 03 1.4 and 07 4.4.
+
+        ``capabilities knap=<bool> clip_bridge=<bool> ppt_render=<bool>``, then
+        the reason of each false item in parentheses, e.g.
+        ``(ppt_render: not_installed)``.
+        """
+        flags = self._flags()
+        states = " ".join(f"{name}={str(on).lower()}" for name, on in flags.items())
+        reasons = [
+            f"{name}: {self.reasons[name]}"
+            for name, on in flags.items()
+            if not on and name in self.reasons
+        ]
+        line = f"capabilities {states}"
+        return f"{line} ({', '.join(reasons)})" if reasons else line
 
 
 ToolProbe = Callable[[KnapRunner], ToolCapabilities]
@@ -437,8 +489,9 @@ class AppContext:
         Rebuilds the policy from the profile union, hands it to the writer,
         refreshes the writer's attachment folders and the Git exclusion of the
         generated attachment folders (02 7.2), starts the index rebuild,
-        publishes ``profiles.changed`` and then calls every listener. A listener
-        that raises is logged and does not stop the others.
+        publishes ``profiles.changed``, updates the ``profile_invalid``
+        notifications and then calls every listener. A listener that raises is
+        logged and does not stop the others.
         """
         policy = EffectivePolicy.load(DEFAULT_RULES_PATH, self.registry)
         self.policy = policy
@@ -449,7 +502,28 @@ class AppContext:
         self._refresh_git_excludes()
         self.start_index_rebuild()
         self.hub.publish_profiles_changed(self.registry.active_id())
+        self.report_profile_problems()
         self._call_profile_listeners()
+
+    def report_profile_problems(self) -> None:
+        """Bring the ``profile_invalid`` notifications in line with the registry.
+
+        One open notification per profile that fails validation (01 1.2, 03
+        8.2): ``path`` is empty and ``params`` are ``{profile_id, source,
+        codes}``. A profile that became valid or was removed has its
+        notification resolved. Called at start-up, after adoption and after
+        every profile change. Does nothing without the notification service or
+        before the vault exists (``app.sqlite`` is made with ``vault.yaml``).
+        """
+        notifier = self.services.find(NOTIFICATIONS)
+        if not isinstance(notifier, ProfileProblemNotifier):
+            return
+        if self.vault_state.config() is None:
+            return
+        try:
+            sync_profile_problems(notifier, self.registry.reports())
+        except Exception:  # a notification never stops a profile change
+            logger.exception("profile_invalid notifications were not updated")
 
     def _refresh_git_excludes(self) -> None:
         """A failure is logged: the change itself must still reach the listeners."""
@@ -534,6 +608,7 @@ class AppContext:
             self._open_vault_services()
             self._sync_active_profile()
         self.start_index()
+        self.report_profile_problems()
         return self.status()
 
     # --- index ------------------------------------------------------------------
@@ -609,10 +684,14 @@ class AppContext:
             )
         )
 
-    def commit_human_edits(self) -> None:
-        """The ``[human]`` commit, inside the writer's batch mutex when it exists."""
+    def commit_human_edits(self, *, wait_s: float | None = None) -> None:
+        """The ``[human]`` commit, inside the writer's batch mutex when it exists.
+
+        ``wait_s`` bounds the wait for that mutex (``VaultWriter``); ``None``
+        waits without limit (the idle timer).
+        """
         if self.writer is not None:
-            self.writer.commit_human_edits()
+            self.writer.commit_human_edits(wait_s=wait_s)
         else:
             self.git.commit_human_edits()
 
@@ -621,7 +700,7 @@ class AppContext:
         if not self.vault_state.writes_allowed():
             return
         try:
-            self.commit_human_edits()
+            self.commit_human_edits(wait_s=FINAL_HUMAN_COMMIT_WAIT_S)
         except GitError as error:
             logger.warning("final [human] commit failed: %s", error)
 
@@ -631,7 +710,8 @@ class AppContext:
         """Wait for index builds, stop the index, commit human edits, unlock.
 
         A running profile-change rebuild is waited for, so the index is never
-        closed under it.
+        closed under it. The final commit waits at most
+        ``FINAL_HUMAN_COMMIT_WAIT_S`` for a batch still running.
         """
         with self._lock:
             if self._closed:

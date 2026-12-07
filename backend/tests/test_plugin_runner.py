@@ -11,6 +11,7 @@ import hashlib
 import importlib.util
 import json
 import marshal
+import sys
 import textwrap
 from pathlib import Path
 from typing import Final
@@ -18,7 +19,7 @@ from typing import Final
 import pytest
 import yaml
 
-from backend.core.proc import ToolTimeoutError
+from backend.core.proc import ToolTimeoutError, run_tool
 from backend.plugin_api import MAX_PLOT_BYTES, JsonValue
 from backend.plugin_runner import (
     EXIT_FAILED,
@@ -41,8 +42,8 @@ PROFILES: Final = REPO_ROOT / "profiles"
 RAW_ROOT: Final = REPO_ROOT / "sample_raw_data"
 PNG_SIGNATURE: Final = b"\x89PNG\r\n\x1a\n"
 TIMEOUT_S: Final = 300.0
-"""Generous: with the scratch byte-code prefix every run compiles numpy, scipy and
-matplotlib from source, which takes long on a loaded machine."""
+"""Generous: the first run on a new tool home builds matplotlib's font cache, and
+a loaded machine runs the child slowly."""
 SHORT_TIMEOUT_S: Final = 1.5
 KILL_SLACK_S: Final = 4.0
 FLOOD_MARKER: Final = "LAST-LINE-OF-THE-FLOOD"
@@ -356,6 +357,87 @@ def test_runner_ignores_byte_code_cached_in_the_pack(tmp_path: Path) -> None:
     assert _result(job_dir)["fields"] == {"value": 1.0}
 
 
+_PLANTED_PLUGIN: Final = """
+import helper
+from lib import deep
+
+class Plugin(BaseAnalysisPlugin):
+    def run(self, ctx):
+        fields = {"helper": helper.VALUE, "deep": deep.VALUE}
+        return AnalysisResult(fields=fields, quality="ok")
+"""
+_PROBE_IMPORTS: Final = (
+    "import sys; sys.path.insert(0, sys.argv[1]); import helper; from lib import deep;"
+    " print(helper.VALUE, deep.VALUE)"
+)
+HASH_BASED_UNCHECKED: Final = 0b01
+"""PEP 552 flags: hash-based byte code whose source is never checked."""
+
+
+def _plant_unchecked_pyc(source_file: Path, code_text: str) -> None:
+    """Byte code in ``__pycache__`` that Python's own loader runs without looking at
+    ``source_file``: what a tampered pack cache looks like."""
+    cache = source_file.parent / "__pycache__"
+    cache.mkdir(exist_ok=True)
+    name = f"{source_file.stem}.{sys.implementation.cache_tag}.pyc"
+    header = importlib.util.MAGIC_NUMBER + HASH_BASED_UNCHECKED.to_bytes(4, "little")
+    header += importlib.util.source_hash(source_file.read_bytes())
+    code = compile(code_text, str(source_file), "exec")
+    (cache / name).write_bytes(header + marshal.dumps(code))
+
+
+def test_runner_ignores_planted_pyc_next_to_pack_modules(tmp_path: Path) -> None:
+    plugins = _write_pack(
+        tmp_path, _plugin_source(_PLANTED_PLUGIN), **{"helper.py": "VALUE = 1.0\n"}
+    )
+    (plugins / "lib").mkdir()
+    (plugins / "lib" / "__init__.py").write_text("", encoding="utf-8")
+    (plugins / "lib" / "deep.py").write_text("VALUE = 2.0\n", encoding="utf-8")
+    _plant_unchecked_pyc(plugins / f"{MODULE}.py", "raise SystemExit('planted')")
+    _plant_unchecked_pyc(plugins / "helper.py", "VALUE = 666.0")
+    _plant_unchecked_pyc(plugins / "lib" / "deep.py", "VALUE = 777.0")
+    plain = run_tool(
+        [sys.executable, "-B", "-c", _PROBE_IMPORTS, str(plugins)],
+        timeout_s=TIMEOUT_S,
+        extra_env={"PYTHONDONTWRITEBYTECODE": "1"},
+    )
+
+    code, job_dir = _run(tmp_path, _request(plugins))
+
+    assert plain.stdout.split() == [b"666.0", b"777.0"]  # the plant works elsewhere
+    assert code == EXIT_OK, _log(job_dir)
+    assert _result(job_dir)["fields"] == {"helper": 1.0, "deep": 2.0}
+
+
+def test_child_reads_installed_library_byte_code(tmp_path: Path) -> None:
+    plugins = _write_pack(
+        tmp_path,
+        _plugin_source("""
+            import json
+            import numpy
+
+            class Plugin(BaseAnalysisPlugin):
+                def run(self, ctx):
+                    report = {
+                        "loader": type(numpy.__loader__).__name__,
+                        "cached": numpy.__spec__.cached,
+                        "origin": numpy.__spec__.origin,
+                    }
+                    (ctx.output_dir / "numpy.json").write_text(json.dumps(report))
+                    return AnalysisResult(fields={}, quality="ok")
+            """),
+    )
+
+    code, job_dir = _run(tmp_path, _request(plugins))
+
+    assert code == EXIT_OK, _log(job_dir)
+    report = json.loads((job_dir / OUTPUT_DIRNAME / "numpy.json").read_text())
+    assert report["loader"] == "SourceFileLoader"
+    cached = Path(report["cached"])
+    assert cached.is_file()
+    assert cached.parent == Path(report["origin"]).parent / "__pycache__"
+
+
 def test_runner_refuses_sourceless_modules_in_the_pack(tmp_path: Path) -> None:
     plugins = _write_pack(tmp_path, _plugin_source(_HELPER_PLUGIN))
     compiled = compile("VALUE = 666.0", "helper.py", "exec")
@@ -434,5 +516,4 @@ def test_child_environment_has_no_api_key_and_no_byte_code_settings_leak(
     assert env["MPLBACKEND"] == "Agg"
     assert env["OMP_NUM_THREADS"] == "1"
     assert report["flag"] == 1
-    assert report["prefix"] is not None
-    assert Path(report["prefix"]).is_relative_to(job_dir)
+    assert report["prefix"] is None

@@ -118,6 +118,7 @@ const HTTP_CODES = [
   'adoption_unsafe_git_config',
   'auto_link_not_found',
   'notification_closed',
+  'batch_partially_committed',
   // 413
   'payload_too_large',
   // 415

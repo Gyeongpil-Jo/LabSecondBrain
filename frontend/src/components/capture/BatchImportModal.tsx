@@ -6,19 +6,21 @@ import { keys } from '@/api/keys'
 import { getProfile } from '@/api/profiles'
 import { commitBatch, getTemplates, previewBatch, type BatchPreviewRequest } from '@/api/templates'
 import type { BatchFormat, BatchPreview, BatchRow, JsonObject } from '@/api/types'
-import { rowCodeText, templateWarning } from '@/components/capture/messages'
+import { partialCommitOf, rowCodeText, sizeLimitText, templateWarning } from '@/components/capture/messages'
 import { Dialog } from '@/components/common/Dialog'
 import { ErrorPanel } from '@/components/common/ErrorPanel'
 import { buttonClass, inputClass, toneClass } from '@/components/common/styles'
 import { useFeatureGates } from '@/components/shell/useFeatureGates'
 import { useCapabilities } from '@/components/shell/useShellData'
-import { errorMessage, localize, useLanguage, useT, type Language } from '@/i18n'
+import { codeMessage, errorMessage, localize, useLanguage, useT, type Language } from '@/i18n'
 import { setUi } from '@/lib/store'
 
 /** 06 7.3: at most this many preview rows are drawn. */
 export const BATCH_ROWS_SHOWN = 200
 const FORMATS: readonly BatchFormat[] = ['csv', 'json', 'bibtex', 'csl_json']
 const ACCEPT = '.csv,.json,.bib'
+/** Commit answers after which the preview is gone (404 import_expired, 409 batch_partially_committed). */
+const USED_UP_CODES: ReadonlySet<string> = new Set(['import_expired', 'batch_partially_committed'])
 
 type RowFilter = 'all' | BatchRow['status']
 
@@ -82,7 +84,8 @@ export function BatchImportModal({ onClose }: { onClose: () => void }) {
   const commit = useMutation({
     mutationFn: (jobId: string) => commitBatch(jobId, skipInvalid),
     onError: (error) => {
-      if (isApiError(error) && error.code === 'import_expired') preview.reset()
+      // Both answers mean the preview is used up (03 2.3: a commit takes it once).
+      if (isApiError(error) && USED_UP_CODES.has(error.code)) preview.reset()
     },
   })
 
@@ -118,6 +121,21 @@ export function BatchImportModal({ onClose }: { onClose: () => void }) {
   const data = preview.data
   const result = commit.data
   const expired = isApiError(commit.error) && commit.error.code === 'import_expired'
+  const partial = partialCommitOf(commit.error)
+  const sizeLimit =
+    isApiError(preview.error) && preview.error.code === 'size_limit'
+      ? sizeLimitText(language, preview.error.details)
+      : null
+  const startAgain = (
+    <button
+      type="button"
+      className={`${buttonClass.secondary} self-start`}
+      disabled={!canPreview || preview.isPending}
+      onClick={() => runPreview(columnMap)}
+    >
+      {t('capture.batchStartAgain')}
+    </button>
+  )
 
   return (
     <Dialog open onClose={onClose} title={t('capture.batchTitle')} size="xl" closeOnBackdrop={false}>
@@ -201,11 +219,44 @@ export function BatchImportModal({ onClose }: { onClose: () => void }) {
             {preview.isPending ? t('capture.batchPreviewing') : t('capture.batchPreview')}
           </button>
         </div>
-        {preview.isError && entityError === null && <ErrorPanel error={preview.error} />}
-        {expired && (
-          <p className={`rounded-md border px-3 py-2 text-sm ${toneClass.warning}`} role="alert">
-            {t('capture.batchExpired')}
+        {sizeLimit !== null && (
+          <p className="text-sm text-critical" role="alert">
+            {sizeLimit}
           </p>
+        )}
+        {preview.isError && entityError === null && sizeLimit === null && <ErrorPanel error={preview.error} />}
+        {expired && (
+          <div className={`flex flex-col gap-2 rounded-md border px-3 py-2 text-sm ${toneClass.warning}`} role="alert">
+            <p>{t('capture.batchExpired')}</p>
+            {startAgain}
+          </div>
+        )}
+        {partial !== null && (
+          <section
+            className={`flex flex-col gap-2 rounded-md border px-3 py-2 text-sm ${toneClass.warning}`}
+            role="alert"
+          >
+            <p className="font-medium">{t('capture.batchPartialTitle', { count: partial.created.length })}</p>
+            <p>{t('capture.batchPartialCause', { reason: codeMessage(language, 'error', partial.cause) })}</p>
+            <p>{t('capture.batchPartialHelp')}</p>
+            <p className="text-muted">{t('capture.batchPartialCreated')}</p>
+            <ul className="max-h-40 list-disc overflow-auto pl-5 font-mono text-xs">
+              {partial.created.map((path) => (
+                <li key={path}>{path}</li>
+              ))}
+            </ul>
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                className={buttonClass.secondary}
+                onClick={() => setUi({ modal: { kind: 'rollbackPreview', batchId: partial.batch_id } })}
+              >
+                <Undo2 size={14} aria-hidden="true" />
+                {t('capture.batchRollback')}
+              </button>
+              {startAgain}
+            </div>
+          </section>
         )}
 
         {data !== undefined && result === undefined && (
@@ -244,7 +295,7 @@ export function BatchImportModal({ onClose }: { onClose: () => void }) {
             </button>
           </div>
         )}
-        {commit.isError && !expired && <ErrorPanel error={commit.error} />}
+        {commit.isError && !expired && partial === null && <ErrorPanel error={commit.error} />}
         {result !== undefined && (
           <section className="flex flex-col gap-2 text-sm" role="status">
             <p className="font-medium">{t('capture.batchCreated', { count: result.created.length })}</p>

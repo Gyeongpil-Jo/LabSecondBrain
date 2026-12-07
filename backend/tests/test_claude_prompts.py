@@ -19,10 +19,14 @@ from backend.core.claude_client import (
 from backend.core.claude_prompts import (
     BLOCK_MAX_CHARS,
     EXCERPT_CHAR_BUDGET,
+    EXCERPT_TITLE_MAX_CHARS,
     LINK_SYSTEM_PROMPT,
     PROMPT_VERSION,
     QA_SYSTEM_PROMPT,
+    TRUNCATION_MARK,
     Excerpt,
+    cap_block,
+    cap_text,
     excerpt_source,
     fit_excerpts,
     note_title,
@@ -285,6 +289,63 @@ def test_note_title_marks_type_and_generated_by() -> None:
 def test_slide_title_pads_number_to_at_least_two_digits() -> None:
     assert slide_title("Deck", 7, None) == "Deck, Slide 07"
     assert slide_title("Deck", 100, None) == "Deck, Slide 100"
+
+
+# --- caps on one line and one title (claude-mcp-2) ---------------------------
+
+
+def test_cap_text_text_within_limit_is_unchanged() -> None:
+    assert cap_text("short", 5) == "short"
+    assert cap_text("", 5) == ""
+
+
+def test_cap_text_long_text_ends_with_mark_within_limit() -> None:
+    capped = cap_text("word " * 200, 50)
+
+    assert len(capped) <= 50
+    assert capped.endswith(TRUNCATION_MARK)
+    assert capped.startswith("word word")
+
+
+def test_cap_block_long_line_becomes_one_block_of_block_size() -> None:
+    line = "title: " + "graphene raman peak " * 2250
+
+    capped = cap_block(line)
+
+    assert len(capped) <= BLOCK_MAX_CHARS
+    assert capped.startswith("title: graphene raman peak")
+    assert capped.endswith(TRUNCATION_MARK)
+    assert split_blocks(capped) == [capped]
+
+
+def test_note_title_long_title_is_capped_and_keeps_markers() -> None:
+    title = note_title("graphene raman peak " * 2250, "clip", "worker:web_clipper")
+
+    assert len(title) <= EXCERPT_TITLE_MAX_CHARS
+    assert title.endswith(f"{TRUNCATION_MARK} [clip] [generated: worker:web_clipper]")
+
+
+def test_note_title_huge_markers_are_capped_too() -> None:
+    title = note_title("Note", "t" * 1_000, "g" * 1_000)
+
+    assert len(title) <= EXCERPT_TITLE_MAX_CHARS
+    assert title.startswith("Note [ttt")
+
+
+def test_slide_title_long_deck_name_is_capped_and_keeps_slide_label() -> None:
+    title = slide_title("deck " * 100, 7, "worker:ppt_watcher")
+
+    assert len(title) <= EXCERPT_TITLE_MAX_CHARS
+    assert title.endswith(
+        f"{TRUNCATION_MARK}, Slide 07 [generated: worker:ppt_watcher]"
+    )
+
+
+def test_note_title_of_exactly_the_cap_is_unchanged() -> None:
+    markers = " [clip]"
+    head = "h" * (EXCERPT_TITLE_MAX_CHARS - len(markers))
+
+    assert note_title(head, "clip", None) == head + markers
 
 
 # --- blocks and budget -------------------------------------------------------

@@ -28,7 +28,12 @@ from typing import Final
 
 from backend.app_context import NOTIFICATIONS, AppContext, ServiceKey
 from backend.core.claude_client import LinkSuggestionResult, VerifiedCandidate
-from backend.core.guardrails import GuardrailViolationError, WriteOrigin
+from backend.core.guardrails import (
+    GuardrailViolationError,
+    PathClass,
+    PolicyLoadError,
+    WriteOrigin,
+)
 from backend.core.knap_runner import KnapError, check_rendered, core_template_path
 from backend.core.note_file import PatchValue
 from backend.core.notifications import NotificationAction, NotificationService
@@ -52,6 +57,7 @@ from backend.core.vault_writer import (
     NoteExistsError,
     VaultWriter,
     WriteBatch,
+    WriteResult,
 )
 from backend.workers.jobs import (
     PRIORITY_HUMAN,
@@ -74,6 +80,7 @@ from backend.workers.knowledge_store import (
     TRACK_B_STATUS_KEY,
     Deck,
     KnowledgeFile,
+    PathTest,
     StoredCandidate,
     VaultSnapshot,
     nfc,
@@ -129,11 +136,16 @@ TRACK_B_INCOMPLETE: Final = "incomplete"
 TRACK_B_OK_STATUS: Final = "ok"
 TRACK_B_INCOMPLETE_NOTICE: Final = "track_b_incomplete"
 GENERATED_EDITED_CODE: Final = "generated_file_edited"
+WRITES_SUSPENDED_CODE: Final = "writes_suspended"
 INDEX_NOT_READY_CODE: Final = "index_not_ready"
 DECK_NOT_FOUND_CODE: Final = "deck_not_found"
 AUTO_LINK_NOT_FOUND_CODE: Final = "auto_link_not_found"
 NO_FOLDER_CODE: Final = "role_folder_missing"
 CHANGE_MODIFIED: Final = "modified"
+# Index-change origins that queue an immediate sync (03 1.1): outside and editor.
+SYNC_ON_ORIGINS: Final[frozenset[str | None]] = frozenset(
+    {None, WriteOrigin.HUMAN_EDIT.value}
+)
 RENDER_FAILED_MESSAGE: Final = "A knowledge linker note did not render."
 
 
@@ -146,6 +158,14 @@ class DeckNotFoundError(JobFailedError):
     def __init__(self, deck: str) -> None:
         super().__init__(DECK_NOT_FOUND_CODE, "No PPT import note for this deck.")
         self.deck = deck
+
+
+class RoleFolderMissingError(JobFailedError):
+    """No installed profile names a folder for ``role`` (03 5.1)."""
+
+    def __init__(self, role: str) -> None:
+        super().__init__(NO_FOLDER_CODE, f"No {role} folder.")
+        self.role = role
 
 
 class AutoLinkNotFoundError(JobFailedError):
@@ -181,9 +201,21 @@ class LinkerReport:
 
 @dataclass
 class _DeckWrite:
+    """What one deck's sync did; ``held``: its knowledge note was skipped (7.4)."""
+
     written: str | None = None
     invalidated: int = 0
     batch_ids: list[str] = field(default_factory=list)
+    held: bool = False
+
+
+@dataclass(frozen=True)
+class _NoteWrite:
+    """A knowledge note text the writer stored (or found) as these bytes."""
+
+    path: str
+    text_sha256: str
+    file_sha256: str
 
 
 @dataclass(frozen=True)
@@ -310,6 +342,7 @@ class KnowledgeLinker(BaseWorker):
         self._lock = threading.RLock()
         self._state_lock = threading.Lock()
         self._fingerprints: dict[str, tuple[object, ...]] = {}
+        self._note_writes: dict[str, _NoteWrite] = {}
         self._generation = 0
         self._indexer: Indexer | None = None
         self._unsubscribe: Callable[[], None] | None = None
@@ -367,12 +400,14 @@ class KnowledgeLinker(BaseWorker):
                 fingerprint = self._fingerprint(snapshot, deck)
                 if source_path is None and self._fingerprints.get(key) == fingerprint:
                     continue
-                outcome = self._sync_deck(snapshot, deck, literature)
+                outcome = self._sync_one(snapshot, deck, literature)
+                if outcome is None:
+                    continue
                 if outcome.written is not None:
                     written.append(outcome.written)
                 invalidated += outcome.invalidated
                 batch_ids.extend(outcome.batch_ids)
-                if not outcome.batch_ids:
+                if not outcome.batch_ids and not outcome.held:
                     self._fingerprints[key] = fingerprint
         result = {"decks": len(decks), "written": written, "invalidated": invalidated}
         return LinkerReport(result, tuple(batch_ids))
@@ -385,8 +420,9 @@ class KnowledgeLinker(BaseWorker):
             raise DeckNotFoundError(source_path)
         if not self._ctx.claude.status().enabled:
             with self._lock:
-                batch_ids = self._record_track_b(deck, TRACK_B_DISABLED)
-            return LinkerReport({"track_b": TRACK_B_DISABLED, "created": 0}, batch_ids)
+                batch_ids = self._record_track_b(deck, TRACK_B_DISABLED, origin)
+            disabled = {"track_b": TRACK_B_DISABLED, "created": 0}
+            return LinkerReport(disabled, tuple(batch_ids))
         corpus = build_corpus(snapshot, self._ctx.registry)
         results = [
             self._ctx.claude.suggest_links(request)
@@ -396,9 +432,10 @@ class KnowledgeLinker(BaseWorker):
         status = _track_b_status(results)
         with self._lock:
             created, batch_ids = self._store_answers(source_path, accepted, origin)
-            batch_ids += self._record_track_b(deck, status)
+            batch_ids += self._record_track_b(deck, status, origin)
         self._notify_track_b(deck, status)
-        return LinkerReport({"track_b": status, "created": created}, batch_ids)
+        result = {"track_b": status, "created": created}
+        return LinkerReport(result, tuple(batch_ids))
 
     def links_for(self, source_path: str) -> list[KnowledgeLink]:
         """The links the knowledge note of this deck holds after the next sync."""
@@ -422,7 +459,9 @@ class KnowledgeLinker(BaseWorker):
 
         Written as ``human_edit`` without a stamp, with ``reason: ""`` and
         ``confidence: null``. Raises ``DeckNotFoundError``,
-        ``AutoLinkNotFoundError`` or the writer's ``NoteExistsError``.
+        ``AutoLinkNotFoundError``, ``RoleFolderMissingError``, a
+        ``JobFailedError`` ``index_not_ready``, ``KnapError`` or the writer's
+        errors (``NoteExistsError``, ``GuardrailViolationError``, ...).
         """
         with self._lock:
             snapshot = self._snapshot()
@@ -476,52 +515,107 @@ class KnowledgeLinker(BaseWorker):
         candidates = snapshot.candidates_of(deck.source_path)
         return applied_links(snapshot, deck, candidates, auto)
 
+    def _sync_one(
+        self,
+        snapshot: VaultSnapshot,
+        deck: Deck,
+        literature: Sequence[LiteratureEntry],
+    ) -> _DeckWrite | None:
+        """Sync one deck of a run; a refusal skips the deck, not the run."""
+        try:
+            return self._sync_deck(snapshot, deck, literature)
+        except GuardrailViolationError as error:
+            _skip_refusal(error, deck.path)
+            return None
+
     def _sync_deck(
         self,
         snapshot: VaultSnapshot,
         deck: Deck,
         literature: Sequence[LiteratureEntry],
         track_b: _TrackBState | None = None,
+        origin: WriteOrigin = WriteOrigin.AGENT,
     ) -> _DeckWrite:
+        """Invalidate and write one deck; open no batch when nothing would change.
+
+        Agent work leaves a knowledge note under a rollback hold alone (02 7.4).
+        """
         knowledge = snapshot.knowledge_file(deck.source_path)
-        state = track_b or _kept_track_b(knowledge)
-        entries = [item.entry for item in self._applied(snapshot, deck, literature)]
-        note = _knowledge_note(deck, entries, state)
         path = self._knowledge_path(deck, knowledge)
-        text = render_knowledge_note(self._ctx, note)
-        outcome = _DeckWrite()
         writer = self._writer()
+        held = origin is WriteOrigin.AGENT and writer.is_held(path)
+        text: str | None = None
+        if not held:
+            state = track_b or _kept_track_b(knowledge)
+            text = self._knowledge_text(snapshot, deck, literature, state)
+        flags = self._invalidations(deck, snapshot)
+        outcome = _DeckWrite(held=held)
+        if not flags and (text is None or self._unchanged(deck, text, knowledge)):
+            return outcome
         action = SYNC_ACTION.format(deck=deck.deck_name)
-        with writer.batch(WriteOrigin.AGENT, ORIGIN_DETAIL, action) as batch:
-            outcome.invalidated = self._invalidate(batch, deck, snapshot)
-            if _write_generated(batch, path, text):
+        with writer.batch(origin, ORIGIN_DETAIL, action) as batch:
+            outcome.invalidated = _patch_invalidated(batch, flags)
+            if text is not None and self._write_note(batch, deck, path, text):
                 outcome.written = path
         if batch.changed:
             outcome.batch_ids.append(batch.id)
         return outcome
 
-    def _invalidate(
-        self, batch: WriteBatch, deck: Deck, snapshot: VaultSnapshot
-    ) -> int:
-        """Set ``invalidated`` of stamped pending candidates; count the new ones."""
-        count = 0
+    def _knowledge_text(
+        self,
+        snapshot: VaultSnapshot,
+        deck: Deck,
+        literature: Sequence[LiteratureEntry],
+        state: _TrackBState,
+    ) -> str:
+        entries = [item.entry for item in self._applied(snapshot, deck, literature)]
+        return render_knowledge_note(self._ctx, _knowledge_note(deck, entries, state))
+
+    def _invalidations(
+        self, deck: Deck, snapshot: VaultSnapshot
+    ) -> list[tuple[str, bool]]:
+        """``(path, invalidated)`` of stamped pending candidates to patch (5.5 step 2).
+
+        A candidate under a rollback hold is left alone.
+        """
+        writer = self._writer()
+        changes: list[tuple[str, bool]] = []
         for stored in snapshot.candidates_of(deck.source_path):
             record = stored.record
             if record.decision != PENDING or not stored.stamped:
                 continue
             wanted = stale_flag(deck, stored)
-            if wanted == record.invalidated or self._writer().is_held(stored.path):
-                continue
-            batch.patch_frontmatter(stored.path, {INVALIDATED_KEY: wanted})
-            count += int(wanted)
-        return count
+            if wanted != record.invalidated and not writer.is_held(stored.path):
+                changes.append((stored.path, wanted))
+        return changes
+
+    def _unchanged(
+        self, deck: Deck, text: str, knowledge: KnowledgeFile | None
+    ) -> bool:
+        """Did this text already give the bytes the knowledge note has now?"""
+        if knowledge is None:
+            return False
+        last = self._note_writes.get(nfc(deck.source_path))
+        now = _NoteWrite(nfc(knowledge.path), _text_sha256(text), knowledge.sha256)
+        return last == now
+
+    def _write_note(self, batch: WriteBatch, deck: Deck, path: str, text: str) -> bool:
+        """Write the knowledge note, remember the bytes it gave; ``True`` if changed."""
+        result = _write_generated(batch, path, text)
+        if result is None:
+            return False
+        if result.after_sha256 is not None:
+            self._note_writes[nfc(deck.source_path)] = _NoteWrite(
+                nfc(result.path), _text_sha256(text), result.after_sha256
+            )
+        return result.changed
 
     def _knowledge_path(self, deck: Deck, knowledge: KnowledgeFile | None) -> str:
         if knowledge is not None:
             return knowledge.path
         folder = role_folder(self._ctx.registry, PPT_KNOWLEDGE_ROLE)
         if folder is None:
-            raise JobFailedError(NO_FOLDER_CODE, "No ppt_knowledge folder.")
+            raise RoleFolderMissingError(PPT_KNOWLEDGE_ROLE)
         return f"{folder}{SEPARATOR}{deck.deck_name}{KNOWLEDGE_NOTE_SUFFIX}"
 
     # --- Track B internals ----------------------------------------------------------
@@ -545,7 +639,7 @@ class KnowledgeLinker(BaseWorker):
         )
         batch_ids: list[str] = []
         created = self._create_candidates(deck, selection.created, origin, batch_ids)
-        self._revive(deck, selection.revived, batch_ids)
+        self._revive(deck, selection.revived, origin, batch_ids)
         return created, batch_ids
 
     def _create_candidates(
@@ -555,22 +649,27 @@ class KnowledgeLinker(BaseWorker):
         origin: WriteOrigin,
         batch_ids: list[str],
     ) -> int:
-        if not records:
+        """Create the new candidates; agent work skips a path under a hold (7.4)."""
+        writer = self._writer()
+        planned = [(self._candidate_path(deck, record), record) for record in records]
+        if origin is WriteOrigin.AGENT:
+            planned = [item for item in planned if not writer.is_held(item[0])]
+        if not planned:
             return 0
         texts = [
-            (
-                self._candidate_path(deck, r),
-                render_candidate(self._ctx, r, deck.deck_name),
-            )
-            for r in records
+            (path, render_candidate(self._ctx, record, deck.deck_name))
+            for path, record in planned
         ]
         created = 0
         action = TRACK_B_ACTION.format(deck=deck.deck_name)
-        with self._writer().batch(origin, TRACK_B_DETAIL, action) as batch:
+        with writer.batch(origin, TRACK_B_DETAIL, action) as batch:
             for path, text in texts:
                 try:
                     batch.create(path, text)
                 except (NoteExistsError, NameConflictError):
+                    continue
+                except GuardrailViolationError as error:
+                    _skip_refusal(error, path)
                     continue
                 created += 1
         if batch.changed:
@@ -578,17 +677,25 @@ class KnowledgeLinker(BaseWorker):
         return created
 
     def _revive(
-        self, deck: Deck, revived: Sequence[StoredCandidate], batch_ids: list[str]
+        self,
+        deck: Deck,
+        revived: Sequence[StoredCandidate],
+        origin: WriteOrigin,
+        batch_ids: list[str],
     ) -> None:
         """03 5.4 step 8: bring an invalidated pending candidate up to date."""
-        if not revived:
-            return
         writer = self._writer()
+        agent = origin is WriteOrigin.AGENT
+        wanted = [
+            stored
+            for stored in revived
+            if stored.stamped and not (agent and writer.is_held(stored.path))
+        ]
+        if not wanted:
+            return
         action = TRACK_B_STATE_ACTION.format(deck=deck.deck_name)
-        with writer.batch(WriteOrigin.AGENT, ORIGIN_DETAIL, action) as batch:
-            for stored in revived:
-                if not stored.stamped or writer.is_held(stored.path):
-                    continue
+        with writer.batch(origin, ORIGIN_DETAIL, action) as batch:
+            for stored in wanted:
                 slide_hash = deck.slide_hash(stored.record.slide_number)
                 changes: dict[str, PatchValue] = {
                     INVALIDATED_KEY: False,
@@ -596,12 +703,18 @@ class KnowledgeLinker(BaseWorker):
                     SOURCE_SHA256_KEY: deck.source_sha256,
                     CONTENT_HASH_KEY: deck.content_hash,
                 }
-                batch.patch_frontmatter(stored.path, changes)
+                _patch_frontmatter(batch, stored.path, changes)
         if batch.changed:
             batch_ids.append(batch.id)
 
-    def _record_track_b(self, deck: Deck, status: str) -> list[str]:
-        """Patch the knowledge note's Track B keys, or write the note with them."""
+    def _record_track_b(
+        self, deck: Deck, status: str, origin: WriteOrigin
+    ) -> list[str]:
+        """Patch the knowledge note's Track B keys, or write the note with them.
+
+        Written with the run's origin: a person's run releases a hold on the
+        note (02 7.4), an agent run leaves a held note alone.
+        """
         snapshot = self._snapshot()
         current = snapshot.deck_by_source(deck.source_path) or deck
         knowledge = snapshot.knowledge_file(current.source_path)
@@ -613,12 +726,15 @@ class KnowledgeLinker(BaseWorker):
         state = _TrackBState(status, content_hash)
         if knowledge is None:
             literature = literature_entries(snapshot, self._ctx.registry)
-            return self._sync_deck(snapshot, current, literature, state).batch_ids
-        if self._writer().is_held(knowledge.path):
+            outcome = self._sync_deck(snapshot, current, literature, state, origin)
+            return outcome.batch_ids
+        writer = self._writer()
+        if origin is WriteOrigin.AGENT and writer.is_held(knowledge.path):
             return []
         action = TRACK_B_STATE_ACTION.format(deck=current.deck_name)
-        with self._writer().batch(WriteOrigin.AGENT, ORIGIN_DETAIL, action) as batch:
-            batch.patch_frontmatter(
+        with writer.batch(origin, ORIGIN_DETAIL, action) as batch:
+            _patch_frontmatter(
+                batch,
                 knowledge.path,
                 {TRACK_B_STATUS_KEY: status, TRACK_B_CONTENT_HASH_KEY: content_hash},
             )
@@ -667,7 +783,7 @@ class KnowledgeLinker(BaseWorker):
     def _candidate_path(self, deck: Deck, record: CandidateRecord) -> str:
         folder = role_folder(self._ctx.registry, PPT_REVIEW_ROLE)
         if folder is None:
-            raise JobFailedError(NO_FOLDER_CODE, "No ppt_review folder.")
+            raise RoleFolderMissingError(PPT_REVIEW_ROLE)
         name = candidate_name(record, deck_name=deck.deck_name)
         return f"{folder}{SEPARATOR}{deck.deck_name}{SEPARATOR}{name}{NOTE_EXT}"
 
@@ -676,7 +792,10 @@ class KnowledgeLinker(BaseWorker):
         indexer = self._ctx.indexer
         if indexer is None or indexer.status != "ready":
             raise JobFailedError(INDEX_NOT_READY_CODE, "The index is not ready.")
-        return VaultSnapshot(indexer, self._writer().paths)
+        writer = self._writer()
+        return VaultSnapshot(
+            indexer, writer.paths, knowledge_place=_knowledge_place(writer)
+        )
 
     def _writer(self) -> VaultWriter:
         writer = self._ctx.writer
@@ -702,7 +821,12 @@ class KnowledgeLinker(BaseWorker):
             previous()
 
     def _on_index_change(self, change: IndexChange) -> None:
-        """Count note-set changes; an outside edit of a PPT note asks for a sync."""
+        """Count note-set changes; a person's edit of a PPT note asks for a sync.
+
+        Outside edits (``origin`` ``None``) and editor saves (``human_edit``)
+        queue it (03 1.1); the linker's own ``agent`` writes never do, so a
+        sync cannot wake itself.
+        """
         path = change.path
         if not path.lower().endswith(NOTE_EXT):
             return
@@ -713,7 +837,7 @@ class KnowledgeLinker(BaseWorker):
             *registry.role_paths(PPT_KNOWLEDGE_ROLE),
         ]
         if under_folder(path, machine):
-            if change.origin is None:
+            if change.origin in SYNC_ON_ORIGINS:
                 self._request_sync()
             return
         sources = [
@@ -731,17 +855,60 @@ class KnowledgeLinker(BaseWorker):
 # --- helpers --------------------------------------------------------------------------
 
 
-def _write_generated(batch: WriteBatch, path: str, text: str) -> bool:
+def _skip_refusal(error: GuardrailViolationError, path: str) -> None:
+    """Re-raise ``writes_suspended`` (the job ends suspended); log any other refusal.
+
+    One refused path must not stop the work on the others (02 7.4, 03 1.2).
+    """
+    if error.code == WRITES_SUSPENDED_CODE:
+        raise error
+    logger.warning("knowledge linker skipped %s: %s", path, error.code)
+
+
+def _write_generated(batch: WriteBatch, path: str, text: str) -> WriteResult | None:
     """Write the knowledge note; a person's edit keeps it (02 chapter 4)."""
     try:
-        return batch.write_generated(path, text).changed
+        return batch.write_generated(path, text)
     except GuardrailViolationError as error:
         if error.code != GENERATED_EDITED_CODE:
-            raise
+            _skip_refusal(error, path)
+            return None
         logger.info("knowledge note %s was edited; new text is pending", path)
     except NameConflictError:
         logger.warning("knowledge note name of %s is taken", path)
-    return False
+    return None
+
+
+def _patch_frontmatter(
+    batch: WriteBatch, path: str, changes: Mapping[str, PatchValue]
+) -> None:
+    try:
+        batch.patch_frontmatter(path, changes)
+    except GuardrailViolationError as error:
+        _skip_refusal(error, path)
+
+
+def _patch_invalidated(batch: WriteBatch, changes: Sequence[tuple[str, bool]]) -> int:
+    """Write the ``invalidated`` flags; count the candidates newly invalidated."""
+    for path, invalidated in changes:
+        _patch_frontmatter(batch, path, {INVALIDATED_KEY: invalidated})
+    return sum(int(invalidated) for _, invalidated in changes)
+
+
+def _knowledge_place(writer: VaultWriter) -> PathTest:
+    """Is a path in the policy's ``ppt_knowledge`` class, where the linker writes?"""
+
+    def test(path: str) -> bool:
+        try:
+            return writer.policy.classify(path) is PathClass.PPT_KNOWLEDGE
+        except PolicyLoadError:
+            return False
+
+    return test
+
+
+def _text_sha256(text: str) -> str:
+    return sha256_hex(text.encode("utf-8"))
 
 
 def _kept_track_b(knowledge: KnowledgeFile | None) -> _TrackBState:
@@ -850,6 +1017,7 @@ __all__ = [
     "KnowledgeLink",
     "KnowledgeLinker",
     "LinkerReport",
+    "RoleFolderMissingError",
     "install",
     "render_candidate",
     "submit_job",

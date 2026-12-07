@@ -45,8 +45,9 @@ function paramText(value: unknown): string | null {
 
 /**
  * The text of a notification from its `type` and `params` (06 2.6, 03 8.2).
- * `params.code` is shown with its error message when it is a known code, and `params.reason`
- * with its text when it is a write suspension reason.
+ * `params.code` is shown with its error message (`ppt_failed` also carries the guardrail code that
+ * refused the import write); a code without a message reads as `error.unknown` with the raw code.
+ * `params.reason` is shown with its text when it is a write suspension reason.
  */
 export function notificationText(language: Language, notification: Notification): string {
   const params: Record<string, string> = {}
@@ -55,7 +56,7 @@ export function notificationText(language: Language, notification: Notification)
     if (text !== null) params[name] = text
   }
   const code = params.code
-  if (code !== undefined && KNOWN_ERROR_CODES.has(code)) params.code = codeMessage(language, 'error', code)
+  if (code !== undefined) params.code = codeMessage(language, 'error', code)
   const reason = params.reason === undefined ? null : suspensionReasonText(language, params.reason)
   if (reason !== null) params.reason = reason
   if (!hasCodeMessage('notification', notification.type)) {
@@ -71,6 +72,13 @@ export function notificationText(language: Language, notification: Notification)
 export function confirmReasonText(language: Language, reason: string | null): string {
   if (reason === null) return '—'
   return KNOWN_ERROR_CODES.has(reason) ? codeMessage(language, 'error', reason) : reason
+}
+
+/** The deck of a pathless PPT notification (03 8.2 params.source_path, relative to the PPT folder). */
+export function sourcePathOf(notification: Notification): string | null {
+  if (notification.path !== null) return null
+  const source = notification.params.source_path
+  return typeof source === 'string' && source !== '' ? source : null
 }
 
 /** The pending id of a generated_blocked notification (03 8.2 params.pending_id). */
@@ -112,6 +120,7 @@ export function NotificationItem({ notification }: { notification: Notification 
   const Icon = SEVERITY_ICON[notification.severity] ?? Info
   const blocked = notification.type === 'generated_blocked'
   const pendingId = pendingIdOf(notification)
+  const sourcePath = sourcePathOf(notification)
 
   const onError = (error: unknown): void => {
     pushNotice('critical', errorMessage(language, error))
@@ -156,6 +165,7 @@ export function NotificationItem({ notification }: { notification: Notification 
             {notification.path}
           </NoteLink>
         )}
+        {sourcePath !== null && <p className="truncate font-mono text-xs text-muted">{sourcePath}</p>}
         <p className="text-xs text-muted">{formatTime(language, notification.updated_at)}</p>
         <div className="mt-1 flex flex-wrap gap-2">
           {notification.actions.includes('confirm') &&

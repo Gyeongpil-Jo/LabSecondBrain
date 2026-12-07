@@ -113,7 +113,15 @@ export const captureEn = {
   batchCreated: '{count} notes created.',
   batchSkipped: 'Skipped rows',
   batchRollback: 'Rollback preview',
-  batchExpired: 'The preview expired. Preview the file again.',
+  batchExpired: 'This preview was already used or has expired. Preview the file again to start over.',
+  batchStartAgain: 'Preview the file again',
+  batchSizeColumns: 'The file has {columns} columns; at most {limit} can be imported.',
+  batchSizeRows: 'The file has {rows} rows; at most {limit} can be imported at once.',
+  batchPartialTitle: 'The import stopped after {count} notes were created.',
+  batchPartialCause: 'Reason: {reason}',
+  batchPartialCreated: 'Notes created',
+  batchPartialHelp:
+    'These notes are in the vault as one batch. Keep them, or undo the whole batch with the rollback preview. This preview is used up: preview the file again to import the rest.',
   // Batch import row codes (03 2.3); an unknown code falls back to error.<code>, then to the code itself.
   rowCode: {
     bad_number: 'Not a number.',
@@ -243,7 +251,15 @@ export const captureKo: Widen<typeof captureEn> = {
   batchCreated: '노트 {count}개를 만들었습니다.',
   batchSkipped: '건너뛴 행',
   batchRollback: '롤백 미리보기',
-  batchExpired: '미리보기가 만료됐습니다. 파일을 다시 미리보세요.',
+  batchExpired: '이미 쓴 미리보기이거나 만료됐습니다. 파일을 다시 미리보고 처음부터 하세요.',
+  batchStartAgain: '파일 다시 미리보기',
+  batchSizeColumns: '파일의 열이 {columns}개입니다. 최대 {limit}개까지 가져올 수 있습니다.',
+  batchSizeRows: '파일의 행이 {rows}개입니다. 한 번에 최대 {limit}행까지 가져올 수 있습니다.',
+  batchPartialTitle: '노트 {count}개를 만든 뒤 가져오기가 멈췄습니다.',
+  batchPartialCause: '이유: {reason}',
+  batchPartialCreated: '만든 노트',
+  batchPartialHelp:
+    '이 노트들은 한 배치로 볼트에 들어 있습니다. 그대로 두거나, 롤백 미리보기로 배치 전체를 되돌리세요. 이 미리보기는 이미 썼으므로 나머지는 파일을 다시 미리본 뒤 가져오세요.',
   rowCode: {
     bad_number: '숫자가 아닙니다.',
     bad_date: 'YYYY-MM-DD 형식의 날짜가 아닙니다.',

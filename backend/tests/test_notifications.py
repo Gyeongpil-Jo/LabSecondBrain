@@ -537,6 +537,27 @@ def test_resolve_closes_notification_when_cause_gone(
     assert service.get(other_note.id).state == "open"
 
 
+def test_resolve_param_closes_only_rows_naming_that_value(
+    service: NotificationService,
+) -> None:
+    first = service.notify(
+        "ppt_failed", {"code": "unreadable", "source_path": "TBG/a.pptx"}, "a"
+    )
+    second = service.notify(
+        "ppt_failed", {"code": "too_large", "source_path": "TBG/b.pptx"}, "b"
+    )
+    assert first is not None and second is not None
+    assert service.resolve_param("ppt_failed", "source_path", "TBG/a.pptx") == 1
+    assert service.get(first.id).state == "resolved"
+    assert service.get(second.id).state == "open"
+    assert service.resolve_param("ppt_failed", "source_path", "TBG/a.pptx") == 0
+
+
+def test_resolve_param_without_app_database_closes_nothing(tmp_path: Path) -> None:
+    missing = NotificationService(tmp_path / "absent" / "app.sqlite")
+    assert missing.resolve_param("ppt_failed", "source_path", "TBG/a.pptx") == 0
+
+
 # --- events (8.3) ---------------------------------------------------------------------
 
 
@@ -692,6 +713,27 @@ def test_install_registers_service_without_a_writer(app_ctx: AppContext) -> None
     registered = app_ctx.services.get(NOTIFICATIONS)
     assert isinstance(registered, NotificationService)
     assert app_ctx.status_payload()["open_notifications"] == 0
+
+
+def test_writes_suspended_row_is_resolved_once_git_is_usable_again(
+    stack: WriterStack, service: NotificationService
+) -> None:
+    stack.writer.set_notifier(service)
+    merge_head = stack.vault / ".git" / "MERGE_HEAD"
+    merge_head.write_text("0" * 40 + "\n")
+    with pytest.raises(Exception, match="writes_suspended"):
+        _agent_generate(stack, KNOWLEDGE_TEXT)
+    [raised] = service.list()
+    assert (raised.type, raised.params) == (
+        "writes_suspended",
+        {"reason": "git_operation_in_progress"},
+    )
+
+    merge_head.unlink()
+    _agent_generate(stack, KNOWLEDGE_TEXT)
+
+    assert service.list() == []
+    assert service.get(raised.id).state == "resolved"
 
 
 def test_install_wires_writer_notifier(app_ctx: AppContext) -> None:

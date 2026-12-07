@@ -579,7 +579,7 @@ def test_seed_canvas_reads_without_violations() -> None:
     assert len(doc["nodes"]) > 0 and len(doc["edges"]) > 0
 
 
-def test_seed_canvas_unchanged_save_writes_nothing_despite_indented_layout() -> None:
+def test_seed_canvas_unchanged_browser_roundtrip_save_writes_nothing() -> None:
     on_disk = loads_canvas(SEED_CANVAS_PATH.read_bytes())
     incoming = _as_browser_would_send(json.loads(json.dumps(on_disk)))
     assert plan_save(incoming, on_disk).text is None

@@ -105,6 +105,22 @@ CITEKEY_TOKEN: Final = re.compile(r"\{(author|year|word)\}")
 NON_KEY_CHARS: Final = re.compile(r"[^a-z0-9]")
 WHITESPACE_RUN: Final = re.compile(r"\s+")
 
+MAX_TITLE_CHARS: Final = 300
+MAX_SITE_CHARS: Final = 200
+"""Bound of ``site`` and of ``venue`` (a journal title or the site name)."""
+MAX_AUTHOR_CHARS: Final = 200
+MAX_AUTHORS: Final = 500
+MAX_DESCRIPTION_CHARS: Final = 1000
+MAX_DOI_CHARS: Final = 300
+"""Longer DOIs are dropped, not cut: a cut DOI names another work."""
+ELLIPSIS: Final = "…"
+CONTROL_CHARS: Final = re.compile(
+    r"[\x00-\x08\x0e-\x1b\x7f-\x84\x86-\x9f\ud800-\udfff]"
+)
+"""Control characters (Cc) that are not whitespace, and lone surrogates (Cs): they
+are dropped. The whitespace ones (tab, line feed, U+0085 ...) and U+2028/U+2029
+collapse to one space with ``WHITESPACE_RUN``."""
+
 BridgeCode: TypeAlias = Literal["too_large", "no_content"]
 BRIDGE_CODES: Final[frozenset[str]] = frozenset({"too_large", "no_content"})
 """Bridge failure codes passed on as they are; the rest are ``internal`` (7.3)."""
@@ -336,11 +352,16 @@ def bridge_page(payload: Mapping[str, object]) -> BridgePage:
 
 
 def _first_json(stdout: bytes) -> object:
+    """The JSON line of the bridge, cut at the first line feed only.
+
+    ``JSON.stringify`` leaves U+2028, U+2029 and U+0085 unescaped, and
+    ``str.splitlines`` would break the line there.
+    """
     text = stdout.decode("utf-8", errors="replace").strip()
     if not text:
         return None
     try:
-        return json.loads(text.splitlines()[0])
+        return json.loads(text.split("\n", 1)[0])
     except json.JSONDecodeError:
         return None
 
@@ -422,11 +443,19 @@ def arxiv_urls(url: str) -> ArxivUrls | None:
 
 
 def _collapse(text: str) -> str:
-    return WHITESPACE_RUN.sub(" ", text).strip()
+    """One line: control characters dropped, every whitespace run one space."""
+    return WHITESPACE_RUN.sub(" ", CONTROL_CHARS.sub("", text)).strip()
 
 
 def _clean(text: str) -> str:
     return _collapse(html.unescape(text))
+
+
+def _capped(text: str, max_chars: int) -> str:
+    """``text`` cut to ``max_chars`` characters, the last one an ellipsis."""
+    if len(text) <= max_chars:
+        return text
+    return text[: max_chars - len(ELLIPSIS)].rstrip() + ELLIPSIS
 
 
 def _unique(values: Iterable[str]) -> list[str]:
@@ -455,7 +484,7 @@ def _given_name_first(author: str) -> str:
     return _collapse(f"{given} {surname}")
 
 
-def _authors(page: BridgePage) -> list[str]:
+def _found_authors(page: BridgePage) -> list[str]:
     cited = _meta_values(page.meta_tags, "citation_author")
     if cited:
         return _unique(_given_name_first(author) for author in cited)
@@ -463,6 +492,12 @@ def _authors(page: BridgePage) -> list[str]:
     if creators:
         return creators
     return _unique(_clean(part) for part in page.author.split(","))
+
+
+def _authors(page: BridgePage) -> list[str]:
+    """At most ``MAX_AUTHORS`` names, each at most ``MAX_AUTHOR_CHARS`` long."""
+    found = _found_authors(page)[:MAX_AUTHORS]
+    return _unique(_capped(author, MAX_AUTHOR_CHARS) for author in found)
 
 
 def _year(text: str) -> int | None:
@@ -506,16 +541,24 @@ def _doi(tags: Sequence[MetaTag]) -> str | None:
     for key in DOI_KEYS:
         for value in _meta_values(tags, key):
             match = DOI_PATTERN.search(value)
-            if match is not None:
-                return match.group(0).rstrip(DOI_TRAILING)
+            if match is None:
+                continue
+            doi = match.group(0).rstrip(DOI_TRAILING)
+            if len(doi) <= MAX_DOI_CHARS:
+                return doi
     return None
 
 
 def _absolute_web_url(base: str, value: str | None) -> str | None:
+    """``value`` made absolute against ``base``; ``None`` unless a valid web URL."""
     if not value:
         return None
-    absolute = urljoin(base, value)
-    return absolute if urlsplit(absolute).scheme.lower() in WEB_SCHEMES else None
+    try:
+        absolute = urljoin(base, value)
+        scheme = urlsplit(absolute).scheme.lower()
+    except ValueError:
+        return None
+    return absolute if scheme in WEB_SCHEMES else None
 
 
 def count_math(markdown: str) -> int:
@@ -548,20 +591,21 @@ def normalise(
     """7.4: metadata from ``meta``, text from ``body`` (the same page but on arXiv)."""
     tags = meta.meta_tags
     published, year = _publication_date(meta)
-    site = _clean(meta.site)
+    site = _capped(_clean(meta.site), MAX_SITE_CHARS)
+    journal = _capped(_first_meta(tags, "citation_journal_title") or "", MAX_SITE_CHARS)
     result = ClipResult(
         source_url=source_url,
         requested_url=requested_url,
-        title=_clean(meta.title) or UNTITLED,
+        title=_capped(_clean(meta.title), MAX_TITLE_CHARS) or UNTITLED,
         authors=_authors(meta),
         published=published,
         year=year,
-        venue=_first_meta(tags, "citation_journal_title") or site,
+        venue=journal or site,
         site=site,
         doi=_doi(tags),
         arxiv_id=_first_meta(tags, "citation_arxiv_id") or arxiv_id,
         pdf_url=_absolute_web_url(source_url, _first_meta(tags, "citation_pdf_url")),
-        description=_clean(meta.description),
+        description=_capped(_clean(meta.description), MAX_DESCRIPTION_CHARS),
         language=_clean(body.language or meta.language),
         word_count=body.word_count,
         markdown=body.content_markdown,
@@ -889,9 +933,12 @@ class WebClipper:
         if their_doi and result.doi:
             return their_doi.lower() == result.doi.lower()
         their_url = _text_value(values.get("url"))
-        return bool(their_url) and _normal_url(their_url) == _normal_url(
-            result.source_url
-        )
+        if not their_url:
+            return False
+        try:
+            return _normal_url(their_url) == _normal_url(result.source_url)
+        except ValueError:  # a person's note may hold a URL that does not parse
+            return False
 
     # --- save (7.5 steps 2-5) ----------------------------------------------------
 
