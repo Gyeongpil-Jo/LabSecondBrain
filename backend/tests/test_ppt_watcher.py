@@ -919,6 +919,43 @@ def test_failed_deck_that_later_imports_resolves_its_ppt_failed(
     assert left["params"] == {"code": "unreadable", "source_path": other}
 
 
+def test_deck_restored_to_imported_bytes_resolves_its_ppt_failed(
+    watcher: PptWatcher, ctx: AppContext, ppt_root: Path
+) -> None:
+    target = copy_sample(ppt_root)
+    assert run_import(watcher).result["outcome"] == "imported"
+    target.write_bytes(b"this is not a presentation")
+    assert run_import(watcher).result["outcome"] == "failed"
+    assert len(open_notifications(ctx, "ppt_failed")) == 1
+
+    copy_sample(ppt_root)
+    restored = run_import(watcher)
+
+    assert restored.result["outcome"] == "unchanged"
+    assert open_notifications(ctx, "ppt_failed") == []
+
+
+def test_deck_restored_to_imported_content_resolves_its_ppt_failed(
+    watcher: PptWatcher, ctx: AppContext, ppt_root: Path
+) -> None:
+    target = save_deck(ppt_root / SAMPLE_DECK, SLIDES)
+    assert run_import(watcher).result["outcome"] == "imported"
+    imported_sha = frontmatter(ctx, SAMPLE_NOTE)["source_sha256"]
+    target.write_bytes(b"this is not a presentation")
+    assert run_import(watcher).result["outcome"] == "failed"
+    assert len(open_notifications(ctx, "ppt_failed")) == 1
+    resaved = build_deck(SLIDES)
+    resaved.core_properties.revision = 2
+    resaved.save(str(target))
+
+    restored = run_import(watcher)
+
+    assert restored.result["outcome"] == "unchanged"
+    seen = watcher.cache.get(SAMPLE_DECK)
+    assert seen is not None and seen.source_sha256 != imported_sha
+    assert open_notifications(ctx, "ppt_failed") == []
+
+
 def test_content_hash_of_corrupt_member_raises_deck_error(tmp_path: Path) -> None:
     broken = tmp_path / "broken-member.pptx"
     write_deck_with_corrupt_member(broken)

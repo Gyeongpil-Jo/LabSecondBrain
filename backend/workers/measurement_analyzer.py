@@ -188,6 +188,8 @@ N_PATH_INVALID: Final = "analysis_path_invalid"
 N_FAILED: Final = "analysis_failed"
 N_UNTRUSTED: Final = "plugin_untrusted"
 NOTE_NOTIFICATIONS: Final = (N_NEEDS_PATH, N_MISSING, N_OVERWRITE, N_PATH_INVALID)
+PATH_NOTIFICATIONS: Final = (*NOTE_NOTIFICATIONS, N_FAILED)
+"""Every analyzer notification raised for a note; ``plugin_untrusted`` is pathless."""
 
 HUMAN_EDIT_ORIGIN: Final = WriteOrigin.HUMAN_EDIT.value
 UTF8: Final = "utf-8"
@@ -732,8 +734,9 @@ def _nfc(text: str) -> str:
 
 def open_note_notifications(
     notifier: NotificationService,
+    types: Collection[str] = NOTE_NOTIFICATIONS,
 ) -> dict[tuple[str, str], list[Notification]]:
-    """Every open ``NOTE_NOTIFICATIONS`` row, by ``(type, path)``."""
+    """Every open row of ``types`` that has a path, by ``(type, path)``."""
     found: defaultdict[tuple[str, str], list[Notification]] = defaultdict(list)
     before: str | None = None
     while True:
@@ -742,7 +745,7 @@ def open_note_notifications(
         except NotificationStoreUnavailableError:
             return {}
         for item in page:
-            if item.type in NOTE_NOTIFICATIONS and item.path is not None:
+            if item.type in types and item.path is not None:
                 found[(item.type, item.path)].append(item)
         if len(page) < MAX_LIST_LIMIT:
             return dict(found)
@@ -831,6 +834,18 @@ class MeasurementAnalyzer(BaseWorker):
     def on_profile_changed(self, profile_id: str | None = None) -> None:
         with self._lock:
             self._failures.clear()
+        snapshot = self._active()
+        if snapshot is None or snapshot.analysis is None:
+            self._resolve_owned_notifications()
+
+    def _resolve_owned_notifications(self) -> None:
+        """Close every open analyzer notification: no scan will settle them (03 1.3)."""
+        notifier = self._notifier()
+        if notifier is None:
+            return
+        for type_, path in open_note_notifications(notifier, PATH_NOTIFICATIONS):
+            notifier.resolve(type_, path)
+        notifier.resolve(N_UNTRUSTED, None)
 
     def run(self, job: Job, context: JobContext) -> JobOutcome:
         if job.kind == JOB_SCAN:
