@@ -207,10 +207,10 @@ def verify_candidates(candidates: list[LinkCandidate], slides: list[SlideInput],
 
 | 입력 | 내용 | 한도 |
 |---|---|---|
-| 명시 참조 | 질문 속 `[[이름]]`을 색인의 링크 해석(`resolve_link`)으로 찾은 노트, 그다음 활성 프로파일의 `id_pattern`(`ProfileRegistry.id_patterns()`, `01` 1.2)에 맞는 토큰을 이름으로 찾은 노트(`find_by_name`이 정확히 하나를 돌려줄 때만). 토큰은 질문을 공백으로 나누고 양 끝의 구두점과 괄호·따옴표를 뗀 것이고, 패턴과 전체가 일치해야 한다(`S-261006-01의`처럼 조사가 붙은 토큰은 맞지 않는다). 가장 먼저 채운다. | 노트 4개 (검토 필요) |
+| 명시 참조 | 질문 속 `[[이름]]`을 색인의 링크 해석(`resolve_link`)으로 찾은 노트, 그다음 활성 프로파일의 `id_pattern`(`ProfileRegistry.id_patterns()`, `01` 1.2)에 맞는 토큰을 이름으로 찾은 노트(`find_by_name`이 정확히 하나를 돌려줄 때만). 토큰은 질문을 공백으로 나누고 양 끝의 구두점과 괄호·따옴표를 뗀 것이고, 패턴과 전체가 일치해야 한다(`SYS-001의`처럼 조사가 붙은 토큰은 맞지 않는다). 가장 먼저 채운다. | 노트 4개 (검토 필요) |
 | 색인 검색 | 질문을 NFKC·소문자로 만들고 단어 문자가 아닌 문자(공백, 구두점, 기호)와 `_`에서 나눈 2자 이상 토큰(중복 제외, 최대 12개)으로 `02`의 전문 검색을 "하나라도 일치"(`mode="any"`) 방식으로 부른다. 명시 참조로 고른 노트는 뺀다. | 상위 노트 8개 (검토 필요) |
 | 속성 | 선택된 노트마다 `props` 뷰의 값을 `key: value` 줄로 만든 발췌 하나. 목록 값은 `, `로 잇고 빈 값은 뺀다. 키 하나가 블록 하나이고, 500자를 넘는 줄은 나누지 않고 끝을 `…`로 해 500자에서 자른다(`cap_block()`). | 키 40개 (검토 필요) |
-| 계보 이웃 | 활성 프로파일이 있으면 선택된 노트의 깊이 1의 부모·자식(`LineageService.trace(path, "both", 1)`)을 `parent (stack): STK-A, via stack` 같은 줄로 만든 발췌 하나. 계보 엣지가 없는 노트에는 만들지 않는다. 엣지 하나가 블록 하나이고 긴 줄은 속성 줄처럼 500자에서 자른다(`lineage_line()`). | 엣지 20개 (검토 필요) |
+| 계보 이웃 | 활성 프로파일이 있으면 선택된 노트의 깊이 1의 부모·자식(`LineageService.trace(path, "both", 1)`)을 `parent (sim_input): INP-261110-01, via input` 같은 줄로 만든 발췌 하나. 계보 엣지가 없는 노트에는 만들지 않는다. 엣지 하나가 블록 하나이고 긴 줄은 속성 줄처럼 500자에서 자른다(`lineage_line()`). | 엣지 20개 (검토 필요) |
 | 본문 | frontmatter를 뺀 본문에서 빈 줄이 아닌 줄을 고른다. 12줄 이하면 전체, 넘으면 검색어가 걸린 줄과 앞뒤 한 줄이다. 걸린 줄이 없으면 앞에서부터 채운다. | 노트당 12블록 (검토 필요) |
 | PPT 슬라이드 | 선택된 노트가 PPT 가져오기 노트(`type: ppt_import`)면 본문 대신 일치 용어가 많은 슬라이드 구역(`## Slide 07`처럼 두 자리 이상으로 채운 제목)의 텍스트와 발표자 노트. 고른 슬라이드는 번호 순서로 보낸다. 일치하는 슬라이드가 없으면(덱 제목으로 찾았거나 질문에서 이름으로 가리킨 경우) 앞의 슬라이드를 보낸다. | 덱당 4장, 장당 12블록 (검토 필요) |
 
@@ -227,9 +227,9 @@ def verify_candidates(candidates: list[LinkCandidate], slides: list[SlideInput],
 ```python
 {"role": "user", "content": [
     {"type": "search_result",
-     "source": "vault://30_Analysis/PPT_Imports/TBG/S-261006-01/LabMeeting-261006.import.md#slide-2",
-     "title": "LabMeeting-261006, Slide 02 [generated: worker:ppt_watcher]",
-     "content": [{"type": "text", "text": "Linewidth grows from 26 to above 40 cm⁻¹ below 1.3°"}],   # 블록 하나가 인용의 최소 단위
+     "source": "vault://30_Analysis/PPT_Imports/apoE-FH/SYS-001/LabMeeting-261118.import.md#slide-2",
+     "title": "LabMeeting-261118, Slide 02 [generated: worker:ppt_watcher]",
+     "content": [{"type": "text", "text": "Fig EV2: many docked models dissociated quickly; cluster 5 was on average the most stable"}],   # 블록 하나가 인용의 최소 단위
      "citations": {"enabled": True}},
     {"type": "text", "text": question}]}
 ```
@@ -467,3 +467,4 @@ MCP 테스트: `test_list_tools_exposes_exactly_five_read_only_tools`, `test_rea
 | 5.4 stdio 진입점 | `--allow-remote-app`과 루프백만 받는 `--app-url` 검사, 인자 오류의 종료 코드 2, `direct_http_client()`가 환경과 시스템의 프록시 설정을 무시함을 적었다(SDK 기본 클라이언트를 쓴다는 문장을 바꿈) | wave-3D F6(review-step3 claude-mcp-3, network-processes-5); `server.py` `parse_args()`, `is_loopback_host()`, `readers.py` `direct_http_client()` |
 | 5.5 연결 스니펫 | docker를 거친 stdio 실행이 아직 확인되지 않았다는 항목을 종단 테스트 P3가 확인한다로 바꾸고, MCP 테스트 목록에 import 그래프·프록시·`--app-url` 테스트를 더했다. 루프백 포트를 여는 두 테스트를 적었다 | wave-5 T5.2; `e2e/test_api_07_packaging.py` `test_p3_stdio_and_http_mcp_list_the_same_five_tools`, `tests/test_mcp_server.py` |
 | 6. 비밀 값 취급 | `.dockerignore`의 `**/.env`, `**/.env.*`와 그 이유를 더하고, 이미지 검사를 종단 테스트 P6로 적었다 | wave-5 T5.1; step-5-docker의 `.dockerignore`, `e2e/test_api_07_packaging.py` `test_p6_image_has_no_env_file_and_history_has_no_key` |
+| 3.1(명시 참조와 계보 이웃의 예), 3.2(발췌 블록의 예) | 예의 노트 이름, 계보 줄, 가져오기 노트 경로, 슬라이드 문장을 번들 MD 샘플(`SYS-001`, `INP-261110-01`, `LabMeeting-261118`)의 것으로 바꿨다 | 소유자의 요청으로 그래핀 샘플과 그 프로파일을 지웠다(개요 D-34) |

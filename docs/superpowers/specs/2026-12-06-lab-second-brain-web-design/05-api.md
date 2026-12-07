@@ -23,7 +23,7 @@
 
 ```json
 {"error": {"code": "name_conflict", "message": "A note with this name already exists.",
-           "details": {"path": "10_Samples/S-261006-01.md"}, "request_id": "0f3c9a1e5b7d4c22"}}
+           "details": {"path": "17_Systems/SYS-001.md"}, "request_id": "0f3c9a1e5b7d4c22"}}
 ```
 
 - `code`는 기계가 읽는 식별자이고 화면 문구는 `06`의 메시지 객체가 `code`로 고른다. `message`는 로그와 개발자용 영어 문장이다. `details`는 객체 또는 `null`이다. `request_id`는 16자 hex이고 `X-Request-ID` 응답 헤더와 서버 로그에도 같은 값을 쓴다.
@@ -92,7 +92,7 @@
 워커를 깨우는 경로는 `WorkerSupervisor.submit()`(`03` 1.1)에 작업을 넣고 끝날 때까지 기다리지 않는다. 202와 `{"job": Job}`을 돌려준다.
 
 ```json
-{"job": {"id": "20261206T101200-3fa9c1", "kind": "analyze", "key": "20_Measurements/Raman/Raman-261007-01.md", "state": "queued",
+{"job": {"id": "20261206T101200-3fa9c1", "kind": "analyze", "key": "25_Sim_Runs/SIM-261112-02.md", "state": "queued",
          "deduplicated": false, "created_at": "2026-12-06T10:12:00+09:00", "started_at": null, "finished_at": null,
          "batch_ids": [], "result": null, "error": null}}
 ```
@@ -595,7 +595,7 @@ def build_lineage_canvas(graph: LineageGraph, positions: Mapping[str, Box] | Non
 1. `resolve_vault_path(purpose="write")`로 경로를 확인한다. 확장자는 `.canvas`여야 한다.
 2. 디스크의 파일을 읽어 해시가 `If-Match`와 같은지 본다. 다르면 409이고 `current.document`를 싣는다.
 3. `reanchor(document, 디스크 문서)`로 요청을 디스크 문서에 맞추고 5.2의 검증을 한다.
-4. `dumps_canvas(결과)`가 `dumps_canvas(디스크 문서)`와 같으면 쓰지 않고 `changed: false`로 답한다. 디스크의 파일이 다른 들여쓰기로 적혀 있어도 내용이 같으면 다시 쓰지 않는다. `sample_vault/`의 시드 `.canvas`도 이 배치로 저장돼 있어 읽어 다시 쓰면 바이트가 같고, 첫 이동부터 한 줄만 바뀐다. 다른 배치로 적힌 파일의 무변경 저장은 `test_unchanged_save_of_canvas_in_foreign_layout_keeps_its_bytes`가 라우트 수준에서 확인한다(`backend/tests/test_seed_canvas_layout.py`).
+4. `dumps_canvas(결과)`가 `dumps_canvas(디스크 문서)`와 같으면 쓰지 않고 `changed: false`로 답한다. 디스크의 파일이 다른 들여쓰기로 적혀 있어도 내용이 같으면 다시 쓰지 않는다. `sample_vault/`의 시드 `90_Dashboards/Simulation lineage.canvas`도 이 배치로 저장돼 있어 읽어 다시 쓰면 바이트가 같고, 첫 이동부터 한 줄만 바뀐다. 다른 배치로 적힌 파일의 무변경 저장은 `test_unchanged_save_of_canvas_in_foreign_layout_keeps_its_bytes`가 라우트 수준에서 확인한다(`backend/tests/test_seed_canvas_layout.py`).
 5. `VaultWriter.batch(human_edit, "api:canvas.save", …)` 안에서 `write_canvas(path, text, if_match=…)`를 부른다. 해시는 경로 잠금 안에서 다시 확인된다(`02` 6.3).
 
 `reanchor`의 규칙:
@@ -684,3 +684,4 @@ def build_lineage_canvas(graph: LineageGraph, positions: Mapping[str, Box] | Non
 | 2.3(index.html 테스트) | 인라인 스크립트 테스트의 파일과 검사 대상(`frontend/index.html`, 빌드돼 있으면 `frontend/dist/index.html`)을 적음 | `backend/tests/test_frontend_index_html.py`; wave-7 P2 |
 | 3.6(`suggest`의 주체) | 후보 갱신과 `track_b_status` 기록이 같은 작업의 `worker:knowledge_linker` 배치임을 적음 | `test_api_write_origins.py`의 관찰(Track B가 `worker:knowledge_linker` 배치를 연다); wave-7 P2 |
 | 5.3(시드 캔버스 배치) | 시드 `.canvas`가 앱의 배치로 저장돼 첫 이동부터 한 줄만 바뀌고, 다른 배치 파일의 무변경 저장을 확인하는 테스트를 적음 | `sample_vault/90_Dashboards/Device lineage.canvas`, `backend/tests/test_seed_canvas_layout.py`; wave-7 P4 |
+| 1.2(오류 봉투의 예), 1.6(작업의 예), 5.3(시드 캔버스) | 예의 경로를 번들 MD 샘플의 노트(`17_Systems/SYS-001.md`, `25_Sim_Runs/SIM-261112-02.md`)로 바꾸고 시드 캔버스의 이름 `90_Dashboards/Simulation lineage.canvas`를 적었다 | 소유자의 요청으로 그래핀 샘플과 그 프로파일을 지웠다(개요 D-34). `backend/tests/test_seed_canvas_layout.py`의 `SEED_CANVAS` |

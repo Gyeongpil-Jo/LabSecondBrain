@@ -152,7 +152,7 @@ Quick-Capture와 `quick_actions`의 `create`가 쓴다(`05` 3.4의 `preview`와 
 4. `KnapRunner.render()`, `check_rendered()`(`expected`는 2의 필드 값, `allowed_keys`는 엔티티의 필드 키), `fill_required()`(`02` 10.2)를 이 순서로 부른다. 필수 표기는 렌더한 텍스트에 한다. 대상은 `required_fields`와 조건이 참인 `required_when` 필드이고, `link`와 `link_list`도 `[[ ]]`로 감싸지 않은 따옴표 문자열 `"⟦?⟧"`로 채운다. 엔티티의 폴더가 어느 경로 클래스든(`{literature}`, `{projects}` 포함) 같다.
 5. 배타 생성한다. 필수 필드가 비어 있어도 거부하지 않고 `⟦?⟧`로 저장하며 채운 키를 `filled_keys`로 알린다. 파일 이름 토큰의 필드가 빈 경우만 422 `name_token_missing`이다(`01` 4장). 응답은 `{path, sha256, filled_keys, auto_filled, warnings}`이고 이름이 겹치면 409 `name_conflict`다. 미리보기(`preview`)는 4까지만 하고 쓰지 않는다.
 
-`quick_actions`의 `patch`(소자 상태 변경)는 knap을 거치지 않는다. 폼 값을 타입 변환한 뒤 `WriteBatch.patch_frontmatter(path, changes, if_match=…)`를 `human_edit`으로 부르고, 선언한 `fields`의 줄만 바뀐다. 이 경로에서는 `fill_required()`가 불리지 않으므로 호출자가 필수 표기를 한다. 패치를 적용한 뒤의 값으로 `ProfileRegistry.required_keys(type, values)`(`01` 1.2)를 구하고, 그 가운데 폼의 `fields`에 있으면서 빈 값인 키는 `changes`에 `"⟦?⟧"`(목록은 한 항목)로 넣어 응답의 `filled_keys`에 담는다(`01` 3.2의 3). 예를 들어 `status: dead`를 고르고 `required_when`이 걸린 `death_cause`를 비우면 `death_cause: "⟦?⟧"`가 함께 쓰인다. `preview`는 같은 계산을 하되 쓰지 않는다.
+`quick_actions`의 `patch`(예: `01` 2.6의 `set_system_status`)는 knap을 거치지 않는다. 폼 값을 타입 변환한 뒤 `WriteBatch.patch_frontmatter(path, changes, if_match=…)`를 `human_edit`으로 부르고, 선언한 `fields`의 줄만 바뀐다. 이 경로에서는 `fill_required()`가 불리지 않으므로 호출자가 필수 표기를 한다. 패치를 적용한 뒤의 값으로 `ProfileRegistry.required_keys(type, values)`(`01` 1.2)를 구하고, 그 가운데 폼의 `fields`에 있으면서 빈 값인 키는 `changes`에 `"⟦?⟧"`(목록은 한 항목)로 넣어 응답의 `filled_keys`에 담는다(`01` 3.2의 3). 예를 들어 `status: retired`를 고르고 `required_when`이 걸린 `retired_reason`을 비우면 `retired_reason: "⟦?⟧"`가 함께 쓰인다. `preview`는 같은 계산을 하되 쓰지 않는다.
 
 ### 2.3 일괄 가져오기 흐름
 
@@ -176,7 +176,7 @@ def commit(self, job_id: str, *, skip_invalid: bool = False) -> BatchCommitResul
 7. **미리보기**: `BatchPreview`를 돌려준다. 여기까지 볼트에는 아무것도 쓰지 않았다. 업로드, 열 대응, 스테이징 결과는 `tmp/batch/<job_id>/`에 두고 30분 뒤와 재시작 때 지운다. 이 `job_id`는 미리보기의 id이고 1.1의 `Job`이 아니다. (검토 필요)
 8. **확정**: `error`나 `conflict` 행이 있는데 `skip_invalid`가 거짓이면 `batch_has_errors`(`details.rows`에 행 번호)로 거부한다. 이 검사는 미리보기를 남긴 채 하므로 `skip_invalid: true`로 다시 확정할 수 있다. 그다음 미리보기를 저장소에서 꺼낸다(`BatchPreviewStore.take()`). 미리보기는 한 번만 확정되고, 확정이 어떻게 끝나든 돌아오지 않는다. 지워졌거나 이미 꺼낸 `job_id`(같은 미리보기의 두 번째 확정, 동시에 온 확정)는 `import_expired`이므로 같은 행이 두 번 만들어지지 않는다. 배치(`action`은 `batch import <행 수> <엔티티>`)를 열고 `ok` 행을 순서대로 배타 생성한다. `{seq}`가 있는 행은 `create_with_sequence()`를 쓰고, 받은 번호가 예측과 같으면 스테이징 결과를, 다르면(그 사이 사람이 같은 범위에 노트를 만들었다) 그 행만 `KnapRunner.render()`로 다시 렌더한 결과를 돌려준다. `NoteExistsError`가 난 행은 `name_conflict`, 번호가 바닥난 행은 `sequence_exhausted`, 다시 렌더나 생성이 실패한 행은 그 코드로 `skipped`에 담고 계속한다. `skip_invalid`로 건너뛴 미리보기의 `error`·`conflict` 행도 `skipped`에 들어가고 목록은 행 번호순이다. 확정이 끝나면 성공하든 실패하든 `tmp/batch/<job_id>/`를 지운다. 행 단위가 아닌 오류(색인 준비 안 됨, `writes_suspended`, 예상하지 못한 예외 등)로 확정이 멈추면, 그때까지 쓴 노트는 배치가 닫힐 때 커밋된 채 남는다. 한 행이라도 썼으면 `BatchPartiallyCommittedError`(`batch_partially_committed`, `details`는 `{batch_id, created, cause}`)를 낸다. `created`는 쓴 볼트 경로를 쓴 순서로, `cause`는 멈춘 오류의 코드(코드가 없으면 `internal`)다. 사람은 그 배치를 롤백하거나(`05`의 Git 롤백) 그대로 두고, 나머지는 파일을 다시 미리보기해 가져온다. 아무 행도 쓰지 않았으면 원래 오류를 그대로 낸다. HTTP 상태는 `05` 1.2가 정한다.
 
-**테스트**(실제 knap CLI, D-28): `test_render_missing_binary_raises_unavailable`, `test_render_template_error_carries_line_and_column`, `test_check_rendered_injected_decision_key_rejected`, `test_check_rendered_unquoted_wikilink_rejected`, `test_quick_capture_empty_required_writes_uncertain_marker`, `test_quick_capture_existing_name_returns_conflict_and_keeps_file`, `test_quick_action_patch_empty_required_field_gets_uncertain_marker`, `test_new_run_links_single_active_cooldown`, `test_batch_preview_writes_nothing_to_vault`, `test_batch_preview_reports_every_bad_row`, `test_batch_commit_is_one_batch_and_rolls_back_as_one`, `test_batch_commit_sequence_race_rerenders_row`, `test_batch_plugin_owned_column_ignored`, `test_core_templates_pass_knap_validate`, `test_templates_do_not_use_now_filter`.
+**테스트**(실제 knap CLI, D-28): `test_render_missing_binary_raises_unavailable`, `test_render_template_error_carries_line_and_column`, `test_check_rendered_injected_decision_key_rejected`, `test_check_rendered_unquoted_wikilink_rejected`, `test_quick_capture_empty_required_writes_uncertain_marker`, `test_quick_capture_existing_name_returns_conflict_and_keeps_file`, `test_quick_action_patch_empty_required_field_gets_uncertain_marker`, `test_new_run_links_single_input_of_system`, `test_batch_preview_writes_nothing_to_vault`, `test_batch_preview_reports_every_bad_row`, `test_batch_commit_is_one_batch_and_rolls_back_as_one`, `test_batch_commit_sequence_race_rerenders_row`, `test_batch_plugin_owned_column_ignored`, `test_core_templates_pass_knap_validate`, `test_templates_do_not_use_now_filter`.
 
 ## 3. 측정 분석기
 
@@ -228,12 +228,12 @@ def commit(self, job_id: str, *, skip_invalid: bool = False) -> BatchCommitResul
 | `state_field` | `done_value` |
 | `quality_field` | `ok` 또는 `check` |
 
-- 그 밖의 키와 본문은 바꾸지 않는다. 다른 플러그인의 출력 필드도 건드리지 않는다. 분석기는 본문에 플롯 임베드를 넣지 않는다. 사람이 `![[Raman-261006-01.quicklook.png]]`를 쓴다.
+- 그 밖의 키와 본문은 바꾸지 않는다. 다른 플러그인의 출력 필드도 건드리지 않는다. 분석기는 본문에 플롯 임베드를 넣지 않는다. 사람이 `![[SIM-261112-01.quicklook.png]]`를 쓴다.
 - **출처 기록은 노트 밖에 둔다.** `02` 3.2의 정책이 위 키만 허용하므로 플러그인 id나 입력 해시 같은 출처 키를 노트에 쓸 수 없다. 대신 세 곳에 남는다: 감사 로그(`origin_detail`, `keys`, 전후 해시), `[agent]` 커밋의 트레일러, `app.sqlite`의 `analysis_runs`.
 - `analysis_runs`의 열: `id`, `note_path`, `plugin_id`, `plugin_sha256`, `params_sha256`, `data_path`, `data_signature`(파일은 `<크기>:<mtime_ns>`, 폴더는 안의 파일마다 `<상대 경로>:<크기>:<mtime_ns>`를 정렬해 줄바꿈으로 이은 SHA-256), `data_sha256`, `origin`, `started_at`, `duration_ms`, `outcome`(`written`, `rejected`, `failed`, `stale`), `error_code`, `quality`, `quality_reasons_json`, `fields_json`, `plots_json`, `batch_id`, `log_tail`. `05` 3.7의 `MeasurementResult`는 노트의 최신 행에서 품질 사유, 플롯 목록, `last_run`을 읽는다. 이 표는 지워져도 재분석으로 다시 만들어진다(플러그인이 결정론적이다). `data_sha256`은 256 MiB 이하 파일에만 채운다. (검토 필요)
 - `outcome`의 `rejected`는 결과 전체를 버린 것, `stale`은 6에서 버린 것이다. `analyze` 작업의 `result`는 그 행의 `{outcome, error_code, quality, batch_id}`다. 쓰기가 `GuardrailViolationError`로 막히면 `failed`와 그 코드이고, 패치 키가 `agent_patch_keys` 밖이면 쓰지 않고 `failed`(`patch_keys_invalid`)다. 이 둘은 알림을 올리지 않는다. `writes_suspended`와 `SnapshotFailedError`는 작업을 `suspended`로 끝낸다(1.2). 작업 상태는 `outcome`이 `failed`나 `rejected`면 `failed`, `written`과 `stale`이면 `succeeded`다. `written`이면 그 노트의 분석 알림(확인 요청 세 가지, `analysis_path_invalid`, `analysis_failed`)을 `resolve()`하고 실패 기억을 지운다.
 
-**테스트**: `test_scan_raw_note_writes_declared_keys_only`(줄 단위 diff가 선언 키뿐), `test_analyze_nan_output_cleared_and_quality_check`, `test_analyze_not_computed_output_cleared_and_quality_kept`, `test_analyze_missing_output_not_declared_not_computed_still_lowers_quality`, `test_analyze_result_without_not_computed_key_behaves_as_before`, `test_tbg_sim_run_without_thermo_columns_keeps_quality_ok_and_empties_them`, `test_analyze_missing_path_raises_confirmation_and_does_not_run`, `test_analyze_processed_note_requires_overwrite_waiver`, `test_analyze_missing_conditions_requires_waiver`, `test_analyze_absolute_path_warns_and_does_not_run`, `test_analyze_note_changed_during_run_discards_result`, `test_scan_does_not_repeat_same_failure`, `test_plugin_extra_field_discards_whole_result`, `test_plugin_runs_in_child_process_not_app_process`, `test_untrusted_user_plugin_is_not_executed`, `test_llm_origin_patch_entity_note_denied`(`02`와 공유), `test_profile_switch_changes_scan_target`.
+**테스트**: `test_scan_raw_note_writes_declared_keys_only`(줄 단위 diff가 선언 키뿐), `test_analyze_nan_output_cleared_and_quality_check`, `test_analyze_not_computed_output_cleared_and_quality_kept`, `test_analyze_missing_output_not_declared_not_computed_still_lowers_quality`, `test_analyze_result_without_not_computed_key_behaves_as_before`, `test_sim_run_without_thermo_columns_keeps_quality_ok_and_empties_them`, `test_analyze_missing_path_raises_confirmation_and_does_not_run`, `test_analyze_processed_note_requires_overwrite_waiver`, `test_analyze_missing_conditions_requires_waiver`, `test_analyze_absolute_path_warns_and_does_not_run`, `test_analyze_note_changed_during_run_discards_result`, `test_scan_does_not_repeat_same_failure`, `test_plugin_extra_field_discards_whole_result`, `test_plugin_runs_in_child_process_not_app_process`, `test_untrusted_user_plugin_is_not_executed`, `test_llm_origin_patch_entity_note_denied`(`02`와 공유), `test_profile_switch_changes_scan_target`.
 
 ### 3.4 `trajectory_summary`의 열역학·구조 출력
 
@@ -254,7 +254,7 @@ def commit(self, job_id: str, *, skip_invalid: bool = False) -> BatchCommitResul
 - **열용량**: NPT 앙상블의 엔탈피 요동식이다. H는 계 전체의 엔탈피(kJ/mol, 계 1몰당)이므로 C_p도 계 전체의 값이다. T̄는 같은 구간의 평균 온도다.
 - **등온 압축률**: NPT 앙상블의 부피 요동식이다. V는 nm³이고 var(V)/⟨V⟩(nm³ = 10⁻²⁷ m³)를 k_B·T̄(J)로 나누면 1/Pa이 되며, 1/bar = 10⁵ × (1/Pa)이라 두 환산을 합쳐 10⁻²²을 곱한다. 상온의 물은 약 4.5 × 10⁻⁵ /bar다.
 - **에너지 드리프트**: 시간 열(`time_column`)을 ps로 보고 기울기(kJ/mol/ps)에 1000을 곱해 ns당으로 적는다.
-- **열이 없을 때**: 읽는 열이 CSV에 없는 출력은 계산하지 않는다. 플러그인은 그 필드를 결과에서 빼고 이름을 `AnalysisResult.not_computed`에 적어 분석기에 알리며(`result.json`의 `not_computed`), 분석기는 그 필드를 빈 값으로 두되 품질을 낮추지 않는다(3.3의 표, `01` 7.1). C_p와 κ_T는 온도 열도 있어야 한다. 그래서 이 열들이 없는 `tbg` 세트의 LAMMPS CSV(`sample_raw_data/sim/`)는 `obs_*`만 채우고 품질은 이 변경 전과 같다. 열은 있는데 유한한 값을 구하지 못하면 3.3의 표대로 빈 값이고 품질은 `check`다.
+- **열이 없을 때**: 읽는 열이 CSV에 없는 출력은 계산하지 않는다. 플러그인은 그 필드를 결과에서 빼고 이름을 `AnalysisResult.not_computed`에 적어 분석기에 알리며(`result.json`의 `not_computed`), 분석기는 그 필드를 빈 값으로 두되 품질을 낮추지 않는다(3.3의 표, `01` 7.1). C_p와 κ_T는 온도 열도 있어야 한다. 그래서 이 열들이 없는 CSV(LAMMPS의 `thermo` 출력처럼 `time`과 `energy`만 있는 파일)는 `obs_*`만 채우고 품질은 이 출력들이 없을 때와 같다. 열은 있는데 유한한 값을 구하지 못하면 3.3의 표대로 빈 값이고 품질은 `check`다.
 - **나쁜 행**: 열이 있는 출력은 그 열이 유한한 숫자인 행만으로 계산한다. 평형 구간 안(시간이 평형 시점 이상인 행)에서 읽는 열이 숫자가 아닌 행의 비율이 `max_bad_row_fraction`을 넘으면, 그 열마다 이유 `<열>: <비율> bad rows`(예: `pressure_bar: 2.5% bad rows`)를 더하고 품질은 `check`다. 출력 값은 그대로 남은 행으로 계산해 기록한다. 시간이 숫자가 아닌 행은 구간에 넣지 않는다(관측량 열의 나쁜 행으로 이미 세어진다). 열이 없는 출력은 위처럼 이 판정에서도 빠진다.
 - 이 밖에 새 출력은 품질 판정을 바꾸지 않는다. 나머지 `quality: check`의 조건은 `01` 7.2 표의 `obs_*` 조건 그대로다.
 
@@ -307,7 +307,7 @@ pdftoppm -png -scale-to-x 1600 -scale-to-y -1 <job_dir>/input.pdf <job_dir>/page
 ### 4.4 프로젝트와 대상 배정
 
 - **프로젝트**는 `source_path`의 첫 폴더 이름이다(D-16). 감시 루트 바로 아래의 파일이면 정하지 못한 것이다.
-- **대상 후보**는 `ppt_target_entities`의 엔티티마다 색인에 있는 그 타입 노트의 이름이다. 이름이 텍스트에 나오고 앞뒤 글자가 문자나 숫자가 아니면(`str.isalnum()`) 일치다. 대소문자를 구분하고, 겹치는 일치는 가장 긴 이름만 남긴다. `via`가 있으면 그 `link` 필드가 가리키는 노트로 바꾼다(측정 ID가 나오면 그 시료).
+- **대상 후보**는 `ppt_target_entities`의 엔티티마다 색인에 있는 그 타입 노트의 이름이다. 이름이 텍스트에 나오고 앞뒤 글자가 문자나 숫자가 아니면(`str.isalnum()`) 일치다. 대소문자를 구분하고, 겹치는 일치는 가장 긴 이름만 남긴다. `via`가 있으면 그 `link` 필드가 가리키는 노트로 바꾼다(예: `{entity: sim_input, via: system}`이면 입력 ID가 나올 때 그 계).
 - **대상 결정**: 파일 이름에서 찾은 후보가 정확히 하나면 그것이다. 둘 이상이면 정하지 못한 것이다. 하나도 없으면 모든 슬라이드의 텍스트와 발표자 노트에서 찾아 정확히 하나일 때만 그것이다.
 - 정하지 못한 자리는 경로에서 `_Unassigned`, frontmatter에서 `"⟦?⟧"`다(`fill_required()`를 `project`, `target`으로 부른다). 대상마다 노트를 복제하지 않는다.
 - **경로**: `{ppt_imports}/<safe_filename(프로젝트)>/<safe_filename(대상 이름)>/<덱 이름>.import.md`. 덱 이름은 `safe_filename(PPT 파일 이름에서 확장자를 뗀 것)`이고 원래 제목은 `title`에 남긴다. 같은 basename의 노트가 볼트에 이미 있고 그 `source_path`가 다르면 덱 이름 뒤에 ` (<source_path의 SHA-256 앞 8자>)`를 붙인다.
@@ -318,10 +318,10 @@ pdftoppm -png -scale-to-x 1600 -scale-to-y -1 <job_dir>/input.pdf <job_dir>/page
 ````markdown
 ---
 type: ppt_import
-title: "[그룹미팅] 2026-10-26 발표"
-project: "TBG"
-target: "[[S-261006-03]]"
-source_path: "TBG/2026-10/[그룹미팅] 2026-10-26 발표.pptx"
+title: "[그룹미팅] 2026-11-25 발표"
+project: "apoE-FH"
+target: "[[SYS-002]]"
+source_path: "apoE-FH/2026-11/[그룹미팅] 2026-11-25 발표.pptx"
 source_sha256: "9c1e…(64자)"
 content_hash: "3f9a…(64자)"
 slide_count: 1
@@ -334,7 +334,7 @@ slide_hashes:
 generated_by: "worker:ppt_watcher"
 body_sha256: "…(64자)"
 ---
-# 그룹미팅 2026-10-26 발표
+# 그룹미팅 2026-11-25 발표
 
 ## Slide 01
 
@@ -343,8 +343,8 @@ body_sha256: "…(64자)"
 ### 텍스트
 
 ```text
-Tc rises to 1.7 K at the magic angle.
-[[@cao2018unconventional]] 결과와 비교
+Many docked models dissociated quickly; cluster 5 was on average the most stable.
+[[@chernyaeva2023apoe]] 결과와 비교
 ```
 ````
 
@@ -366,7 +366,7 @@ Tc rises to 1.7 K at the magic angle.
 
 "PPT 폴더 재스캔"은 캐시의 `failed` 표시를 지우고 모든 파일을 다시 넣으며, `slides_rendered: false`인 덱의 렌더링을 다시 시도한다. `human_triggered`이므로 롤백 보류가 걸린 덱도 다시 가져온다. 알림의 확인은 같은 일을 그 `source_path` 하나에 한다.
 
-**테스트**: `test_gate_slow_copy_emits_one_stable_event`, `test_gate_ignores_office_owner_file`, `test_same_bytes_writes_nothing`, `test_resaved_same_content_writes_nothing`, `test_changed_content_overwrites_and_keeps_old_png_folder`, `test_human_edited_import_note_not_overwritten_and_pending_stored`, `test_source_changed_during_copy_is_retried`, `test_hidden_slide_keeps_numbering`, `test_page_count_mismatch_writes_no_images`, `test_render_unavailable_sets_slides_rendered_false`, `test_slide_number_is_two_digits_until_99_then_unpadded`, `test_target_single_filename_match_assigned`, `test_target_ambiguous_goes_to_unassigned_with_marker`, `test_measurement_id_resolves_to_sample_via_link`, `test_slide_text_with_markdown_stays_inside_fence`, `test_dash_prefixed_deck_name_never_reaches_argv`, `test_import_note_roundtrips_through_parser`. 렌더링 테스트는 `requires_soffice` 마커로 이미지 안에서만 돈다.
+**테스트**: `test_gate_slow_copy_emits_one_stable_event`, `test_gate_ignores_office_owner_file`, `test_same_bytes_writes_nothing`, `test_resaved_same_content_writes_nothing`, `test_changed_content_overwrites_and_keeps_old_png_folder`, `test_human_edited_import_note_not_overwritten_and_pending_stored`, `test_source_changed_during_copy_is_retried`, `test_hidden_slide_keeps_numbering`, `test_page_count_mismatch_writes_no_images`, `test_render_unavailable_sets_slides_rendered_false`, `test_slide_number_is_two_digits_until_99_then_unpadded`, `test_target_single_filename_match_assigned`, `test_target_ambiguous_goes_to_unassigned_with_marker`, `test_input_id_resolves_to_system_via_link`, `test_slide_text_with_markdown_stays_inside_fence`, `test_dash_prefixed_deck_name_never_reaches_argv`, `test_import_note_roundtrips_through_parser`. 렌더링 테스트는 `requires_soffice` 마커로 이미지 안에서만 돈다.
 
 ## 5. 지식 연결기
 
@@ -409,23 +409,23 @@ type: ppt_link_candidate
 decision: pending
 link_method: "llm_inferred"
 slide_number: 1
-evidence_sentence: "Tc rises to 1.7 K at the magic angle."
-target_note: "@cao2018unconventional"
-reason: "슬라이드의 임계온도 값이 이 논문의 주요 결과와 같다."
+evidence_sentence: "Many docked models dissociated quickly; cluster 5 was on average the most stable."
+target_note: "@chernyaeva2023apoe"
+reason: "슬라이드의 결합 안정성 결과가 이 논문의 주요 결과와 같다."
 confidence: 0.82
 invalidated: false
 slide_hash: "a1b2c3d4e5f60718"
-source_path: "TBG/2026-10/[그룹미팅] 2026-10-26 발표.pptx"
+source_path: "apoE-FH/2026-11/[그룹미팅] 2026-11-25 발표.pptx"
 source_sha256: "9c1e…(64자)"
 content_hash: "3f9a…(64자)"
 generated_by: "llm:track_b"
 body_sha256: "…(64자)"
 ---
-# 연결 후보: 그룹미팅 2026-10-26 발표 · Slide 01
+# 연결 후보: 그룹미팅 2026-11-25 발표 · Slide 01
 
-- 대상: `@cao2018unconventional`
-- 근거 문장: `Tc rises to 1.7 K at the magic angle.`
-- 이유(모델 출력): `슬라이드의 임계온도 값이 이 논문의 주요 결과와 같다.`
+- 대상: `@chernyaeva2023apoe`
+- 근거 문장: `Many docked models dissociated quickly; cluster 5 was on average the most stable.`
+- 이유(모델 출력): `슬라이드의 결합 안정성 결과가 이 논문의 주요 결과와 같다.`
 ```
 
 - 키는 개요 6장의 후보 레코드 키(`slide_hash` 포함)와 생성 파일의 공통 키다. `slide_hash`는 만들 때의 그 슬라이드 해시(4.5의 `slide_hashes` 항목)이고 5.5의 무효화 판정에 쓴다. `decision`의 값은 `pending`, `approved`, `rejected`다. 만들 때는 따옴표 없이 적고, 승인 화면이나 편집기가 바꾸면 frontmatter 패치가 `"approved"`처럼 따옴표 문자열로 적는다. 둘 다 같은 문자열로 읽힌다.
@@ -461,25 +461,25 @@ body_sha256: "…(64자)"
 ```markdown
 ---
 type: ppt_knowledge
-title: "[그룹미팅] 2026-10-26 발표"
-import_note: "[[그룹미팅 2026-10-26 발표.import]]"
-source_path: "TBG/2026-10/[그룹미팅] 2026-10-26 발표.pptx"
+title: "[그룹미팅] 2026-11-25 발표"
+import_note: "[[그룹미팅 2026-11-25 발표.import]]"
+source_path: "apoE-FH/2026-11/[그룹미팅] 2026-11-25 발표.pptx"
 source_sha256: "9c1e…(64자)"
 content_hash: "3f9a…(64자)"
 links:
-  - "[[@cao2018unconventional]]"
+  - "[[@chernyaeva2023apoe]]"
 link_count: 1
 track_b_status: "done"
 track_b_content_hash: "3f9a…(64자)"
 generated_by: "worker:knowledge_linker"
 body_sha256: "…(64자)"
 ---
-# 그룹미팅 2026-10-26 발표: 지식 연결
+# 그룹미팅 2026-11-25 발표: 지식 연결
 
-## Slide 01 → [[@cao2018unconventional]]
+## Slide 01 → [[@chernyaeva2023apoe]]
 
-- 근거 슬라이드: [[그룹미팅 2026-10-26 발표.import#Slide 01|Slide 01]]
-- 근거 문장: `[[@cao2018unconventional]] 결과와 비교`
+- 근거 슬라이드: [[그룹미팅 2026-11-25 발표.import#Slide 01|Slide 01]]
+- 근거 문장: `[[@chernyaeva2023apoe]] 결과와 비교`
 - 연결 방식: explicit_link
 - 원본 SHA256: `9c1e…(64자)`
 ```
@@ -518,7 +518,7 @@ body_sha256: "…(64자)"
 | 볼트 상태 | frontmatter 오류 노트, `type_mismatch` 값, `⟦?⟧` 값의 수. NFD 이름과 심링크의 수(`02` 1.1). 덮어쓰기가 막힌 생성 파일(`PendingStore`). `source_missing`·`slides_rendered: false`·형식이 깨진 가져오기 노트. `{attachments}/PPT_Imports`의 폴더 수와 총 바이트 | info |
 
 - "수준" 열은 항목의 분류일 뿐이다. 보고서(본문과 frontmatter)와 `AuditSummary`는 수준을 표시하지 않고 수준으로 세지도 않는다. 프로파일 점검의 선언한 `severity`도 프로파일 검증만 거치는 분류이고, 보고서 모양이나 `profile_issues`에 영향이 없다. 예외는 계보 누락 하나다. 그 구역은 warning 행을 먼저, info 행을 나중에 나열하고(각각 노트 이름, 경로, 코드 순) `lineage_warnings`가 warning 행만 센다.
-- **장비 이슈**는 코어의 고정 검사가 아니다. 장비 엔티티가 있는 프로파일의 `audit_checks`가 돌려준 행이고, `evidence-lab`에서는 `instrument_issue`(`status: issue`인 `instrument` 노트)가 "프로파일 점검"에 제목 "장비 이슈"로 나온다. `device-lineage-eln`의 "활성 소자의 누락 기록"도 같은 방식이다(`cooldown_device_without_run`).
+- **장비 이슈** 같은 분야별 점검은 코어의 고정 검사가 아니다. 프로파일의 `audit_checks`가 돌려준 행이 "프로파일 점검"에 그 `title`로 나온다(예: `01` 2.6의 복제본에 더한 `raw_run_of_retired_system`, 제목 "폐기한 계의 분석 대기 런"). 내장 `computational-sim`에는 `audit_checks`가 없어 이 구역이 나오지 않는다.
 - `AuditSummary`의 필드는 보고서 frontmatter의 여덟 건수(`pending_analysis`부터 `profile_issues`까지, 6.3)와 같다. `lineage_warnings`는 계보 누락 가운데 warning인 것의 수(보고서의 "계보 누락" 구역 제목의 건수는 info까지 센 전체 수다), `broken_links`는 모호하지 않은 끊긴 링크 전체의 수, `data_path_issues`는 빈 경로와 경로 오류의 합, `profile_issues`는 프로파일 점검 행의 합이다.
 
 ### 6.3 보고서 형식
@@ -527,7 +527,7 @@ body_sha256: "…(64자)"
 ---
 type: weekly_audit
 date: "2026-12-07"
-profile: "evidence-lab"
+profile: "my-sim"
 pending_analysis: 3
 quality_check: 1
 pending_candidates: 7
@@ -543,11 +543,11 @@ body_sha256: "…(64자)"
 
 ## 분석 대기 (3)
 
-- [[Raman-261007-01]] · Raman · `raman/Raman-261007-01.csv`
+- [[SIM-261112-02]] · md · `apoe-fh/ff14sb_clust5_4.csv`
 ```
 
 - 보고서는 `backend/core_templates/weekly_audit.knap.md`를 렌더해 만든다. 점검기가 구역, 건수, 행을 계산해 변수로 넘기고 `check_rendered()`(2.1) 뒤 `write_generated()`로 쓴다.
-- 구역은 6.2의 표 순서이고 제목에 건수를 적는다. 건수가 0인 구역도 제목과 "없음"을 적는다. 노트는 위키링크로, 경로와 값은 코드 스팬으로 적는다. 프로파일 점검의 구역 제목은 선언한 `title`이다(위 예라면 `## 장비 이슈 (1)`).
+- 구역은 6.2의 표 순서이고 제목에 건수를 적는다. 건수가 0인 구역도 제목과 "없음"을 적는다. 노트는 위키링크로, 경로와 값은 코드 스팬으로 적는다. 프로파일 점검의 구역 제목은 선언한 `title`이다(위 예라면 `## 폐기한 계의 분석 대기 런 (1)`).
 - 구역마다 50건까지 나열하고 나머지는 마지막 항목 `- 외 N건`으로 적는다. 따로 세는 건수 줄(무효화된 후보, 본문 링크, 모호한 링크, 점검 SQL 오류 등)은 나열 행 앞에 온다. 보고서의 문구는 한국어로 고정한다. (검토 필요)
 - 본문에 실행 시각을 넣지 않는다. 같은 날 다시 실행해 결과가 같으면 파일이 바뀌지 않는다. 같은 날짜의 파일이 있으면 `write_generated()`로 덮어쓴다. 사람이 본문을 고쳤으면 덮어쓰지 않고 `generated_blocked` 알림을 올린다. `agent` 실행은 롤백 보류가 걸린 보고서를 쓰지 않고 `written: false`로 끝난다. 템플릿 렌더가 실패하면 작업은 그 `KnapError` 코드로 `failed`다. 지난 보고서는 지우지 않는다.
 
@@ -628,8 +628,8 @@ body_sha256: "…(64자)"
 ```markdown
 ---
 type: web_clip
-title: "Josephson Junction Critical Current in Graphene"
-url: "https://example.org/notes/jj-graphene"
+title: "Block Averaging for Error Estimates in MD"
+url: "https://example.org/notes/md-block-averaging"
 authors:
   - "Minsu Kim"
 published: "2024-03-15"
@@ -637,7 +637,7 @@ site: "Example Lab Notes"
 clipped: "2026-12-06"
 generated_by: "worker:web_clipper"
 ---
-# Josephson Junction Critical Current in Graphene
+# Block Averaging for Error Estimates in MD
 ```
 
 - 제목 줄 아래에 추출한 Markdown이 온다. 인박스 클립은 기계 소유 클래스가 아니다(`02` 3.3의 `inbox_note`). `generated_by`는 템플릿이 적는 표시용 값이고 `body_sha256`은 없다. 만든 뒤에는 사람의 노트다. Q&A와 MCP는 이 값으로 웹에서 온 글임을 구분한다(`04` 3.2).
@@ -816,3 +816,4 @@ class NotificationService:                               # backend/core/notifica
 | 3.3(3, 5, 패치 표, 테스트), 3.4(열이 없을 때) | 열이 없어 계산하지 않은 출력을 알리는 통로를 `result.json`의 `not_computed`(`AnalysisResult.not_computed`)로 적고, 이 키가 없는 결과는 빈 목록, 목록도 문자열도 아니면 읽을 수 없는 결과, `output_fields` 밖의 이름이면 결과 전체를 버린다고 적음. 패치 표의 두 행을 `not_computed`에 있는지로 나누고 테스트 이름을 더함 | 이름을 정한 통로 없이는 분석기가 결과에 없는 출력마다 품질을 `check`로 낮춰 `tbg` 세트의 SIM 런(열역학 열 없음)이 `check`가 됐다(`plugin_runner.result_payload`, `measurement_analyzer.parse_result`·`result_errors`·`build_patch`, `01` 7.1) |
 | 3.4(나쁜 행) | 열이 있는 열역학·구조 열에서 평형 구간 안의 숫자가 아닌 행 비율이 `max_bad_row_fraction`을 넘으면 이유 `<열>: <비율> bad rows`를 더하고 품질을 `check`로 한다. 값은 남은 행으로 계산하고, 열이 없는 출력은 품질을 낮추지 않는다. "새 출력은 품질 판정을 바꾸지 않는다"를 이 예외를 뺀 나머지로 좁힘 | 이 열의 나쁜 행이 아무 표시 없이 버려졌다(`max_bad_row_fraction`은 관측량 열만 셌다). `trajectory_summary.bad_row_fraction`·`bad_row_reasons`. `tbg`와 `md` 샘플 CSV에는 나쁜 행이 없어 시드 결과가 같다 |
 | 3.4(관측량) | 관측량 열이 노트의 `observable`, 비어 있으면 `params.observable` 후보 중 헤더에 있는 첫 열이라고 적음 | 관측량을 비운 `md` 런이 `energy`를 찾다가 실패했다. 프로파일 값을 후보 목록 `[energy, potential_kJmol]`로 바꿨다(`01` 7.2, 10장, `trajectory_summary.choose_observable`) |
+| 2.2, 3.3(테스트, 플롯 임베드의 예), 3.4(열이 없을 때), 4.4, 4.5, 5.3, 5.6, 6.2, 6.3, 7.5 | 지운 프로파일(`evidence-lab`, `device-lineage-eln`)과 `tbg` 샘플의 예를 `computational-sim`, 그 복제본(`01` 2.6), 번들 MD 샘플의 것으로 바꿨다: 빠른 동작 `patch`와 `required_when`의 예, `via`의 예, 플롯 임베드, 가져오기 노트, 점검 보고서와 프로파일 점검 구역, 지식 연결 후보, 지식 노트, 웹 클립. 열역학 열이 없는 CSV의 문장을 `tbg` 세트 대신 일반 CSV로 적고, 바뀐 테스트 이름(`test_new_run_links_single_input_of_system`, `test_input_id_resolves_to_system_via_link`, `test_sim_run_without_thermo_columns_keeps_quality_ok_and_empties_them`)을 적었다 | 소유자의 요청으로 번들 샘플과 내장 프로파일을 하나씩만 둔다(개요 D-34). 테스트는 `computational-sim`과 그 복제본으로 옮겼다(`backend/tests/test_note_creation.py`, `test_ppt_watcher.py`, `test_measurement_analyzer.py`) |

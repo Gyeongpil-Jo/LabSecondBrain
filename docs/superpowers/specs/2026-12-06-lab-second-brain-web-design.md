@@ -27,7 +27,7 @@ v1에 넣지 않는 것:
 |---|---|---|
 | A. 명세 그대로 | `develop.md`에 적힌 도구와 호출 방식을 그대로 구현한다. | 가장 빠르지만 실행해 보니 깨진다. `python-frontmatter`로 저장하면 한 필드를 바꿀 때 주석이 사라지고 키 순서와 따옴표가 바뀐다. `defuddle parse <url>`은 로컬 파일을 읽고 사설망 주소를 가져온다. `FastMCP`는 현재 `mcp` 패키지에 없다. 현재 Sonnet은 강제 `tool_choice`를 거부한다. `sample_vault/` 안에서 `git init`을 하면 앱 저장소가 오염된다. |
 | **B. 의도 유지 + 검증 기반 교정 (채택)** | 사용자가 보는 기능과 명세가 지정한 도구는 모두 유지하고, 확인된 사실과 충돌하는 구현 방식만 바꾼다. 바뀌는 점은 5장에 모두 적는다. | 요구 사항을 전부 충족하면서 데이터 손상과 보안 문제를 피한다. |
-| C. `evidence-lab` 먼저 | 한 프로파일을 끝까지 만든 뒤 일반화한다. | 초기 위험은 낮지만 폴더와 필드가 코어에 박혀, "코드는 공유하고 도메인은 갈아끼운다"는 목표를 위해 나중에 다시 뜯어야 한다. |
+| C. 한 프로파일 먼저 | 한 연구 분야의 프로파일을 끝까지 만든 뒤 일반화한다. | 초기 위험은 낮지만 폴더와 필드가 코어에 박혀, "코드는 공유하고 도메인은 갈아끼운다"는 목표를 위해 나중에 다시 뜯어야 한다. |
 
 ## 3. 전체 구조
 
@@ -88,7 +88,7 @@ flowchart LR
 
   | `WriteOrigin` | 해당 경로 | 명세의 `actor` |
   |---|---|---|
-  | `human_edit` | 에디터 저장, Properties 편집, 승인·거절, 자동 연결 해제, 캔버스 저장, Quick-Capture(폼 1건), 소자 상태 변경, 휴지통 이동, 보류된 생성본 채택 | `human` |
+  | `human_edit` | 에디터 저장, Properties 편집, 승인·거절, 자동 연결 해제, 캔버스 저장, Quick-Capture(폼 1건), 빠른 동작의 필드 변경(`patch`), 휴지통 이동, 보류된 생성본 채택 | `human` |
   | `human_triggered` | 일괄 가져오기, 웹 클립 저장, 분석·점검·재스캔 버튼, 승인 화면의 추천 실행(Track B, 후보는 `llm:track_b`로 쓴다), 알림 확인으로 넣는 작업, 롤백 | `agent` 규칙 + 새 노트 생성 허용 |
   | `agent` | 자동 실행 워커(주기 틱과 색인 변경으로 시작한 작업), 그 플러그인 결과 기록과 LLM 후보 저장, 지식 노트 동기화(사람의 승인·해제 뒤의 동기화도 포함) | `agent` |
 
@@ -106,14 +106,14 @@ flowchart LR
 
 - **D-06 프로파일은 역할과 엔티티를 선언한다.** 코어는 폴더 이름을 모른다.
   - 모든 프로파일이 선언하는 폴더 역할: `inbox`, `ppt_review`, `analysis`, `ppt_imports`, `ppt_knowledge`, `literature`, `concepts`, `projects`, `dashboards`, `templates`, `attachments`. 프로파일에 따라 `instruments`, `ideas` 등을 더 둔다.
-  - 엔티티 폴더는 각 엔티티 정의에 둔다(`20_Measurements/{technique}`처럼 필드로 하위 폴더를 나눌 수 있다).
-  - 볼트 하나에 여러 프로파일의 노트가 함께 있을 수 있다. 보호 규칙은 설치된 모든 프로파일의 합집합으로 항상 적용한다. 검증에 실패한 사용자 프로파일도 `folders` 블록을 읽을 수 있으면 그 역할 폴더를 합집합에 넣는다. 활성 프로파일은 Quick-Capture 템플릿, 프리셋, 계보 뷰, 분석·점검 대상만 바꾼다. 전환은 파일을 옮기거나 고치지 않는다. 지식 연결(후보와 지식 노트)과 웹 클리퍼(`{inbox}`)는 새 파일의 역할 폴더를 활성 프로파일에서 먼저 찾고, 활성 프로파일에 그 역할이 없으면 그 역할을 선언한 설치된 프로파일의 폴더를 쓴다. 어느 프로파일도 선언하지 않았을 때만 실패한다(지식 연결은 `role_folder_missing`, 웹 클리퍼는 `param_invalid`). PPT 가져오기와 볼트 점검은 활성 프로파일의 폴더만 쓰고, 없으면 `role_folder_missing`이다(`03` 1.1).
-  - 문헌, 개념, 프로젝트 같은 공통 엔티티는 내장 3종이 같은 선언으로 함께 갖는다(어느 프로파일이 활성이어도 Quick-Capture로 만들 수 있다). 그 밖의 `type` 값과 엔티티 폴더는 내장 3종 사이에서 겹치지 않게 한다.
+  - 엔티티 폴더는 각 엔티티 정의에 둔다(`25_Sim_Runs/{kind}`처럼 필드로 하위 폴더를 나눌 수 있다).
+  - 앱에 든 내장 프로파일은 `computational-sim` 하나다(D-34). 사용자 프로파일(내장 프로파일의 복제본 포함)을 더하면 여러 프로파일이 함께 설치되고, 볼트 하나에 여러 프로파일의 노트가 함께 있을 수 있다. 보호 규칙은 설치된 모든 프로파일의 합집합으로 항상 적용한다. 검증에 실패한 사용자 프로파일도 `folders` 블록을 읽을 수 있으면 그 역할 폴더를 합집합에 넣는다. 활성 프로파일은 Quick-Capture 템플릿, 프리셋, 계보 뷰, 분석·점검 대상만 바꾼다. 전환은 파일을 옮기거나 고치지 않는다. 지식 연결(후보와 지식 노트)과 웹 클리퍼(`{inbox}`)는 새 파일의 역할 폴더를 활성 프로파일에서 먼저 찾고, 활성 프로파일에 그 역할이 없으면 그 역할을 선언한 설치된 프로파일의 폴더를 쓴다. 어느 프로파일도 선언하지 않았을 때만 실패한다(지식 연결은 `role_folder_missing`, 웹 클리퍼는 `param_invalid`). PPT 가져오기와 볼트 점검은 활성 프로파일의 폴더만 쓰고, 없으면 `role_folder_missing`이다(`03` 1.1).
+  - 문헌, 개념, 프로젝트 같은 공통 엔티티는 내장 프로파일이 `01` 8.4의 선언으로 갖고, 복제본은 같은 선언을 바이트 그대로 물려받는다(어느 쪽이 활성이어도 Quick-Capture로 만들 수 있다). 그 밖의 `type` 값과 엔티티 폴더는 한 프로파일 안에서 겹치지 않게 한다.
   - 같은 `type`을 여러 프로파일이 선언하면(복제본 포함) 활성 프로파일, 내장 프로파일, 사용자 프로파일 순서로 먼저 찾은 선언을 쓴다.
   - 활성 프로파일은 볼트의 `.labsb/vault.yaml`에 저장한다. `ACTIVE_PROFILE`은 처음 한 번의 기본값이다.
   - 내장 프로파일은 읽기 전용이다. 복제본은 `USER_PROFILES_PATH`에 다른 id로 저장한다. 웹 API는 `profile.yaml`과 `.knap.md`만 편집하고 `.py`는 만들거나 고치지 않는다(복제는 바이트 그대로 복사).
   - 프로파일의 플러그인은 코드다. 플러그인이 든 사용자 프로파일을 처음 활성화할 때 파일 목록과 SHA-256을 보여 주고 확인받는다. 확인한 뒤 파일이 더해지거나 바뀌면 다시 확인받는다. 사용자 프로파일의 `plugins/` 아래에는 `.py` 일반 파일만 둘 수 있고, 어느 프로파일이든 그 아래에 심볼릭 링크나 일반 파일이 아닌 것이 있으면 검증에 실패한다. 분석기는 실행 직전에 신뢰 상태와 해시를 다시 대조하고, 대조한 바이트를 그대로 실행한다.
-- **D-07 계보 엣지는 링크 필드에서 나온다.** 엔티티의 `parent_link_fields`(필드명, 부모 타입, 단일/목록, 필수 여부) 한 곳에서 선언한다. `device-lineage-eln`의 엣지는 `flake→stack`, `protocol→stack`, `stack→device`, `device→cooldown`, `device→run`, `cooldown→run`이다. `data`는 노트가 아니라 `data_path`가 가리키는 외부 경로다. 일직선 표기(`protocol → … → run`)는 화면의 열 배치 순서로만 쓴다.
+- **D-07 계보 엣지는 링크 필드에서 나온다.** 엔티티의 `parent_link_fields`(필드명, 부모 타입, 단일/목록, 필수 여부) 한 곳에서 선언한다. `computational-sim`의 엣지는 `codebase→system`, `sim_protocol→system`, `system→sim_input`, `sim_input→sim_run`, `sim_run→sim_analysis`다. `data`는 노트가 아니라 `data_path`가 가리키는 외부 경로다. 일직선 표기(`codebase → … → sim_analysis`)는 화면의 열 배치 순서로만 쓴다.
 - **D-08 노트 파일은 바이트를 보존한다.**
   - 읽기: frontmatter와 본문을 정확히 나누고, YAML은 안전 로더로 읽되 값의 타입은 프로파일 스키마가 정한다(파서의 추측을 쓰지 않는다). `python-frontmatter`의 `dumps()`는 쓰지 않는다.
   - 기존 노트 수정: 바꾸려는 키의 줄 범위만 교체하는 줄 단위 패처를 쓴다. 나머지 바이트(키 순서, 따옴표, 주석, 본문)는 그대로 둔다. "바꾸지 않고 읽고 쓰면 바이트가 같다"를 테스트한다.
@@ -122,7 +122,7 @@ flowchart LR
   - 기계 소유 파일(`.import.md`, PPT 지식 노트, 주간 점검 보고서, 연결 후보)은 frontmatter에 `generated_by`, `body_sha256`(정규화한 본문의 해시)을 갖는다. 현재 본문 해시가 다르면 사람이 고친 것으로 보고 덮어쓰지 않는다. 막힌 새 내용은 `.labsb/pending/`에 두고 알림을 올린다.
   - 경로와 이름은 NFC로 통일한다. 디스크의 원래 표기는 따로 보관해 기존 파일은 그 표기로 연다.
 - **D-09 동시 편집은 해시로 막는다.** 노트를 읽을 때 내용 해시를 주고, 저장 요청은 그 해시를 조건으로 한다. 디스크 내용이 달라졌으면 409를 돌려주고 화면에서 차이를 보여 준다. 쓰기는 경로별 잠금 안에서 임시 파일에 쓴 뒤 원자적으로 교체한다.
-- **D-13 원본 경로는 루트 기준 상대 경로로 적는다.** `raw_path`와 `data_path`는 `RAW_DATA_PATH` 루트 기준, `/` 구분자로 저장한다(예: `raw_path: "Raman/2026-10-06/S12.csv"`). 백엔드는 `/data/raw`에 붙여 해석하고 루트 밖으로 나가는 경로는 거부한다. 화면에는 호스트 쪽 루트 문자열(`RAW_DATA_HOST_PATH`, 6장)을 앞에 붙여 보여 준다. 이 문자열은 `.env`에 적은 값 그대로라 상대 경로일 수 있고, 화면은 받은 대로 쓴다. 절대 경로가 적힌 기존 노트는 그대로 표시하되 분석은 실행하지 않고 경고한다.
+- **D-13 원본 경로는 루트 기준 상대 경로로 적는다.** `raw_path`와 `data_path`는 `RAW_DATA_PATH` 루트 기준, `/` 구분자로 저장한다(예: `data_path: "apoe-fh/c36_clust5_4.csv"`). 백엔드는 `/data/raw`에 붙여 해석하고 루트 밖으로 나가는 경로는 거부한다. 화면에는 호스트 쪽 루트 문자열(`RAW_DATA_HOST_PATH`, 6장)을 앞에 붙여 보여 준다. 이 문자열은 `.env`에 적은 값 그대로라 상대 경로일 수 있고, 화면은 받은 대로 쓴다. 절대 경로가 적힌 기존 노트는 그대로 표시하되 분석은 실행하지 않고 경고한다.
 - **D-29 시간은 한 곳에서 구한다.** 컨테이너 기본 시간대는 `TZ=Asia/Seoul`이다. "오늘"과 "지금"은 `backend/core/clock.py`의 `now_local()`(날짜는 `today_local()`) 하나로 구하고 테스트에서 고정한다. 다른 모듈의 `datetime.now`, `date.today`는 ruff 규칙이 막는다. 색인의 `mtime`과 API가 내보내는 시각은 오프셋을 붙인 로컬 ISO 8601(`2026-10-06T09:00:00+09:00`)이다.
 - **D-30 삭제와 이름 바꾸기.** 사람은 노트를 볼트의 `.trash/`로 옮길 수 있다(Obsidian 관례). 이름 바꾸기는 v1에 없다.
 
@@ -172,10 +172,11 @@ flowchart LR
 
 - **D-25 Docker.** `python:3.11-slim-trixie`(배포판 이름까지 고정한 태그) 기반에 Node 24를 넣는다. `knap`, `defuddle`, `linkedom`은 `backend/node_tools/`의 lockfile로 고정 설치한다(`npm ci --ignore-scripts`). LibreOffice, `poppler-utils`, 한글 폰트, `git`을 넣고 비루트 사용자로 실행한다. 원본 데이터와 PPT 폴더는 읽기 전용으로 마운트한다. compose는 `stop_grace_period: 30s`를 두어 종료 때의 워커 대기와 `[human]` 커밋이 잘리지 않게 한다. 종료 때 작업 감독자는 실행 중인 작업을 20초 기다린 뒤, 그 작업 스레드가 띄운 자식 프로세스 그룹에 SIGTERM을 보내고 2초 뒤에도 남은 것에 SIGKILL을 보내며 작업을 버린다. 마지막 `[human]` 커밋은 VaultWriter의 배치 잠금을 3초까지(`FINAL_HUMAN_COMMIT_WAIT_S`) 기다린다. 버린 작업이 그때도 잠금을 쥐고 있으면 경고 한 줄을 남기고 커밋을 건너뛴다. 그 편집은 작업 트리에 남고, 다음 기동이 거는 유휴 타이머나 그보다 먼저 오는 `[agent-snapshot]`이 커밋한다. 그래서 종료의 기다림은 모두 합쳐 25초이고 나머지는 커밋 한 번이다.
 - **D-26 로컬 개발.** 저장소 루트에 `uv venv --python 3.11`로 `.venv`를 만들어 쓴다. 의존성은 `backend/requirements.in`에서 `uv pip compile`로 고정한 `backend/requirements.txt`와 `requirements-dev.txt`로 관리한다.
-- **D-27 샘플 볼트는 시드다.** 시드 폴더(`sample_vault_md/`, `sample_vault/`, D-33) 안에서는 `git init`을 하지 않는다. `VAULT_PATH`가 빈 폴더일 때 `SEED_SAMPLE_SET`이 고른 시드를 그곳으로 복사하고 거기서 저장소를 만든다. 기본 경로는 `./data/vault`이고 앱 저장소의 `.gitignore`에는 루트의 `data/`만 걸리도록 `/data/`로 넣는다(`backend/tests/data/`의 픽스처는 추적한다). 회귀 테스트용 시드 `sample_vault/`에는 세 프로파일의 노트를 모두 넣고, 기본 시드 `sample_vault_md/`에는 `computational-sim` 노트와 공통 엔티티를 넣는다.
-- **D-28 검증은 세 층이다.** (1) pytest·vitest 단위·통합 테스트(실제 knap CLI와 클립 브리지 사용, Claude는 모의), (2) 기동한 컨테이너에 대한 API 수준 종단 테스트로 Step 5의 여섯 시나리오 확인(키 없이 돌리므로 ③의 추론 후보는 샘플 볼트에 넣어 둔 `llm_inferred` 대기 후보 한 건으로 검토·승인 경로를 확인한다), (3) Playwright 헤드리스 스모크 테스트와 화면 캡처. 사람이 눈으로 볼 항목은 체크리스트로 남긴다.
+- **D-27 샘플 볼트는 시드다.** 시드 폴더 `sample_vault/`(D-34) 안에서는 `git init`을 하지 않는다. `VAULT_PATH`가 빈 폴더이고 `SEED_SAMPLE_VAULT`가 참이면 이 시드를 그곳으로 복사하고 거기서 저장소를 만든다. 기본 경로는 `./data/vault`이고 앱 저장소의 `.gitignore`에는 루트의 `data/`만 걸리도록 `/data/`로 넣는다(`backend/tests/data/`의 픽스처는 추적한다). 시드에는 `computational-sim` 노트와 공통 엔티티가 들어 있다.
+- **D-28 검증은 세 층이다.** (1) pytest·vitest 단위·통합 테스트(실제 knap CLI와 클립 브리지 사용, Claude는 모의), (2) 기동한 컨테이너에 대한 API 수준 종단 테스트로 Step 5의 여섯 시나리오 확인(키 없이 돌리므로 ③의 추론 후보는 샘플 볼트에 넣어 둔 `llm_inferred` 대기 후보 한 건으로 검토·승인 경로를 확인한다), (3) Playwright 헤드리스 스모크 테스트와 화면 캡처. 사람이 눈으로 볼 항목은 체크리스트로 남긴다. 세 층 모두 번들된 단 하나의 샘플(D-34)과 `computational-sim`으로 돌고, 두 번째 프로파일이 필요한 검사는 테스트가 만든 그 복제본을 쓴다(`07` 5.2, 6.1).
 - **D-32 발표자료.** 개발이 끝나면 Figma Slides로 발표자료를 만든다(Step 7). 개발 중에 구성안, 서식 규칙, 화면 캡처 목록을 준비한다.
-- **D-33 기본 샘플은 실제 단백질 MD 데이터(apoE2–FH, CC BY 4.0), `tbg` 세트는 회귀 테스트용.** 샘플 세트는 둘이고 `SEED_SAMPLE_SET`(`md` \| `tbg`, 기본 `md`)이 시드를 고른다. `md`는 Zenodo 레코드 10.5281/zenodo.7533587(Matti Javanainen, Tommi Kajander, CC BY 4.0)의 apoE2(1–165)–보체 인자 H CCP5–7 복합체 런 두 개(CHARMM36m, Amber ff14SB)로 만든 세트다(`sample_vault_md/`, `sample_raw_data_md/`, `sample_ppt_watch_md/`). 기본값은 이 세트에 맞춰 `ACTIVE_PROFILE=computational-sim`, `RAW_DATA_PATH=./sample_raw_data_md`, `PPT_WATCH_PATH=./sample_ppt_watch_md`다. 데이터를 담는 곳에는 출처와 라이선스, 가공했다는 사실을 적는다. 그래핀·소자 주제의 `tbg` 세트(`sample_vault/`, `sample_raw_data/`, `sample_ppt_watch/`, `evidence-lab`)는 바꾸지 않고 테스트의 입력으로만 남긴다. 모든 테스트와 종단 검증은 이 세트를 명시적으로 고정해 기본값의 변화에 영향받지 않는다(`07` 2장, 6.3).
+- **D-33 샘플은 실제 단백질 MD 데이터(apoE2–FH, CC BY 4.0).** 샘플은 Zenodo 레코드 10.5281/zenodo.7533587(Matti Javanainen, Tommi Kajander, CC BY 4.0)의 apoE2(1–165)–보체 인자 H CCP5–7 복합체 런 두 개(CHARMM36m, Amber ff14SB)로 만든다. 데이터를 담는 곳에는 출처와 라이선스, 가공했다는 사실을 적는다. 처음에는 그래핀·소자 주제의 회귀 테스트용 세트(`tbg`)를 함께 두었으나 D-34가 그 부분을 대신한다.
+- **D-34 번들 샘플과 내장 프로파일은 하나씩이다.** 소유자의 요청(2026-12-07)으로 앱은 단백질 MD 샘플(D-33) 하나와 내장 프로파일 `computational-sim` 하나만 담는다. 그래핀·트위스트 이중층(`tbg`)·소자 제작 샘플과 내장 프로파일 `evidence-lab`, `device-lineage-eln`(플러그인 `raman_spectrum`, `iv_transport` 포함)은 지웠다. 샘플 폴더는 `sample_vault/`, `sample_raw_data/`, `sample_ppt_watch/`이고, 기본값 `ACTIVE_PROFILE=computational-sim`, `RAW_DATA_PATH=./sample_raw_data`, `PPT_WATCH_PATH=./sample_ppt_watch`, `SEED_SAMPLE_VAULT=true`가 이 샘플을 가리킨다. 샘플 세트를 고르는 변수는 없다(예전 `.env`에 남은 `SEED_SAMPLE_SET`은 읽지 않으므로 오류도 없다). 기능은 그대로다: 프로파일 전환, 프로파일 복제, 여러 프로파일의 동시 설치(사용자 복제본이 그 예다), 플러그인, PPT 감시, 계보, 롤백, MCP, 어시스턴트, 일괄 가져오기, 웹 클립. 테스트와 종단 검증은 이 샘플과 `computational-sim`, 두 번째 프로파일이 필요하면 그 복제본으로 돈다. 지운 프로파일을 활성으로 적은 예전 볼트는 '활성 프로파일 없음' 상태(`01` 1.2, 12장)로 열린다. D-33의 `tbg` 회귀 세트 부분은 이 결정이 대신한다.
 
 ## 5. 명세와 달라지는 점
 
@@ -192,14 +193,15 @@ flowchart LR
 | `raw_path`에 절대 경로 | 원본 루트 기준 상대 경로 | 컨테이너에서는 호스트 절대 경로를 열 수 없다. |
 | SHA-256 하나로 PPT 버전 판단 | 바이트 해시 + 내용 해시 | 같은 내용을 다시 저장해도 파일 바이트가 달라진다. |
 | `sample_vault/`에서 Git 초기화 | 시드를 `VAULT_PATH`로 복사한 뒤 초기화 | 앱 저장소 안에 중첩 저장소가 생기면 `git pull`이 막힌다. |
-| 샘플 폴더 한 벌(`sample_vault/`, `sample_raw_data/`, `sample_ppt_watch/`) | 두 세트. 기본은 실제 단백질 MD 데이터의 `md` 세트(`*_md/`), 기존 세 폴더는 회귀 테스트용 `tbg` 세트 | 소유자가 단백질 MD 연구자라 첫 화면을 자기 분야의 실제 데이터로 보여 준다. 기존 테스트가 기대는 입력은 그대로 두고 테스트가 그 세트를 고정한다(D-33). |
+| 내장 프로파일 3종(`evidence-lab`, `device-lineage-eln`, `computational-sim`)과 플러그인(`raman_spectrum`, `iv_transport` 등), `device-lineage-eln`의 프리셋 예(`IcRn` 상위 5개, 고장 원인 분포, hBN 두께별 수율 등) | 내장 프로파일은 `computational-sim` 하나와 그 플러그인 `trajectory_summary`. 다른 분야의 엔티티(`schema.md`의 측정 노트 `type: measurement` 등)는 사용자가 내장 프로파일을 복제해 더한다(`01` 11장) | 소유자의 요청(2026-12-07, D-34). 프로파일 전환, 복제, 여러 프로파일의 동시 설치, 플러그인 같은 기능은 그대로이고 복제본으로 검증한다(`07` 5.2, 6.1). |
+| `sample_vault/`(근거 연결 + 계보 6종 + 샘플 `.canvas`), `sample_raw_data/`(Raman·IV·시뮬레이션 CSV), `sample_ppt_watch/` | 같은 세 폴더에 실제 단백질 MD 데이터(apoE2–FH, CC BY 4.0) 한 벌. `computational-sim`의 계보 여섯 타입, 계보 `.canvas`, 런 CSV, 샘플 덱(`07` 6.3) | 소유자가 단백질 MD 연구자라 첫 화면을 자기 분야의 실제 데이터로 보여 준다. 소유자의 요청으로 다른 주제의 샘플은 두지 않는다(D-33, D-34). |
 | React 18+, Node 22 | React 19, Node 24 | 현재 라우터가 React 19와 Node 22.22 이상을 요구한다. 명세의 "18+", "22+" 범위 안이다. |
 | `@xyflow/react`, `@tanstack/react-table` 버전 미지정 | 12.x 고정, 9 | 최신 13은 API가 달라 캔버스 매핑 예제가 맞지 않는다. 표 라이브러리는 9가 현재 버전이다. |
 | 포트 `8080:8080` | `127.0.0.1:8080:8080` | 기본 매핑은 같은 네트워크의 모든 기기에 인증 없는 쓰기 API를 연다. |
 | Step 5를 브라우저에서 확인 | API 종단 테스트 + 헤드리스 스모크 + 사람용 체크리스트 | 사람이 화면을 봐야만 확인되는 항목을 자동화할 수 있는 만큼 자동화한다. |
 | 저장소 이름 `lab-second-brain-web/` | 현재 저장소 `LabSecondBrain` 그대로 | 이미 등록된 원격 저장소 이름을 쓴다. |
-| `folders`에 `samples`, `measurements`, `instruments`, `ideas` | 공통 역할 11개. `samples`·`measurements`는 엔티티 `folder`로, `instruments`·`ideas`는 `evidence-lab`의 추가 역할로 둔다 | 시료와 측정은 `evidence-lab`에만 있는 엔티티라 폴더를 엔티티 정의가 갖는다(D-06). 공통 역할에는 코어 워커와 가드레일이 쓰는 `ppt_review`, `ppt_imports`, `ppt_knowledge`, `attachments`가 더 필요하다(`01` 2.2). |
-| `lineage_chain`이 방향성 엣지 정의 | 열 순서만 정하고 엣지는 `parent_link_fields`에서 나온다 | 계보가 일직선이 아니다(`flake`와 `protocol`이 모두 `stack`의 부모다). 목록 하나로는 엣지의 필드, 단일/목록, 필수 여부를 적을 수 없다(D-07, `01` 5장). |
+| `folders`에 `samples`, `measurements`, `instruments`, `ideas` | 공통 역할 11개. 엔티티 폴더는 엔티티 정의의 `folder`로, 그 밖의 폴더는 프로파일이 더 선언하는 역할로 둔다 | 시료·측정 같은 엔티티는 연구 분야마다 달라 폴더를 엔티티 정의가 갖는다(D-06). 공통 역할에는 코어 워커와 가드레일이 쓰는 `ppt_review`, `ppt_imports`, `ppt_knowledge`, `attachments`가 더 필요하다(`01` 2.2). |
+| `lineage_chain`이 방향성 엣지 정의 | 열 순서만 정하고 엣지는 `parent_link_fields`에서 나온다 | 계보가 일직선이 아니다(`codebase`와 `sim_protocol`이 모두 `system`의 부모다). 목록 하나로는 엣지의 필드, 단일/목록, 필수 여부를 적을 수 없다(D-07, `01` 5장). |
 | `ACTIVE_PROFILE`로 프로파일 로드 | `.labsb/vault.yaml`을 처음 만들 때만 쓰고 그 뒤에는 화면에서만 전환한다 | 활성 프로파일은 볼트와 함께 옮겨지는 상태다(D-06, D-11). 환경 변수를 매번 읽으면 화면에서 한 전환이 다시 시작할 때 되돌아간다. |
 | `POST /api/clip` 하나, 사용자가 고른 knap 템플릿 | `/api/clip/preview` + `/api/clip/save`, 템플릿은 저장 위치가 정한다 | 사람이 미리보기에서 본 추출 결과를 그대로 저장하고 페이지를 두 번 가져오지 않는다(`05` 3.5). 저장 위치는 `{literature}`와 `{inbox}` 둘뿐이고 위치마다 노트 형식이 하나다(D-15). |
 | 새 버전 감지 시 이전 버전 `pending` 후보 무효화 | 내용이 바뀐 슬라이드의 `pending` 후보만 무효화한다 | 후보에 적힌 `slide_hash`로 판정하므로 텍스트가 그대로인 슬라이드의 후보는 다시 검토하지 않아도 된다(D-17, `03` 5.5). |
@@ -212,7 +214,7 @@ flowchart LR
 
 ## 6. 공통 이름 규칙
 
-- **환경 변수**: `ANTHROPIC_API_KEY`, `CLAUDE_MODEL`, `ACTIVE_PROFILE`, `VAULT_PATH`, `RAW_DATA_PATH`, `PPT_WATCH_PATH`, `USER_PROFILES_PATH`(이상 명세), `STATE_PATH`, `TZ`, `APP_PORT`, `PUID`, `PGID`, `WATCH_MODE`(`auto`|`poll`), `ALLOWED_HOSTS`, `SEED_SAMPLE_VAULT`, `SEED_SAMPLE_SET`(`md`|`tbg`, D-33), `LSB_DEV`(개발 모드). 화면에 호스트 쪽 경로를 보여 주기 위해 compose가 `VAULT_PATH`, `RAW_DATA_PATH`, `PPT_WATCH_PATH`, `USER_PROFILES_PATH`의 값을 컨테이너에 `VAULT_HOST_PATH`, `RAW_DATA_HOST_PATH`, `PPT_WATCH_HOST_PATH`, `USER_PROFILES_HOST_PATH`로 넘긴다. 이 네 값은 `.env`에 적은 문자열 그대로라 상대 경로일 수 있고, 화면은 받은 대로 보여 준다. 환경 파일의 템플릿은 `env.example`이다(`cp env.example .env`). 전체 표는 `07`이 소유한다.
+- **환경 변수**: `ANTHROPIC_API_KEY`, `CLAUDE_MODEL`, `ACTIVE_PROFILE`, `VAULT_PATH`, `RAW_DATA_PATH`, `PPT_WATCH_PATH`, `USER_PROFILES_PATH`(이상 명세), `STATE_PATH`, `TZ`, `APP_PORT`, `PUID`, `PGID`, `WATCH_MODE`(`auto`|`poll`), `ALLOWED_HOSTS`, `SEED_SAMPLE_VAULT`, `LSB_DEV`(개발 모드). 화면에 호스트 쪽 경로를 보여 주기 위해 compose가 `VAULT_PATH`, `RAW_DATA_PATH`, `PPT_WATCH_PATH`, `USER_PROFILES_PATH`의 값을 컨테이너에 `VAULT_HOST_PATH`, `RAW_DATA_HOST_PATH`, `PPT_WATCH_HOST_PATH`, `USER_PROFILES_HOST_PATH`로 넘긴다. 이 네 값은 `.env`에 적은 문자열 그대로라 상대 경로일 수 있고, 화면은 받은 대로 보여 준다. 환경 파일의 템플릿은 `env.example`이다(`cp env.example .env`). 전체 표는 `07`이 소유한다.
 - **컨테이너 경로**: `/data/vault`, `/data/raw`(읽기 전용), `/data/ppt_watch`(읽기 전용), `/data/user_profiles`, `/data/state`, `/app/profiles`(내장).
 - **폴더 역할 표기**: 문서에서 `{literature}`처럼 중괄호로 쓴다. 내장 프로파일의 실제 값은 `01`의 표가 소유한다.
 - **생성 파일의 공통 frontmatter 키**: `generated_by`, `body_sha256`, `source_path`, `source_sha256`, `content_hash`.
@@ -227,7 +229,7 @@ flowchart LR
 
 | 문서 | 소유하는 내용 |
 |---|---|
-| `01-profiles.md` | `profile.yaml` 스키마, 폴더 역할, 엔티티·필드 정의, 계보 선언, 프리셋, 분석 플러그인 계약, 내장 프로파일 3종의 전체 정의, 프로파일 복제 규칙 |
+| `01-profiles.md` | `profile.yaml` 스키마, 폴더 역할, 엔티티·필드 정의, 계보 선언, 프리셋, 분석 플러그인 계약, 공통 엔티티와 내장 프로파일 `computational-sim`의 전체 정의, 프로파일 복제 규칙 |
 | `02-vault-core.md` | 경로 해석, 노트 파일 모델과 패처, VaultWriter와 정책 표, `config/rules.yaml`, 생성 파일 해시, 감사 로그, Git 스냅샷·롤백, 동시성, 색인 스키마, 상태 위치 |
 | `03-workers.md` | 워커 4종, 웹 클리퍼, knap 실행기, 알림, 생성 노트의 형식(가져오기 노트, 후보, 지식 노트, 점검 보고서) |
 | `04-claude-mcp.md` | ClaudeService, 후보 추천과 Q&A의 요청·검증, MCP 서버와 연결 스니펫 |
@@ -239,7 +241,7 @@ flowchart LR
 
 `develop.md` 8장의 순서를 따르고, 단계마다 테스트를 통과한 뒤 다음으로 넘어간다. 단계별 완료 조건은 `07`에 있다.
 
-1. 저장소 골격, 프로파일 3종, 샘플 데이터
+1. 저장소 골격, 내장 프로파일, 샘플 데이터
 2. 백엔드 코어, 가드레일, `knap`·클립 브리지·JSON Canvas 어댑터
 3. 워커 4종, 웹 클리퍼, MCP 서버
 4. React 워크스페이스
@@ -256,7 +258,7 @@ flowchart LR
 1. **Zotero 연동 범위.** 기본값: 직접 접속하지 않는다. 문헌 노트는 웹 클리퍼 또는 Zotero 내보내기 파일(BibTeX, CSL-JSON) 일괄 가져오기로 만든다. 실시간 연동을 원하면 워커와 설정이 추가된다.
 2. **볼트 Git에 슬라이드 PNG와 분석 플롯을 넣을지.** 기본값: 넣지 않는다(원본에서 다시 만들 수 있고 저장소가 계속 커지는 것을 막는다). 볼트마다 `.labsb/vault.yaml`의 `git.track_generated_attachments`로 바꾼다. 넣으면 Git 원격 백업만으로 첨부까지 복원된다.
 3. **`raw_path`를 상대 경로로 적는 규칙(D-13).** 발표자료의 예시는 `D:\…` 절대 경로였다.
-4. **`computational-sim` 프로파일과 `device-lineage-eln`의 폴더 이름·추가 필드.** `01-profiles.md`에 "검토 필요"로 표시한 항목.
+4. **`computational-sim` 프로파일의 폴더 이름·추가 필드.** `01-profiles.md`에 "검토 필요"로 표시한 항목.
 5. **`develop.md`, `schema.md`의 위치.** 기본값: Step 6에서 `docs/requirements/`로 옮겨 커밋한다.
 6. **발표자료.** 기본값: 한국어, 16:9, 참고 발표자료와 비슷한 분량, 파일은 본인 팀의 Drafts. 서식 규칙은 `07`에 있다.
 
@@ -298,3 +300,4 @@ flowchart LR
 | 3. 전체 구조(서비스 조립, `ServiceKey`의 위치) | `ServiceKey`와 `ServiceRegistry`가 `backend/services.py`에 있고 `app_context.py`가 다시 내보낸다고 적었다 | Step 3 수정(3D)에서 키를 쓰기 모듈 없이 불러오도록 모듈을 나눴다(`backend/services.py`의 docstring) |
 | D-06(역할 폴더의 실패 코드) | 웹 클리퍼의 실패는 `param_invalid`이고 PPT 가져오기와 점검도 `role_folder_missing`으로 실패한다고 적음 | `web_clipper._inbox_folder()`, `ppt_watcher._ImportRun._folder()`, `vault_auditor`의 `NO_FOLDER_CODE`; `03` 1.1과 맞춤 |
 | D-27, D-33, 5. 명세와 달라지는 점, 6. 공통 이름 규칙(환경 변수) | 결정 D-33(기본 샘플은 실제 단백질 MD 데이터 `md` 세트, CC BY 4.0, `tbg` 세트는 회귀 테스트용)을 새로 넣고, D-27을 두 시드 폴더와 `SEED_SAMPLE_SET`으로 고치고, 명세와 달라지는 점에 샘플 세트 행을, 환경 변수 목록에 `SEED_SAMPLE_SET`을 더했다 | 소유자의 연구 분야(단백질 MD)에 맞는 실제 데이터로 첫 화면을 바꾸면서 기존 테스트의 입력은 그대로 두기로 했다. `backend/settings.py`의 `SampleSet`, `backend/app_context.py`의 `SAMPLE_VAULT_DIRS` |
+| D-34(새로 넣음), D-33, D-27, D-28, D-06, D-07, D-13, D-04, 2·5·6·7·8·9장 | 결정 D-34(번들 샘플은 단백질 MD 하나, 내장 프로파일은 `computational-sim` 하나. `tbg` 세트, `evidence-lab`, `device-lineage-eln`, `raman_spectrum`, `iv_transport` 삭제)를 넣고, D-33을 샘플 데이터의 출처만 적는 결정으로 줄였다(`tbg` 회귀 세트 부분은 D-34가 대신한다). D-27을 시드 폴더 `sample_vault/` 하나로, D-28에 세 층이 한 샘플과 `computational-sim`(필요하면 그 복제본)으로 돈다는 문장을, D-06에 내장 프로파일이 하나이고 여러 프로파일은 사용자 복제본으로 생긴다는 문장과 공통 엔티티 규칙을 고쳤다. D-07, D-13, D-04, 엔티티 폴더 예를 `computational-sim`의 것으로 바꾸고, 환경 변수 목록에서 `SEED_SAMPLE_SET`을, 명세와 달라지는 점의 샘플 행을 내장 프로파일 행과 샘플 행으로 고쳐 쓰고 `folders`·`lineage_chain` 행을 바꾸고, 문서 구성, 마일스톤, 9장 4번에서 지운 프로파일을 뺐다 | 소유자의 요청(2026-12-07). `backend/settings.py`(`SampleSet`과 `SEED_SAMPLE_SET` 삭제), `backend/app_context.py`의 `SAMPLE_VAULT_DIR`, `backend/core/profile_registry.py`의 `BUILTIN_ORDER = ("computational-sim",)`, `profiles/` |
