@@ -23,14 +23,14 @@ from e2e.conftest import (
 
 pytestmark = pytest.mark.e2e
 
-PROFILE = "evidence-lab"
-DECK_TARGET_FOLDER = "TBG/S-261006-01"
+PROFILE = "computational-sim"
+DECK_TARGET_FOLDER = "apoE-FH/SYS-001"
 SLIDE_COUNT = 6
 TRACK_A_LINKS = {
-    ("Raman 2D band", "explicit_link"),
-    ("@seo2025moire", "direct_quote"),
+    ("RMSD", "explicit_link"),
+    ("@chernyaeva2023apoe", "direct_quote"),
 }
-SEED_CANDIDATE_TARGET = "Magic angle"
+SEED_CANDIDATE_TARGET = "Isothermal compressibility"
 SEED_CANDIDATE_SLIDE = 5
 SECTION_HEADING = re.compile(r"^## Slide (\d{2,}) → \[\[([^\]|#]+)\]\]$")
 METHOD_LINE = re.compile(r"^- 연결 방식: (\S+)", re.MULTILINE)
@@ -100,7 +100,7 @@ def test_scenario3_slide_attachment_route_answers_png(settled: App) -> None:
 
 def test_scenario3_knowledge_note_has_two_track_a_links(settled: App) -> None:
     """Scenario 3: the knowledge note has 2 Track A links: ``explicit_link`` to
-    ``Raman 2D band`` and ``direct_quote`` to ``@seo2025moire``."""
+    ``RMSD`` and ``direct_quote`` to ``@chernyaeva2023apoe``."""
     text = settled.vault.read_text(knowledge_note_path(settled))
     links = knowledge_links(text)
     assert {(target, method) for _, target, method in links} == TRACK_A_LINKS
@@ -174,7 +174,7 @@ def test_scenario3_approval_sync_adds_third_link_with_snapshot_and_agent_commits
     }
     expected_snapshot = {
         settled.memo.get("note1_path", str),
-        settled.memo.get("sample_path", str),
+        settled.memo.get("capture_path", str),
         settled.memo.get("unfilled_path", str),
         candidate,
     }

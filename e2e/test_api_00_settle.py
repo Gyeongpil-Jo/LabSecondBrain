@@ -33,4 +33,4 @@ def test_first_start_runs_without_api_key_claude_disabled(settled: App) -> None:
     status = settled.api.get("/api/status").json()
     assert status["claude"]["enabled"] is False
     assert status["claude"]["reason"] == "no_api_key"
-    assert status["active_profile"] == "evidence-lab"
+    assert status["active_profile"] == "computational-sim"

@@ -8,7 +8,7 @@ never run it while ``pytest e2e`` runs)::
         --out <file.json>
 
 Each run starts the container from an empty vault (seeding), waits for the settle
-conditions of 07 5.4, reads the sample counts, analyses a new Raman note, rolls that
+conditions of 07 5.4, reads the sample counts, analyses a new simulation run, rolls that
 batch back, then removes the state volume and starts again to time the index
 rebuild (P9). ``--first-screen <empty folder>`` also clones the repository's
 committed ``HEAD`` into that folder and times ``docker compose up -d --build --wait``
@@ -55,19 +55,17 @@ from e2e.conftest import (
 from e2e.test_api_03_ppt_candidate_approval import knowledge_links
 
 IMAGE: Final = "lab-second-brain-web:local"
-PROFILE: Final = "evidence-lab"
+PROFILE: Final = "computational-sim"
 FAST_POLL_S: Final = 0.1
 STATUS_TIMEOUT_S: Final = 5.0
-SEED_RAW_NOTES: Final = (
-    "20_Measurements/Raman/Raman-261007-01.md",
-    "20_Measurements/Raman/Raman-261007-02.md",
-)
+SEED_RAW_NOTES: Final = ("25_Sim_Runs/SIM-261112-02.md",)
 NEW_MEASUREMENT: Final = {
-    "form": {"kind": "entity", "id": "measurement"},
+    "form": {"kind": "entity", "id": "sim_run"},
     "values": {
-        "technique": "Raman",
-        "sample": "S-261006-01",
-        "raw_path": "raman/practice.csv",
+        "input": "INP-261110-01",
+        "kind": "md",
+        "data_path": "apoe-fh/practice.csv",
+        "observable": "potential_kJmol",
     },
 }
 SMOKE_PROJECT: Final = "lsb-smoke"

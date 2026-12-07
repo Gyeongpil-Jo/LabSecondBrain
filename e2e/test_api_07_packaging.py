@@ -426,7 +426,7 @@ def test_p7_container_processes_are_not_root_and_new_vault_files_belong_to_puid(
     uid_lines = [line.split()[1:] for line in result.stdout.splitlines() if line]
     assert uid_lines, result.stdout
     assert all("0" not in uids for uids in uid_lines), uid_lines
-    for key in ("note1_path", "sample_path", "measurement_path"):
+    for key in ("note1_path", "capture_path", "measurement_path"):
         stat = settled.vault.path(settled.memo.get(key, str)).stat()
         assert stat.st_uid == os.getuid(), (key, stat.st_uid)
 

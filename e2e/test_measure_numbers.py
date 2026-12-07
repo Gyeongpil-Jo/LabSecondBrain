@@ -25,11 +25,11 @@ def test_summarize_no_values_gives_none() -> None:
 
 def test_filled_fields_skips_null_values() -> None:
     fields = [
-        {"key": "peak_position", "value": 2680.1, "unit": "cm^-1"},
-        {"key": "peak_width", "value": None, "unit": "cm^-1"},
-        {"key": "intensity_ratio", "value": 0.0, "unit": None},
+        {"key": "rmsd_mean", "value": 0.578, "unit": "nm"},
+        {"key": "rg_mean", "value": None, "unit": "nm"},
+        {"key": "equil_time", "value": 0.0, "unit": None},
     ]
-    assert filled_fields(fields) == ["peak_position", "intensity_ratio"]
+    assert filled_fields(fields) == ["rmsd_mean", "equil_time"]
 
 
 def test_smoke_env_text_replaces_known_keys_and_appends_missing_ones() -> None:
