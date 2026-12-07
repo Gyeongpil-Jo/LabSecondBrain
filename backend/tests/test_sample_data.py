@@ -92,6 +92,22 @@ DEAD_DEVICE_STATUS: Final = "dead"
 # 07 6.3: raw-status notes per raw-root folder (their CSVs are plugin inputs).
 RAW_STATUS_FOLDERS: Final = {"raman": 2, "iv": 1, "sim": 1}
 PRACTICE_CSV: Final = "raman/practice.csv"
+# The tbg LAMMPS CSVs have no NPT columns, so trajectory_summary leaves its
+# thermodynamic and structural outputs empty for them (03 3.4).
+OUTPUTS_WITHOUT_COLUMNS: Final[Mapping[str, frozenset[str]]] = {
+    "computational-sim": frozenset(
+        {
+            "temperature_mean",
+            "pressure_mean",
+            "density_mean",
+            "energy_drift",
+            "rmsd_mean",
+            "rg_mean",
+            "heat_capacity",
+            "compressibility",
+        }
+    )
+}
 # 07 6.3: the device that heads top_icrn_short (L < max_L, IcRn filled).
 TOP_ICRN_SHORT_DEVICE: Final = "G-JJ-003"
 TOP_ICRN_MAX_L_NM: Final = 500.0
@@ -656,7 +672,11 @@ def test_raw_status_csvs_analyse_to_quality_ok(tmp_path: Path) -> None:
             )
         )
         assert result.quality == "ok", (item.note.rel, result.quality_reasons)
+        absent = OUTPUTS_WITHOUT_COLUMNS.get(item.profile_id, frozenset())
+        assert absent.isdisjoint(result.fields), item.note.rel
         for field_key in plugin_spec["output_fields"]:
+            if field_key in absent:
+                continue
             value = result.fields.get(field_key)
             assert value is not None and math.isfinite(value), (
                 item.note.rel,

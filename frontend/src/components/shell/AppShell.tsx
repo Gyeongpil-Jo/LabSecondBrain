@@ -17,7 +17,7 @@ import { NotificationCenter } from '@/components/shell/NotificationCenter'
 import { StatusBanner } from '@/components/shell/StatusBanner'
 import { useCapabilities, useStatus } from '@/components/shell/useShellData'
 import { getUi, resolveTheme, setUi, toggleLanguage, toggleTheme, useUi } from '@/lib/store'
-import { useT } from '@/i18n'
+import { translate, useLanguage, useT, type Language, type MessageKey } from '@/i18n'
 
 /** The only full-screen spinner: the first status request (06 6.1). */
 export function ShellLoading() {
@@ -30,15 +30,30 @@ export function ShellLoading() {
   )
 }
 
+type UnavailableReasonKey = Extract<MessageKey, `vaultUnavailable.reason.${string}`>
+const UNAVAILABLE_REASON: Readonly<Record<string, UnavailableReasonKey>> = {
+  seed_source_missing: 'vaultUnavailable.reason.seedSourceMissing',
+  seed_profile_mismatch: 'vaultUnavailable.reason.seedProfileMismatch',
+}
+
+/** The message for a first-run seeding `status.reason` (02 8.3), or null for the other reasons. */
+export function vaultUnavailableReasonText(language: Language, reason: string | null): string | null {
+  if (reason === null || !Object.hasOwn(UNAVAILABLE_REASON, reason)) return null
+  const key = UNAVAILABLE_REASON[reason]
+  return key === undefined ? null : translate(language, key)
+}
+
 /** status.vault is unavailable: full-screen error with the configured vault path (06 2.4). */
-function VaultUnavailable() {
+export function VaultUnavailable({ reason }: { reason: string | null }) {
   const t = useT()
+  const language = useLanguage()
   const settings = useQuery({ queryKey: keys.settings(), queryFn: ({ signal }) => getSettings(signal) })
   const vaultPath = settings.data?.paths.vault ?? null
+  const description = vaultUnavailableReasonText(language, reason) ?? t('vaultUnavailable.description')
   return (
     <main className="mx-auto flex max-w-xl flex-col gap-3 p-10">
       <h1 className="text-xl font-semibold text-critical">{t('vaultUnavailable.title')}</h1>
-      <p className="text-sm text-fg">{t('vaultUnavailable.description')}</p>
+      <p className="text-sm text-fg">{description}</p>
       {vaultPath !== null && (
         <p className="flex items-center gap-2 text-sm text-muted">
           <span>{t('vaultUnavailable.pathLabel')}</span>
@@ -106,7 +121,7 @@ export function AppShell() {
       </>
     )
   }
-  if (current.vault === 'unavailable') return <VaultUnavailable />
+  if (current.vault === 'unavailable') return <VaultUnavailable reason={current.reason} />
 
   const shortcut = isMacPlatform() ? '⌘K' : 'Ctrl+K'
   return (

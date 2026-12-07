@@ -1,0 +1,25 @@
+{
+	"nodes":[
+		{"id":"b6952a6b2c375ac8","type":"file","file":"15_Codebases/CODE-gromacs.md","x":0,"y":0,"width":320,"height":140},
+		{"id":"105062802ac5eda1","type":"file","file":"16_Sim_Protocols/SPR-npt298-v1.md","x":440,"y":0,"width":320,"height":140},
+		{"id":"707356f4dfc15d95","type":"file","file":"17_Systems/SYS-001.md","x":880,"y":0,"width":320,"height":140},
+		{"id":"ca2f46d8b3f55506","type":"file","file":"17_Systems/SYS-002.md","x":880,"y":180,"width":320,"height":140},
+		{"id":"706241016240fbee","type":"file","file":"18_Sim_Inputs/INP-261110-01.md","x":1320,"y":0,"width":320,"height":140},
+		{"id":"18d34571cd6cc502","type":"file","file":"18_Sim_Inputs/INP-261110-02.md","x":1320,"y":180,"width":320,"height":140},
+		{"id":"97c53094e0654fc3","type":"file","file":"25_Sim_Runs/SIM-261112-01.md","x":1760,"y":0,"width":320,"height":140},
+		{"id":"d1f7ca341ca548a6","type":"file","file":"25_Sim_Runs/SIM-261112-02.md","x":1760,"y":180,"width":320,"height":140},
+		{"id":"20786e1e37dcc2b6","type":"file","file":"35_Sim_Analysis/SAN-261115-01.md","x":2200,"y":0,"width":320,"height":140}
+	],
+	"edges":[
+		{"id":"957904281c3e8aca","fromNode":"b6952a6b2c375ac8","fromSide":"right","toNode":"707356f4dfc15d95","toSide":"left","label":"codebase"},
+		{"id":"35554bf5bde94dfc","fromNode":"b6952a6b2c375ac8","fromSide":"right","toNode":"ca2f46d8b3f55506","toSide":"left","label":"codebase"},
+		{"id":"4ff36cef4d6fda87","fromNode":"105062802ac5eda1","fromSide":"right","toNode":"707356f4dfc15d95","toSide":"left","label":"protocol"},
+		{"id":"8f91a9afb52c0605","fromNode":"105062802ac5eda1","fromSide":"right","toNode":"ca2f46d8b3f55506","toSide":"left","label":"protocol"},
+		{"id":"8394ccb7f233b52b","fromNode":"707356f4dfc15d95","fromSide":"right","toNode":"706241016240fbee","toSide":"left","label":"system"},
+		{"id":"8b6d0b61831c612c","fromNode":"ca2f46d8b3f55506","fromSide":"right","toNode":"18d34571cd6cc502","toSide":"left","label":"system"},
+		{"id":"b22d2a795ae21a48","fromNode":"706241016240fbee","fromSide":"right","toNode":"97c53094e0654fc3","toSide":"left","label":"input"},
+		{"id":"ea4777e2480fb012","fromNode":"18d34571cd6cc502","fromSide":"right","toNode":"d1f7ca341ca548a6","toSide":"left","label":"input"},
+		{"id":"f4ea92a94502b0e7","fromNode":"97c53094e0654fc3","fromSide":"right","toNode":"20786e1e37dcc2b6","toSide":"left","label":"runs"},
+		{"id":"5b841d9167ace23a","fromNode":"d1f7ca341ca548a6","fromSide":"right","toNode":"20786e1e37dcc2b6","toSide":"left","label":"runs"}
+	]
+}

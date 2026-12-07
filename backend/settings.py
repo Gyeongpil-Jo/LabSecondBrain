@@ -22,17 +22,20 @@ from backend.core.claude_client import resolve_model
 REPO_ROOT: Final = Path(__file__).resolve().parent.parent
 
 WatchMode = Literal["auto", "poll"]
+SampleSet = Literal["md", "tbg"]
+"""Bundled sample sets: ``md`` (protein MD, the default) and ``tbg`` (regression)."""
 
 DEFAULT_VAULT_PATH: Final = "./data/vault"
-DEFAULT_RAW_DATA_PATH: Final = "./sample_raw_data"
-DEFAULT_PPT_WATCH_PATH: Final = "./sample_ppt_watch"
+DEFAULT_RAW_DATA_PATH: Final = "./sample_raw_data_md"
+DEFAULT_PPT_WATCH_PATH: Final = "./sample_ppt_watch_md"
 DEFAULT_USER_PROFILES_PATH: Final = "./data/user_profiles"
 DEFAULT_STATE_PATH: Final = "./data/state"
 DEFAULT_ALLOWED_HOSTS: Final = ("localhost", "127.0.0.1", "[::1]")
 DEFAULT_APP_PORT: Final = 8080
 DEFAULT_WATCH_MODE: Final[WatchMode] = "auto"
 DEFAULT_SEED_SAMPLE_VAULT: Final = True
-DEFAULT_ACTIVE_PROFILE: Final = "evidence-lab"
+DEFAULT_SEED_SAMPLE_SET: Final[SampleSet] = "md"
+DEFAULT_ACTIVE_PROFILE: Final = "computational-sim"
 DEFAULT_TIMEZONE: Final = "Asia/Seoul"
 
 MIN_PORT: Final = 1
@@ -77,6 +80,7 @@ class Settings:
     app_port: int
     watch_mode: WatchMode
     seed_sample_vault: bool
+    seed_sample_set: SampleSet
     claude_model: str
     active_profile: str
     timezone: str
@@ -177,6 +181,13 @@ def _parse_watch_mode(value: str) -> WatchMode:
     raise _InvalidValue(f"{value!r} is not one of {', '.join(get_args(WatchMode))}")
 
 
+def _parse_sample_set(value: str) -> SampleSet:
+    for sample_set in get_args(SampleSet):
+        if value == sample_set:
+            return sample_set
+    raise _InvalidValue(f"{value!r} is not one of {', '.join(get_args(SampleSet))}")
+
+
 def _parse_timezone(value: str) -> str:
     try:
         ZoneInfo(value)
@@ -266,6 +277,9 @@ def build_settings(
         watch_mode=reader.parsed("WATCH_MODE", _parse_watch_mode, DEFAULT_WATCH_MODE),
         seed_sample_vault=reader.parsed(
             "SEED_SAMPLE_VAULT", _parse_bool, DEFAULT_SEED_SAMPLE_VAULT
+        ),
+        seed_sample_set=reader.parsed(
+            "SEED_SAMPLE_SET", _parse_sample_set, DEFAULT_SEED_SAMPLE_SET
         ),
         claude_model=resolve_model(reader.text("CLAUDE_MODEL")),
         active_profile=reader.text("ACTIVE_PROFILE") or DEFAULT_ACTIVE_PROFILE,

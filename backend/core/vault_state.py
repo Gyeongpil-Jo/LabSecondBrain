@@ -3,8 +3,9 @@
 Owns the vault's ``.labsb/`` state files (``vault.yaml`` and ``pending/``), the
 state volume layout (``app.sqlite`` with ``user_version`` migrations, the
 instance lock, ``tmp/``, ``home/``), the start-up evaluation that yields a
-``VaultStatus``, seeding an empty vault from ``sample_vault/``, and adopting an
-existing folder.
+``VaultStatus``, seeding an empty vault from the seed folder of the sample set
+(``SEED_SAMPLE_SET``: ``sample_vault_md/`` or ``sample_vault/``), and adopting
+an existing folder.
 
 With ``vault_writer.py`` and ``git_manager.py`` this is one of the three modules
 allowed to write inside the vault (D-03). Every such write sits in a function
@@ -895,6 +896,7 @@ class VaultState:
         *,
         git: GitSnapshotManager,
         sample_vault_path: Path | None = None,
+        seed_foreign_profiles: Sequence[str] = (),
         seed_sample_vault: bool = True,
         initial_profile: str | None = None,
         generated_attachment_folders: Sequence[str] = (),
@@ -904,6 +906,7 @@ class VaultState:
         self.layout = StateLayout(Path(state_path))
         self._git = git
         self._sample = sample_vault_path
+        self._seed_foreign_profiles = frozenset(seed_foreign_profiles)
         self._seed = seed_sample_vault
         self._initial_profile = _clean_profile_id(initial_profile)
         self._attachment_folders = list(generated_attachment_folders)
@@ -1049,11 +1052,28 @@ class VaultState:
         self._set_condition("initialized", None)
         self._prepare_repository()
 
+    def seed_profile_mismatch(self) -> bool:
+        """The initial profile is one the seed folder was not written for (02 8.3).
+
+        ``seed_foreign_profiles`` lists them; any other id (none given, a user
+        profile, ``None``) is no mismatch.
+        """
+        return self._initial_profile in self._seed_foreign_profiles
+
     def _bootstrap_empty(self) -> None:
         bootstrap: Bootstrap = "empty"
         if self._seed:
             if self._sample is None or not self._sample.is_dir():
                 self._set_condition("unavailable", "seed_source_missing")
+                return
+            if self.seed_profile_mismatch():
+                logger.warning(
+                    "not seeding: the sample vault was not written for "
+                    "ACTIVE_PROFILE %s; set SEED_SAMPLE_SET to the set of "
+                    "ACTIVE_PROFILE or SEED_SAMPLE_VAULT=false",
+                    self._initial_profile,
+                )
+                self._set_condition("unavailable", "seed_profile_mismatch")
                 return
             copied = copy_seed_vault(self._sample, self._vault)
             logger.info("seeded the vault with %d sample files", copied)

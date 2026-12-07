@@ -36,7 +36,7 @@ import numbers
 import os
 import sys
 import traceback
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from pathlib import Path
 from types import CodeType, ModuleType
 from typing import Final
@@ -53,6 +53,8 @@ REQUEST_FILE: Final = "request.json"
 RESULT_FILE: Final = "result.json"
 LOG_FILE: Final = "log.txt"
 OUTPUT_DIRNAME: Final = "out"
+NOT_COMPUTED_KEY: Final = "not_computed"
+"""``result.json`` key of ``AnalysisResult.not_computed``; older results lack it."""
 
 EXIT_OK: Final = 0
 EXIT_FAILED: Final = 1
@@ -243,12 +245,27 @@ def _json_number(value: object) -> JsonValue:
     return repr(value)
 
 
+def _json_names(value: object) -> JsonValue:
+    """``not_computed`` as a JSON list; a lone string stays a string.
+
+    Entries that are not strings pass through like ``fields`` values, and a
+    string in place of the sequence is kept as it is, so the parent's
+    ``AnalysisResult.shape_errors()`` rejects both instead of guessing.
+    """
+    if isinstance(value, str):
+        return value
+    if isinstance(value, Iterable):
+        return [_json_number(name) for name in value]
+    return repr(value)
+
+
 def result_payload(result: AnalysisResult) -> dict[str, JsonValue]:
     return {
         "fields": {str(key): _json_number(v) for key, v in result.fields.items()},
         "plots": {str(name): str(file) for name, file in result.plots.items()},
         "quality": str(result.quality),
         "quality_reasons": [str(reason) for reason in result.quality_reasons],
+        NOT_COMPUTED_KEY: _json_names(result.not_computed),
     }
 
 

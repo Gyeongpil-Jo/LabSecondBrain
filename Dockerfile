@@ -51,6 +51,7 @@ COPY --from=nodetools /src/node_tools/node_modules ./backend/node_tools/node_mod
 COPY profiles/ ./profiles/
 COPY config/ ./config/
 COPY sample_vault/ ./sample_vault/
+COPY sample_vault_md/ ./sample_vault_md/
 COPY --from=frontend /src/frontend/dist ./frontend/dist
 # The default user; compose replaces it with PUID:PGID. Any uid works: /app is
 # world-readable and /data/state is mode 1777.
@@ -66,10 +67,14 @@ CMD ["uvicorn", "backend.main:app", "--host", "0.0.0.0", "--port", "8080"]
 
 # ---------- dev: runtime + test and lint tools (docker-compose.dev.yml, CI) ----------
 # The sample folders and env.example are not in the image (.dockerignore); tests
-# that read them get them mounted read-only from the repository (docs 07 4.1):
+# that read them get them mounted read-only from the repository (docs 07 4.1).
+# Both sets are mounted: the md test modules import sample_ppt_watch_md and the
+# md first-tick test renders its deck from sample_raw_data_md/sample_ppt_watch_md:
 #   docker run --rm --network none \
 #     -v "$PWD/sample_raw_data:/app/sample_raw_data:ro" \
 #     -v "$PWD/sample_ppt_watch:/app/sample_ppt_watch:ro" \
+#     -v "$PWD/sample_raw_data_md:/app/sample_raw_data_md:ro" \
+#     -v "$PWD/sample_ppt_watch_md:/app/sample_ppt_watch_md:ro" \
 #     -v "$PWD/env.example:/app/env.example:ro" \
 #     lab-second-brain-web:dev pytest backend/tests -m requires_soffice -p no:cacheprovider -rs
 FROM runtime AS dev

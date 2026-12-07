@@ -336,6 +336,94 @@ def test_builtin_entity_id_example_matches_id_pattern(profile_id: str) -> None:
     assert mismatched == []
 
 
+# Names of the default sample set ``md`` (overview D-33, 01 8.4 and 10).
+MD_COMMON_ID_EXAMPLES: Final[Mapping[str, str]] = {
+    "literature_import": "@chernyaeva2023apoe.import",
+    "literature": "@chernyaeva2023apoe",
+    "concept": "Isothermal compressibility",
+    "project": "apoE2–FH 복합체 안정성",
+}
+MD_SIM_ID_EXAMPLES: Final[Mapping[str, str]] = {
+    "codebase": "CODE-gromacs",
+    "sim_protocol": "SPR-npt298-v1",
+    "system": "SYS-001",
+    "sim_input": "INP-261110-01",
+    "sim_run": "SIM-261112-01",
+    "sim_analysis": "SAN-261115-01",
+}
+
+
+@pytest.mark.parametrize("profile_id", BUILTIN_IDS)
+def test_common_entity_id_examples_are_md_sample_names(profile_id: str) -> None:
+    entities = entities_of(profile_id)
+    examples = {t: entities[t].get("id_example") for t in MD_COMMON_ID_EXAMPLES}
+    assert examples == MD_COMMON_ID_EXAMPLES
+
+
+def test_computational_sim_id_examples_are_md_sample_names_matching_pattern() -> None:
+    entities = entities_of("computational-sim")
+    for entity_type, example in MD_SIM_ID_EXAMPLES.items():
+        entity = entities[entity_type]
+        assert entity["id_example"] == example
+        assert re.fullmatch(entity["id_pattern"], example), entity_type
+
+
+def _field_types(entity: Mapping[str, Any]) -> dict[str, tuple[str, str | None]]:
+    return {
+        f["key"]: (f["type"], f.get("owner") or f.get("unit")) for f in entity["fields"]
+    }
+
+
+def test_computational_sim_declares_npt_system_and_input_fields() -> None:
+    entities = entities_of("computational-sim")
+    system = _field_types(entities["system"])
+    sim_input = _field_types(entities["sim_input"])
+
+    assert {
+        key: system[key]
+        for key in ("force_field", "water_model", "ions", "box", "structure_path")
+    } == {
+        "force_field": ("text", None),
+        "water_model": ("text", None),
+        "ions": ("text", None),
+        "box": ("text", None),
+        "structure_path": ("path", None),
+    }
+    assert {
+        key: sim_input[key] for key in ("pressure_bar", "thermostat", "barostat")
+    } == {
+        "pressure_bar": ("number", "bar"),
+        "thermostat": ("text", None),
+        "barostat": ("text", None),
+    }
+
+
+def test_computational_sim_thermo_outputs_are_plugin_numbers_with_units() -> None:
+    sim_run = {
+        f["key"]: f for f in entities_of("computational-sim")["sim_run"]["fields"]
+    }
+    units = {
+        "temperature_mean": "K",
+        "pressure_mean": "bar",
+        "density_mean": "kg/m^3",
+        "energy_drift": "kJ/mol/ns",
+        "rmsd_mean": "nm",
+        "rg_mean": "nm",
+        "heat_capacity": "kJ/mol/K",
+        "compressibility": "1/bar",
+    }
+    (plugin,) = load_profile("computational-sim")["analysis_plugins"]
+
+    for key, unit in units.items():
+        field = sim_run[key]
+        assert (field["type"], field["owner"], field["unit"]) == (
+            "number",
+            "plugin",
+            unit,
+        ), key
+    assert plugin["output_fields"][5:] == list(units)
+
+
 # --- plugins --------------------------------------------------------------------------
 
 

@@ -20,7 +20,7 @@ import pytest
 import yaml
 
 from backend.core.proc import ToolTimeoutError, run_tool
-from backend.plugin_api import MAX_PLOT_BYTES, JsonValue
+from backend.plugin_api import MAX_PLOT_BYTES, AnalysisResult, JsonValue
 from backend.plugin_runner import (
     EXIT_FAILED,
     EXIT_INPUT_ERROR,
@@ -28,8 +28,11 @@ from backend.plugin_runner import (
     EXIT_PLUGIN_CHANGED,
     LOG_FILE,
     LOG_TAIL_CHARS,
+    NOT_COMPUTED_KEY,
     OUTPUT_DIRNAME,
     RESULT_FILE,
+    _json_names,
+    result_payload,
 )
 from backend.settings import REPO_ROOT
 from backend.workers.measurement_analyzer import (
@@ -180,6 +183,78 @@ def test_builtin_plugin_on_sample_data_writes_result_and_plot(
     assert plot.startswith(PNG_SIGNATURE)
     assert len(plot) <= MAX_PLOT_BYTES
     assert _sha256(data_file.read_bytes()) == raw_before
+
+
+def test_trajectory_summary_on_tbg_csv_reports_thermo_outputs_not_computed(
+    tmp_path: Path,
+) -> None:
+    spec = _plugin_spec("computational-sim")
+    request = _request(
+        PROFILES / "computational-sim" / "plugins",
+        module=str(spec["module"]),
+        data_path=RAW_ROOT / "sim" / "SIM-261102-01.csv",
+        params=spec["params"],  # type: ignore[arg-type]
+        note_type="sim_run",
+        selector="md",
+    )
+
+    code, job_dir = _run(tmp_path, request)
+
+    assert code == EXIT_OK, _log(job_dir)
+    result = _result(job_dir)
+    outputs = spec["output_fields"]
+    assert isinstance(outputs, list)
+    assert result[NOT_COMPUTED_KEY] == outputs[-8:]  # the eight thermo outputs
+    assert result["quality"] == "ok"
+
+
+# --- the not_computed channel ---
+
+
+def test_result_payload_without_not_computed_writes_empty_list() -> None:
+    payload = result_payload(AnalysisResult(fields={"a": 1.0}, quality="ok"))
+
+    assert payload[NOT_COMPUTED_KEY] == []
+
+
+def test_result_payload_writes_not_computed_names_in_order() -> None:
+    result = AnalysisResult(fields={}, quality="ok", not_computed=("b", "a"))
+
+    assert result_payload(result)[NOT_COMPUTED_KEY] == ["b", "a"]
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        (("x", "y"), ["x", "y"]),
+        (["x", 2, None], ["x", 2, None]),
+        ("x", "x"),
+        (5, "5"),
+    ],
+    ids=["tuple", "mixed-list", "lone-string", "not-iterable"],
+)
+def test_json_names_keeps_what_the_parent_must_judge(
+    value: object, expected: JsonValue
+) -> None:
+    assert _json_names(value) == expected
+
+
+def test_plugin_not_computed_reaches_result_json(tmp_path: Path) -> None:
+    plugins = _write_pack(
+        tmp_path,
+        _plugin_source("""
+            class Plugin(BaseAnalysisPlugin):
+                def run(self, ctx):
+                    return AnalysisResult(
+                        fields={"a": 1.0}, quality="ok", not_computed=("b",)
+                    )
+            """),
+    )
+
+    code, job_dir = _run(tmp_path, _request(plugins))
+
+    assert code == EXIT_OK, _log(job_dir)
+    assert _result(job_dir)[NOT_COMPUTED_KEY] == ["b"]
 
 
 # --- failures ---

@@ -346,6 +346,12 @@ export const en = {
     title: 'The vault is unavailable',
     description: 'The vault folder is missing, not a folder, or not writable. Fix it on the host and restart.',
     pathLabel: 'Vault path',
+    reason: {
+      seedSourceMissing:
+        'The vault folder is empty, but the sample vault selected by SEED_SAMPLE_SET is missing from the app.',
+      seedProfileMismatch:
+        'The vault folder is empty, but the sample set (SEED_SAMPLE_SET) was written for another profile than ACTIVE_PROFILE, so nothing was copied. In .env, set SEED_SAMPLE_SET to match ACTIVE_PROFILE (md for computational-sim, tbg for evidence-lab) or set SEED_SAMPLE_VAULT=false, then restart.',
+    },
   },
   adoption: {
     title: 'Use this folder as a vault',

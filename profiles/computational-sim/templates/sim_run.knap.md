@@ -13,6 +13,14 @@ obs_std:
 obs_drift:
 obs_sem:
 equil_time:
+temperature_mean:
+pressure_mean:
+density_mean:
+energy_drift:
+rmsd_mean:
+rg_mean:
+heat_capacity:
+compressibility:
 status: {{ status | yaml }}
 quality: {{ quality | yaml }}
 ---
