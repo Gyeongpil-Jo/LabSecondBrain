@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import threading
 import time
 from collections.abc import Callable, Mapping, Sequence
@@ -48,6 +49,7 @@ from backend.tests.claude_fakes import (
     refusal_details,
 )
 from backend.tests.test_git_manager import commit_count
+from backend.workers import knowledge_linker as knowledge_linker_module
 from backend.workers import supervisor
 from backend.workers.jobs import Job, JobHandle
 from backend.workers.knowledge_linker import (
@@ -1015,6 +1017,105 @@ def test_sync_after_unrelated_note_created_opens_no_batch(
     assert report.result["written"] == []
     assert report.batch_ids == ()
     assert git_calls == []
+
+
+def test_sync_with_unreadable_candidate_skips_it_and_does_not_fail(
+    app_ctx: AppContext, linker: KnowledgeLinker
+) -> None:
+    if os.geteuid() == 0:
+        pytest.skip("root reads files whatever their mode")
+    write_deck(app_ctx, [MAGIC_SLIDE])
+    path = add_candidate(app_ctx, candidate(1, MAGIC_SLIDE, "Magic angle"))
+    linker.sync()
+    locked = vault(app_ctx) / path
+    locked.chmod(0)
+    try:
+        report = linker.sync(SOURCE)
+        links = linker.links_for(SOURCE)
+    finally:
+        locked.chmod(0o644)
+
+    assert report.result == {"decks": 1, "written": [], "invalidated": 0}
+    assert links == []
+
+
+# --- index subscription (03 1.1) ----------------------------------------------------
+
+EDITOR_DETAIL: Final = "api:notes.save"
+IMMEDIATE_SYNC: Final = Job("knowledge_sync", "", WriteOrigin.AGENT)
+
+
+@pytest.fixture
+def sync_requests(monkeypatch: pytest.MonkeyPatch) -> list[Job]:
+    """The jobs the linker's index subscription queues, recorded instead."""
+    requests: list[Job] = []
+
+    def record(ctx: AppContext, job: Job) -> None:
+        requests.append(job)
+
+    monkeypatch.setattr(knowledge_linker_module, "submit_job", record)
+    return requests
+
+
+def editor_patch(ctx: AppContext, path: str, changes: Mapping[str, str]) -> None:
+    """A frontmatter change a person saves in the editor (``human_edit``)."""
+    assert ctx.writer is not None
+    with ctx.writer.batch(WriteOrigin.HUMAN_EDIT, EDITOR_DETAIL, "save") as batch:
+        batch.patch_frontmatter(path, changes, if_match=sha_of(ctx, path))
+
+
+def test_editor_decision_on_candidate_queues_immediate_sync(
+    app_ctx: AppContext, linker: KnowledgeLinker, sync_requests: list[Job]
+) -> None:
+    write_deck(app_ctx, [MAGIC_SLIDE])
+    path = add_candidate(app_ctx, candidate(1, MAGIC_SLIDE, "Magic angle"))
+    assert sync_requests == []
+
+    editor_patch(app_ctx, path, {"decision": "approved"})
+
+    assert sync_requests == [IMMEDIATE_SYNC]
+
+
+def test_editor_save_of_import_note_queues_immediate_sync(
+    app_ctx: AppContext, linker: KnowledgeLinker, sync_requests: list[Job]
+) -> None:
+    write_deck(app_ctx, [MAGIC_SLIDE])
+
+    editor_patch(app_ctx, IMPORT_PATH, {"target": "[[Magic angle]]"})
+
+    assert sync_requests == [IMMEDIATE_SYNC]
+
+
+def test_outside_edit_of_candidate_queues_immediate_sync(
+    app_ctx: AppContext, linker: KnowledgeLinker, sync_requests: list[Job]
+) -> None:
+    write_deck(app_ctx, [MAGIC_SLIDE])
+    path = add_candidate(app_ctx, candidate(1, MAGIC_SLIDE, "Magic angle"))
+
+    put_file(app_ctx, path, disk(app_ctx, path).replace("pending", "rejected", 1))
+
+    assert sync_requests == [IMMEDIATE_SYNC]
+
+
+def test_linker_own_writes_after_editor_decision_queue_no_further_sync(
+    app_ctx: AppContext, linker: KnowledgeLinker, sync_requests: list[Job]
+) -> None:
+    write_deck(app_ctx, [MAGIC_SLIDE, RAMAN_SLIDE])
+    approved = add_candidate(app_ctx, candidate(1, MAGIC_SLIDE, "Magic angle"))
+    stale = add_candidate(
+        app_ctx, candidate(2, RAMAN_SLIDE, "Raman 2D band", text="old text")
+    )
+    editor_patch(app_ctx, approved, {"decision": "approved"})
+    assert sync_requests == [IMMEDIATE_SYNC]
+
+    first = linker.sync()
+    second = linker.sync()
+
+    assert first.result["written"] == [KNOWLEDGE_PATH]
+    assert first.result["invalidated"] == 1
+    assert read_candidate(disk(app_ctx, stale)).invalidated is True
+    assert second.batch_ids == ()
+    assert sync_requests == [IMMEDIATE_SYNC]
 
 
 # --- worker contract ----------------------------------------------------------------

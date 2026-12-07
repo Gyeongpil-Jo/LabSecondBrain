@@ -142,6 +142,10 @@ DECK_NOT_FOUND_CODE: Final = "deck_not_found"
 AUTO_LINK_NOT_FOUND_CODE: Final = "auto_link_not_found"
 NO_FOLDER_CODE: Final = "role_folder_missing"
 CHANGE_MODIFIED: Final = "modified"
+# Index-change origins that queue an immediate sync (03 1.1): outside and editor.
+SYNC_ON_ORIGINS: Final[frozenset[str | None]] = frozenset(
+    {None, WriteOrigin.HUMAN_EDIT.value}
+)
 RENDER_FAILED_MESSAGE: Final = "A knowledge linker note did not render."
 
 
@@ -154,6 +158,14 @@ class DeckNotFoundError(JobFailedError):
     def __init__(self, deck: str) -> None:
         super().__init__(DECK_NOT_FOUND_CODE, "No PPT import note for this deck.")
         self.deck = deck
+
+
+class RoleFolderMissingError(JobFailedError):
+    """No installed profile names a folder for ``role`` (03 5.1)."""
+
+    def __init__(self, role: str) -> None:
+        super().__init__(NO_FOLDER_CODE, f"No {role} folder.")
+        self.role = role
 
 
 class AutoLinkNotFoundError(JobFailedError):
@@ -447,7 +459,9 @@ class KnowledgeLinker(BaseWorker):
 
         Written as ``human_edit`` without a stamp, with ``reason: ""`` and
         ``confidence: null``. Raises ``DeckNotFoundError``,
-        ``AutoLinkNotFoundError`` or the writer's ``NoteExistsError``.
+        ``AutoLinkNotFoundError``, ``RoleFolderMissingError``, a
+        ``JobFailedError`` ``index_not_ready``, ``KnapError`` or the writer's
+        errors (``NoteExistsError``, ``GuardrailViolationError``, ...).
         """
         with self._lock:
             snapshot = self._snapshot()
@@ -601,7 +615,7 @@ class KnowledgeLinker(BaseWorker):
             return knowledge.path
         folder = role_folder(self._ctx.registry, PPT_KNOWLEDGE_ROLE)
         if folder is None:
-            raise JobFailedError(NO_FOLDER_CODE, "No ppt_knowledge folder.")
+            raise RoleFolderMissingError(PPT_KNOWLEDGE_ROLE)
         return f"{folder}{SEPARATOR}{deck.deck_name}{KNOWLEDGE_NOTE_SUFFIX}"
 
     # --- Track B internals ----------------------------------------------------------
@@ -769,7 +783,7 @@ class KnowledgeLinker(BaseWorker):
     def _candidate_path(self, deck: Deck, record: CandidateRecord) -> str:
         folder = role_folder(self._ctx.registry, PPT_REVIEW_ROLE)
         if folder is None:
-            raise JobFailedError(NO_FOLDER_CODE, "No ppt_review folder.")
+            raise RoleFolderMissingError(PPT_REVIEW_ROLE)
         name = candidate_name(record, deck_name=deck.deck_name)
         return f"{folder}{SEPARATOR}{deck.deck_name}{SEPARATOR}{name}{NOTE_EXT}"
 
@@ -807,7 +821,12 @@ class KnowledgeLinker(BaseWorker):
             previous()
 
     def _on_index_change(self, change: IndexChange) -> None:
-        """Count note-set changes; an outside edit of a PPT note asks for a sync."""
+        """Count note-set changes; a person's edit of a PPT note asks for a sync.
+
+        Outside edits (``origin`` ``None``) and editor saves (``human_edit``)
+        queue it (03 1.1); the linker's own ``agent`` writes never do, so a
+        sync cannot wake itself.
+        """
         path = change.path
         if not path.lower().endswith(NOTE_EXT):
             return
@@ -818,7 +837,7 @@ class KnowledgeLinker(BaseWorker):
             *registry.role_paths(PPT_KNOWLEDGE_ROLE),
         ]
         if under_folder(path, machine):
-            if change.origin is None:
+            if change.origin in SYNC_ON_ORIGINS:
                 self._request_sync()
             return
         sources = [
@@ -998,6 +1017,7 @@ __all__ = [
     "KnowledgeLink",
     "KnowledgeLinker",
     "LinkerReport",
+    "RoleFolderMissingError",
     "install",
     "render_candidate",
     "submit_job",

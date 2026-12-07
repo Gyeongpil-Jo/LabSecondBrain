@@ -98,6 +98,12 @@ FORBIDDEN_MODULES: Final = frozenset(
         "backend.core.claude_client",
     }
 )
+WRITE_SIDE_MODULES: Final = ("backend.core.git_manager", "backend.core.vault_writer")
+MCP_READ_SIDE_MODULES: Final = (
+    "backend.mcp_server.server",
+    "backend.mcp_server.readers",
+    "backend.mcp_server.schemas",
+)
 FORBIDDEN_NAMES: Final = frozenset(
     {
         "VaultWriter",
@@ -745,6 +751,38 @@ def test_stdio_server_module_imports_no_writer_or_claude_client() -> None:
     )
 
     assert completed.stdout.strip() == "[]"
+
+
+def _modules_loaded_by(imports: Sequence[str], watched: Sequence[str]) -> list[str]:
+    """The ``watched`` modules a fresh interpreter holds after ``imports``."""
+    probe = (
+        f"import json, sys; import {', '.join(imports)}; "
+        f"print(json.dumps(sorted(set(sys.modules).intersection({list(watched)!r}))))"
+    )
+    completed = subprocess.run(
+        [sys.executable, "-c", probe],
+        cwd=REPO_ROOT,
+        capture_output=True,
+        text=True,
+        check=True,
+        timeout=STDIO_TIMEOUT_S,
+    )
+    loaded: list[str] = json.loads(completed.stdout)
+    return loaded
+
+
+def test_mcp_reader_modules_load_neither_vault_writer_nor_git_manager() -> None:
+    """D-05 / docs 04 1.1, checked on the whole import graph, not direct imports."""
+    loaded = _modules_loaded_by(MCP_READ_SIDE_MODULES, WRITE_SIDE_MODULES)
+
+    assert loaded == []
+
+
+def test_import_probe_sees_write_modules_loaded_through_api_errors() -> None:
+    """The probe above can see a transitive import: ``mount.py`` loads them."""
+    loaded = _modules_loaded_by(("backend.mcp_server.mount",), WRITE_SIDE_MODULES)
+
+    assert loaded == sorted(WRITE_SIDE_MODULES)
 
 
 @pytest.mark.anyio
