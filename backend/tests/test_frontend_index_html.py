@@ -3,7 +3,8 @@
 The app serves every page with ``script-src 'self'``: an inline script, an inline
 event handler or a ``javascript:`` URL in ``index.html`` would be blocked by the
 browser. ``frontend/index.html`` (the Vite source) and ``frontend/dist/index.html``
-(the production build, when it was built) are parsed with ``html.parser``.
+(the production build) are parsed with ``html.parser``, whichever of them exists:
+a checkout always has the source, the image holds only the build.
 """
 
 from __future__ import annotations
@@ -72,7 +73,12 @@ def inline_script_findings(html: str) -> list[str]:
 
 
 def _index_files() -> list[Path]:
-    return [SOURCE_INDEX, *([BUILT_INDEX] if BUILT_INDEX.is_file() else [])]
+    """The pages that exist: a checkout has the source, the image only the build."""
+    return [index for index in (SOURCE_INDEX, BUILT_INDEX) if index.is_file()]
+
+
+def test_index_html_exists_as_source_or_build() -> None:
+    assert _index_files(), "neither frontend/index.html nor its build exists"
 
 
 @pytest.mark.parametrize(
