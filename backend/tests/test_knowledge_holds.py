@@ -14,18 +14,27 @@ import pytest
 
 from backend.app_context import AppContext
 from backend.core.guardrails import WriteOrigin
-from backend.core.ppt_format import build_import_note
+from backend.core.ppt_format import (
+    build_import_note,
+    candidate_name,
+    serialise_candidate,
+)
 from backend.core.vault_writer import VaultWriter
 from backend.tests.claude_fakes import FakeClaudeTransport
 from backend.tests.test_knowledge_linker import (
     CONTENT_B,
+    DECK,
+    IMPORT_PATH,
     KNOWLEDGE_PATH,
     MAGIC_SLIDE,
     PPT_WATCHER,
     RAMAN_SLIDE,
+    REVIEW_FOLDER,
     SOURCE,
     SOURCE_SHA_B,
+    TRACK_B_DETAIL,
     answer,
+    candidate,
     candidate_files,
     enable_claude,
     import_note,
@@ -177,3 +186,27 @@ def test_track_b_human_run_recreates_rolled_back_candidate_and_releases_hold(
     assert report.result == {"track_b": "done", "created": 1}
     assert candidate_files(app_ctx) == [held]
     assert not writer_of(app_ctx).is_held(held)
+
+
+def test_unlink_at_rolled_back_candidate_path_creates_it_and_keeps_hold(
+    app_ctx: AppContext, linker: KnowledgeLinker
+) -> None:
+    write_deck(app_ctx, [LINKED_SLIDE])
+    record = candidate(1, LINKED_SLIDE, "Magic angle", text=LINKED_SLIDE)
+    path = f"{REVIEW_FOLDER}/{candidate_name(record, deck_name=DECK)}.md"
+    writer = writer_of(app_ctx)
+    with writer.batch(WriteOrigin.AGENT, TRACK_B_DETAIL, "suggest") as batch:
+        batch.create(path, serialise_candidate(record, deck_name=DECK))
+    writer.rollback(batch.id)
+    assert writer.is_held(path)
+    assert candidate_files(app_ctx) == []
+
+    created = linker.unlink(
+        IMPORT_PATH, 1, "Magic angle", origin_detail="api:approvals.unlink"
+    )
+
+    assert created.path == path
+    assert created.record.decision == "rejected"
+    assert candidate_files(app_ctx) == [path]
+    # A person's write is not refused by a hold; only human_triggered frees it.
+    assert writer.is_held(path)
