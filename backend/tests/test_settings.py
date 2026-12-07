@@ -31,6 +31,7 @@ CONTAINER_ENVIRON: dict[str, str] = {
     "CLAUDE_MODEL": "claude-opus-5-5",
     "ACTIVE_PROFILE": "device-lineage-eln",
     "SEED_SAMPLE_VAULT": "false",
+    "SEED_SAMPLE_SET": "tbg",
     "TZ": "Europe/Berlin",
     "WATCH_MODE": "poll",
     "ALLOWED_HOSTS": "localhost,127.0.0.1,[::1],lab-pc.local",
@@ -45,8 +46,8 @@ def test_empty_environ_uses_local_defaults(tmp_path: Path) -> None:
     settings = build_settings({}, base_dir=tmp_path)
 
     assert settings.vault_path == tmp_path / "data" / "vault"
-    assert settings.raw_data_path == tmp_path / "sample_raw_data"
-    assert settings.ppt_watch_path == tmp_path / "sample_ppt_watch"
+    assert settings.raw_data_path == tmp_path / "sample_raw_data_md"
+    assert settings.ppt_watch_path == tmp_path / "sample_ppt_watch_md"
     assert settings.user_profiles_path == tmp_path / "data" / "user_profiles"
     assert settings.state_path == tmp_path / "data" / "state"
     assert settings.allowed_hosts == ("localhost", "127.0.0.1", "[::1]")
@@ -54,8 +55,9 @@ def test_empty_environ_uses_local_defaults(tmp_path: Path) -> None:
     assert settings.app_port == 8080
     assert settings.watch_mode == "auto"
     assert settings.seed_sample_vault is True
+    assert settings.seed_sample_set == "md"
     assert settings.claude_model == "claude-sonnet-5-5"
-    assert settings.active_profile == "evidence-lab"
+    assert settings.active_profile == "computational-sim"
     assert settings.timezone == "Asia/Seoul"
     assert settings.dev is False
 
@@ -74,8 +76,8 @@ def test_missing_host_path_variables_show_absolute_local_paths(
 
     assert settings.host_paths == HostPaths(
         vault=str(tmp_path / "data" / "vault"),
-        raw=str(tmp_path / "sample_raw_data"),
-        ppt_watch=str(tmp_path / "sample_ppt_watch"),
+        raw=str(tmp_path / "sample_raw_data_md"),
+        ppt_watch=str(tmp_path / "sample_ppt_watch_md"),
         user_profiles=str(tmp_path / "data" / "user_profiles"),
     )
 
@@ -91,6 +93,7 @@ def test_container_environ_values_are_used(tmp_path: Path) -> None:
     assert settings.claude_model == "claude-opus-5-5"
     assert settings.active_profile == "device-lineage-eln"
     assert settings.seed_sample_vault is False
+    assert settings.seed_sample_set == "tbg"
     assert settings.timezone == "Europe/Berlin"
     assert settings.watch_mode == "poll"
     assert settings.allowed_hosts == ("localhost", "127.0.0.1", "[::1]", "lab-pc.local")
@@ -129,6 +132,7 @@ def test_blank_values_fall_back_to_defaults(tmp_path: Path) -> None:
         "CLAUDE_MODEL": " ",
         "ACTIVE_PROFILE": "",
         "SEED_SAMPLE_VAULT": "",
+        "SEED_SAMPLE_SET": " ",
         "TZ": "",
         "WATCH_MODE": "",
         "APP_PORT": "",
@@ -140,13 +144,14 @@ def test_blank_values_fall_back_to_defaults(tmp_path: Path) -> None:
 
     assert settings.vault_path == tmp_path / "data" / "vault"
     assert settings.claude_model == "claude-sonnet-5-5"
-    assert settings.active_profile == "evidence-lab"
+    assert settings.active_profile == "computational-sim"
     assert settings.seed_sample_vault is True
+    assert settings.seed_sample_set == "md"
     assert settings.timezone == "Asia/Seoul"
     assert settings.watch_mode == "auto"
     assert settings.app_port == 8080
     assert settings.dev is False
-    assert settings.host_paths.raw == str(tmp_path / "sample_raw_data")
+    assert settings.host_paths.raw == str(tmp_path / "sample_raw_data_md")
 
 
 def test_allowed_hosts_are_trimmed_lowercased_and_deduplicated(
@@ -202,6 +207,23 @@ def test_unknown_watch_mode_raises(tmp_path: Path, value: str) -> None:
     assert _problem_variables(caught.value) == {"WATCH_MODE"}
 
 
+@pytest.mark.parametrize(("value", "expected"), [("md", "md"), (" tbg ", "tbg")])
+def test_seed_sample_set_value_is_parsed(
+    tmp_path: Path, value: str, expected: str
+) -> None:
+    settings = build_settings({"SEED_SAMPLE_SET": value}, base_dir=tmp_path)
+
+    assert settings.seed_sample_set == expected
+
+
+@pytest.mark.parametrize("value", ["MD", "TBG", "protein", "md,tbg"])
+def test_unknown_seed_sample_set_raises(tmp_path: Path, value: str) -> None:
+    with pytest.raises(SettingsError) as caught:
+        build_settings({"SEED_SAMPLE_SET": value}, base_dir=tmp_path)
+
+    assert _problem_variables(caught.value) == {"SEED_SAMPLE_SET"}
+
+
 @pytest.mark.parametrize("value", ["http", "0", "65536", "-1", "80.5", "８０８０"])
 def test_invalid_app_port_raises(tmp_path: Path, value: str) -> None:
     with pytest.raises(SettingsError) as caught:
@@ -235,7 +257,13 @@ def test_unknown_time_zone_raises(tmp_path: Path, value: str) -> None:
 
 
 def test_several_invalid_variables_are_all_reported(tmp_path: Path) -> None:
-    environ = {"ALLOWED_HOSTS": "*", "WATCH_MODE": "x", "APP_PORT": "x", "TZ": "x"}
+    environ = {
+        "ALLOWED_HOSTS": "*",
+        "WATCH_MODE": "x",
+        "APP_PORT": "x",
+        "TZ": "x",
+        "SEED_SAMPLE_SET": "x",
+    }
 
     with pytest.raises(SettingsError) as caught:
         build_settings(environ, base_dir=tmp_path)
@@ -245,6 +273,7 @@ def test_several_invalid_variables_are_all_reported(tmp_path: Path) -> None:
         "WATCH_MODE",
         "APP_PORT",
         "TZ",
+        "SEED_SAMPLE_SET",
     }
 
 

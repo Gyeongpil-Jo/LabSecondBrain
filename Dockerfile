@@ -51,6 +51,7 @@ COPY --from=nodetools /src/node_tools/node_modules ./backend/node_tools/node_mod
 COPY profiles/ ./profiles/
 COPY config/ ./config/
 COPY sample_vault/ ./sample_vault/
+COPY sample_vault_md/ ./sample_vault_md/
 COPY --from=frontend /src/frontend/dist ./frontend/dist
 # The default user; compose replaces it with PUID:PGID. Any uid works: /app is
 # world-readable and /data/state is mode 1777.

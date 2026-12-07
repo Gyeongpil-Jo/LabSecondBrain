@@ -190,7 +190,11 @@ INDEX_READY_TIMEOUT_S = 60.0
 def app_environ(
     vault: Path, state: Path, user_profiles: Path, **overrides: str
 ) -> dict[str, str]:
-    """Environment for ``build_settings``: sample raw-data and PPT folders mounted."""
+    """Environment for ``build_settings``: sample raw-data and PPT folders mounted.
+
+    The tests keep the ``tbg`` sample set (``sample_vault/``, ``evidence-lab``,
+    ``sample_raw_data/``, ``sample_ppt_watch/``) pinned; the app defaults to ``md``.
+    """
     from backend.settings import REPO_ROOT
 
     environ = {
@@ -201,6 +205,7 @@ def app_environ(
         "PPT_WATCH_PATH": str(REPO_ROOT / "sample_ppt_watch"),
         "WATCH_MODE": "poll",
         "SEED_SAMPLE_VAULT": "true",
+        "SEED_SAMPLE_SET": "tbg",
         "ACTIVE_PROFILE": "evidence-lab",
         "TZ": TEST_TIMEZONE,
     }
@@ -220,7 +225,8 @@ def user_profiles_dir(tmp_path: Path) -> Path:
 def app_settings(vault_dir: Path, state_dir: Path, user_profiles_dir: Path) -> Settings:
     """Settings for a temporary vault and state folder.
 
-    The vault folder is empty, so start-up seeds it from ``sample_vault/`` (docs 02
+    The vault folder is empty, so start-up seeds it from ``sample_vault/`` (the
+    ``tbg`` set pinned by ``app_environ``, docs 02
     8.3). ``sample_raw_data/`` and ``sample_ppt_watch/`` are mounted as the raw-data
     and PPT roots; the watcher polls.
     """

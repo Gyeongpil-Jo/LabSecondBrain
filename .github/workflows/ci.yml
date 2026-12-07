@@ -100,6 +100,8 @@ jobs:
           -f docker-compose.yml -f docker-compose.dev.yml build app
       # The sample folders and env.example are not in the image (.dockerignore);
       # the tests that read them get them mounted read-only (Dockerfile, dev stage).
+      # The tests pin the tbg sample set (backend/tests/conftest.py), so only the
+      # tbg folders are mounted here, never the md ones.
       - name: Slide rendering tests inside the dev image
         run: |
           docker run --rm --network none \

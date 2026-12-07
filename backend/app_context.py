@@ -32,6 +32,7 @@ import threading
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
+from types import MappingProxyType
 from typing import Final, Protocol, runtime_checkable
 
 from pydantic import BaseModel
@@ -73,13 +74,16 @@ from backend.services import (
 from backend.services import ServiceKey as ServiceKey
 from backend.services import ServiceNotRegisteredError as ServiceNotRegisteredError
 from backend.services import ServiceRegistry as ServiceRegistry
-from backend.settings import REPO_ROOT, Settings
+from backend.settings import REPO_ROOT, SampleSet, Settings
 
 logger = logging.getLogger(__name__)
 
 APP_VERSION: Final = "0.1.0"
 BUILTIN_PROFILES_DIR: Final = REPO_ROOT / "profiles"
-SAMPLE_VAULT_DIR: Final = REPO_ROOT / "sample_vault"
+SAMPLE_VAULT_DIRS: Final[Mapping[SampleSet, Path]] = MappingProxyType(
+    {"md": REPO_ROOT / "sample_vault_md", "tbg": REPO_ROOT / "sample_vault"}
+)
+"""Seed folder of each sample set (``SEED_SAMPLE_SET``, docs 07 chapter 2)."""
 NODE_TOOLS_DIR: Final = REPO_ROOT / "backend" / "node_tools"
 DEFUDDLE_PACKAGE_DIR: Final = NODE_TOOLS_DIR / "node_modules" / "defuddle"
 CLIP_BRIDGE_SCRIPT: Final = NODE_TOOLS_DIR / "clip-bridge.mjs"
@@ -754,6 +758,11 @@ class _LateContext:
             self.ctx.commit_human_edits()
 
 
+def sample_vault_dir(sample_set: SampleSet) -> Path:
+    """The seed folder an empty vault is filled from for ``sample_set`` (02 8.3)."""
+    return SAMPLE_VAULT_DIRS[sample_set]
+
+
 def _stored_active_profile(vault_path: Path) -> str | None:
     """``active_profile`` of an existing ``vault.yaml``, read without writing."""
     try:
@@ -813,7 +822,7 @@ def build_context(
         settings.vault_path,
         settings.state_path,
         git=git,
-        sample_vault_path=SAMPLE_VAULT_DIR,
+        sample_vault_path=sample_vault_dir(settings.seed_sample_set),
         seed_sample_vault=settings.seed_sample_vault,
         initial_profile=settings.active_profile,
         generated_attachment_folders=generated_attachment_folders(
