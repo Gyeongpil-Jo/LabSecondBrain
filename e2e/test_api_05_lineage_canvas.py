@@ -142,31 +142,37 @@ def move_first_node(app: App, path: str) -> tuple[bytes, bytes, Json]:
     return old_bytes, app.vault.read_bytes(path), node
 
 
-def test_scenario5_canvas_move_of_one_node_changes_only_that_value(
-    settled: App,
+def assert_only_node_line_changed(
+    old_bytes: bytes, new_bytes: bytes, node: Json
 ) -> None:
-    """Scenario 5: changing one node's ``x`` changes only that value in the file, and
-    the result passes the schema check.
-
-    The seed canvas is pretty-printed, not in the Obsidian layout the app writes
-    (05 5.3), so the first save rewrites its layout: there the check is on values.
-    A second move on the file the app wrote must change exactly one line.
-    """
-    path = canvas_path(settled, CANVAS_NAME)
-    old_bytes, new_bytes, node = move_first_node(settled, path)
-    expected = json.loads(old_bytes)
-    expected["nodes"][0]["x"] = node["x"]
-    assert json.loads(new_bytes) == expected
-    validate_canvas(json.loads(new_bytes))
-
-    old_bytes, new_bytes, node = move_first_node(settled, path)
+    """Exactly one line differs, it is the moved node's line, and only its x moved."""
     old_lines = old_bytes.decode("utf-8").split("\n")
     new_lines = new_bytes.decode("utf-8").split("\n")
     assert len(old_lines) == len(new_lines)
     diff = [(a, b) for a, b in zip(old_lines, new_lines, strict=True) if a != b]
     assert len(diff) == 1, diff
     assert json.loads(diff[0][1].strip().rstrip(",")) == node
+    expected = json.loads(old_bytes)
+    expected["nodes"][0]["x"] = node["x"]
+    assert json.loads(new_bytes) == expected
     validate_canvas(json.loads(new_bytes))
+
+
+def test_scenario5_canvas_move_of_one_node_changes_only_that_value(
+    settled: App,
+) -> None:
+    """Scenario 5: changing one node's ``x`` changes only that node's line in the file,
+    and the result passes the schema check.
+
+    The seed canvas is stored in the Obsidian layout the app writes (05 5.3,
+    ``backend/tests/test_seed_canvas_layout.py``), so already the first save of one
+    moved node changes exactly one line. A second move on the file the app wrote
+    must do the same.
+    """
+    path = canvas_path(settled, CANVAS_NAME)
+    for _ in range(2):
+        old_bytes, new_bytes, node = move_first_node(settled, path)
+        assert_only_node_line_changed(old_bytes, new_bytes, node)
     reread = expect(settled.api.get("/api/canvas/file", params={"path": path}), 200)
     assert reread["warnings"] == []
 

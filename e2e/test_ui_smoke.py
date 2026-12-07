@@ -28,7 +28,6 @@ from e2e.conftest import (
     JOB_INTERVAL_S,
     JOB_TIMEOUT_S,
     App,
-    BrowserProblemsError,
     Screen,
     nfc,
     switch_profile,
@@ -284,20 +283,11 @@ def test_scenario1_typed_line_saved_shows_saved_status(screen: Screen) -> None:
 # --- scenario 2: Quick-Capture (S-17, S-05) -------------------------------------------
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=BrowserProblemsError,
-    reason=(
-        "app defect: QuickCaptureModal asks POST /api/templates/preview while a "
-        "name-token field is still empty; the 422 name_token_missing is a browser "
-        "console error, and 07 5.4 asserts zero console errors"
-    ),
-)
 def test_scenario2_palette_template_form_creates_and_opens_note(
     screen: Screen,
 ) -> None:
     """6.1 ②: choose the template in the command palette, fill the form, create:
-    the new note opens. The console check runs last (see the xfail reason)."""
+    the new note opens."""
     page = screen.page
     screen.goto("/workspace")
     page.keyboard.press("ControlOrMeta+k")
@@ -567,16 +557,6 @@ def test_scenario6_settings_switch_changes_quick_capture_list(screen: Screen) ->
     screen.assert_clean()
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=BrowserProblemsError,
-    reason=(
-        "app defect: after a successful rollback RollbackDialog invalidates every "
-        "['git'] query, which refetches its own GET /api/git/rollback/preview for "
-        "the batch just rolled back; the 409 is a browser console error, and 07 5.4 "
-        "asserts zero console errors"
-    ),
-)
 def test_scenario6_overview_rollback_preview_then_run_shows_done(
     screen: Screen,
 ) -> None:
