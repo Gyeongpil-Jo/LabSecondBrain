@@ -20,6 +20,7 @@ import pytest
 from backend.core import vault_writer
 from backend.core.audit_log import AuditLog, AuditRecord
 from backend.core.git_manager import (
+    BatchCommitFailedError,
     GitSnapshotManager,
     GitStateError,
     SnapshotFailedError,
@@ -95,11 +96,12 @@ def sha(data: bytes) -> str:
 
 @dataclass
 class RecordingNotifier:
-    """Stands in for ``NotificationService.notify`` (03 8.1)."""
+    """Stands in for ``NotificationService.notify``/``resolve`` (03 8.1)."""
 
     calls: list[tuple[str, Mapping[str, JsonValue], str, str | None]] = field(
         default_factory=list
     )
+    resolved: list[tuple[str, str | None]] = field(default_factory=list)
 
     def notify(
         self,
@@ -111,8 +113,15 @@ class RecordingNotifier:
     ) -> None:
         self.calls.append((type, dict(params), fingerprint, path))
 
+    def resolve(self, type: str, path: str | None) -> int:
+        self.resolved.append((type, path))
+        return 0
+
     def kinds(self) -> list[str]:
         return [call[0] for call in self.calls]
+
+    def resolved_kinds(self) -> list[str]:
+        return [item[0] for item in self.resolved]
 
 
 @dataclass
@@ -916,6 +925,112 @@ def test_degraded_audit_log_suspends_agent_writes(
     with pytest.raises(GuardrailViolationError) as caught:
         agent_generate(stack, KNOWLEDGE, KNOWLEDGE_TEXT)
     assert caught.value.details == {"reason": "audit_degraded"}
+
+
+# --- notifications closed when their cause is gone (02 7.5) --------------------------
+
+
+def _merge_head(stack: WriterStack) -> Path:
+    return stack.vault / ".git" / "MERGE_HEAD"
+
+
+def test_agent_batch_after_git_recovers_resolves_writes_suspended(
+    stack: WriterStack,
+) -> None:
+    _suspend_agent_writes(stack)
+    assert stack.notifier.resolved_kinds() == []
+
+    _merge_head(stack).unlink()
+    agent_generate(stack, KNOWLEDGE, KNOWLEDGE_TEXT)
+
+    assert ("writes_suspended", None) in stack.notifier.resolved
+
+
+def test_suspended_or_human_batch_leaves_writes_suspended_open(
+    stack: WriterStack,
+) -> None:
+    _suspend_agent_writes(stack)
+
+    human_create(stack, INBOX_NOTE, INBOX_TEXT)
+    with pytest.raises(GuardrailViolationError):
+        agent_generate(stack, KNOWLEDGE, KNOWLEDGE_TEXT)
+
+    assert "writes_suspended" not in stack.notifier.resolved_kinds()
+
+
+def test_resolve_suspension_if_recovered_resolves_only_once_writes_work(
+    stack: WriterStack,
+) -> None:
+    _suspend_agent_writes(stack)
+
+    assert stack.writer.resolve_suspension_if_recovered() is False
+    assert stack.notifier.resolved == []
+
+    _merge_head(stack).unlink()
+
+    assert stack.writer.resolve_suspension_if_recovered() is True
+    assert stack.notifier.resolved == [("writes_suspended", None)]
+
+
+def test_snapshot_after_a_failed_one_resolves_snapshot_failed(
+    stack: WriterStack, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    original = stack.git.snapshot
+
+    def fail(action: str) -> None:
+        raise SnapshotFailedError("git_failed")
+
+    monkeypatch.setattr(stack.git, "snapshot", fail)
+    with pytest.raises(SnapshotFailedError):
+        agent_generate(stack, KNOWLEDGE, KNOWLEDGE_TEXT)
+    assert "snapshot_failed" not in stack.notifier.resolved_kinds()
+
+    monkeypatch.setattr(stack.git, "snapshot", original)
+    agent_generate(stack, KNOWLEDGE, KNOWLEDGE_TEXT)
+
+    assert ("snapshot_failed", None) in stack.notifier.resolved
+
+
+def test_batch_commit_after_a_failed_one_resolves_batch_commit_failed(
+    stack: WriterStack, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    original = stack.git.commit_batch
+
+    def fail(**values: object) -> None:
+        raise BatchCommitFailedError("git_failed")
+
+    monkeypatch.setattr(stack.git, "commit_batch", fail)
+    agent_generate(stack, KNOWLEDGE, KNOWLEDGE_TEXT)
+    assert "batch_commit_failed" in stack.notifier.kinds()
+    assert "batch_commit_failed" not in stack.notifier.resolved_kinds()
+
+    monkeypatch.setattr(stack.git, "commit_batch", original)
+    agent_generate(stack, KNOWLEDGE, KNOWLEDGE_TEXT_V2)
+
+    assert ("batch_commit_failed", None) in stack.notifier.resolved
+
+
+def test_batch_without_a_commit_leaves_batch_commit_failed_open(
+    stack: WriterStack,
+) -> None:
+    with stack.writer.batch(AG, "plugin:raman_spectrum", "plot") as batch:
+        batch.write_attachment(PLOT, PNG_BYTES)
+
+    assert "batch_commit_failed" not in stack.notifier.resolved_kinds()
+
+
+def test_rollback_resolves_snapshot_and_batch_commit_failed(
+    stack: WriterStack,
+) -> None:
+    with stack.writer.batch(AG, WORKER, "sync knowledge") as batch:
+        batch.write_generated(KNOWLEDGE, KNOWLEDGE_TEXT)
+    stack.notifier.resolved.clear()
+
+    stack.writer.rollback(batch.id)
+
+    assert {"snapshot_failed", "batch_commit_failed"} <= set(
+        stack.notifier.resolved_kinds()
+    )
 
 
 def test_commit_human_edits_takes_the_batch_mutex_and_commits(

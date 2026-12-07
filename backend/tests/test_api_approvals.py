@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import dataclasses
+import os
 import unicodedata
 from collections.abc import Iterator
+from pathlib import Path
 from typing import TYPE_CHECKING, Any, Final
 
 import pytest
@@ -14,6 +16,7 @@ from backend.core import notifications
 from backend.core.guardrails import WriteOrigin
 from backend.core.note_file import parse_note
 from backend.core.ppt_format import read_candidate
+from backend.core.profile_registry import ProfileRegistry
 from backend.main import create_app
 from backend.settings import Settings
 from backend.tests.claude_fakes import FakeClaudeTransport
@@ -43,7 +46,12 @@ from backend.tests.test_knowledge_linker import (
 from backend.tests.worker_fakes import wait_for_job
 from backend.workers import knowledge_linker
 from backend.workers import supervisor as supervisor_module
-from backend.workers.jobs import JOBS, Job
+from backend.workers.jobs import JOBS, Job, JobFailedError
+from backend.workers.knowledge_linker import (
+    AutoLinkNotFoundError,
+    DeckNotFoundError,
+    RoleFolderMissingError,
+)
 from backend.workers.supervisor import SUPERVISOR
 
 if TYPE_CHECKING:
@@ -496,3 +504,164 @@ def test_unlink_when_candidate_name_exists_returns_409_note_exists(
     assert response.status_code == 409
     assert code(response) == "note_exists"
     assert response.json()["error"]["details"]["path"] == existing
+
+
+# --- worker-level errors never answer 500 -------------------------------------------
+
+LINKED_SLIDE: Final = "Compare with [[Magic angle]] results."
+UNLINK_BODY: Final = {
+    "import_path": IMPORT_PATH,
+    "slide_number": 1,
+    "target_note": "Magic angle",
+}
+REVIEW_ROLE: Final = "ppt_review"
+
+
+@pytest.fixture
+def unreadable(client: ApiTestClient) -> Iterator[list[Path]]:
+    """Files a test made unreadable; their mode is restored afterwards."""
+    if os.geteuid() == 0:
+        pytest.skip("root reads files whatever their mode")
+    files: list[Path] = []
+    yield files
+    for file in files:
+        file.chmod(0o644)
+
+
+def make_unreadable(ctx: AppContext, rel: str, files: list[Path]) -> None:
+    file = ctx.settings.vault_path / rel
+    file.chmod(0)
+    files.append(file)
+
+
+def test_unlink_without_review_folder_role_returns_422_param_invalid(
+    client: ApiTestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ctx = ctx_of(client)
+    write_deck(ctx, [LINKED_SLIDE])
+    folder_of = knowledge_linker.role_folder
+
+    def without_review(registry: ProfileRegistry, role: str) -> str | None:
+        return None if role == REVIEW_ROLE else folder_of(registry, role)
+
+    monkeypatch.setattr(knowledge_linker, "role_folder", without_review)
+
+    response = client.post(UNLINK, json=UNLINK_BODY)
+
+    assert response.status_code == 422
+    assert code(response) == "param_invalid"
+    assert response.json()["error"]["details"] == {"role": REVIEW_ROLE}
+    assert candidate_files(ctx) == []
+
+
+@pytest.mark.parametrize(
+    ("failure", "status", "api_code"),
+    [
+        (RoleFolderMissingError(REVIEW_ROLE), 422, "param_invalid"),
+        (JobFailedError("index_not_ready", "not ready"), 503, "index_not_ready"),
+        (DeckNotFoundError(IMPORT_PATH), 404, "deck_not_found"),
+        (AutoLinkNotFoundError(1, "Magic angle"), 409, "auto_link_not_found"),
+    ],
+)
+def test_unlink_linker_job_failure_returns_its_envelope(
+    client: ApiTestClient,
+    monkeypatch: pytest.MonkeyPatch,
+    failure: JobFailedError,
+    status: int,
+    api_code: str,
+) -> None:
+    def fail(*args: object, **kwargs: object) -> None:
+        raise failure
+
+    monkeypatch.setattr(knowledge_linker.KnowledgeLinker, "unlink", fail)
+
+    response = client.post(UNLINK, json=UNLINK_BODY)
+
+    assert response.status_code == status
+    assert code(response) == api_code
+
+
+def test_unlink_with_folder_as_import_path_returns_404_deck_not_found(
+    client: ApiTestClient,
+) -> None:
+    write_deck(ctx_of(client), [LINKED_SLIDE])
+    folder = IMPORT_PATH.rsplit("/", 1)[0]
+
+    response = client.post(UNLINK, json={**UNLINK_BODY, "import_path": folder})
+
+    assert response.status_code == 404
+    assert code(response) == "deck_not_found"
+
+
+def test_unlink_with_unreadable_import_note_returns_404_deck_not_found(
+    client: ApiTestClient, unreadable: list[Path]
+) -> None:
+    ctx = ctx_of(client)
+    write_deck(ctx, [LINKED_SLIDE])
+    make_unreadable(ctx, IMPORT_PATH, unreadable)
+
+    response = client.post(UNLINK, json=UNLINK_BODY)
+
+    assert response.status_code == 404
+    assert code(response) == "deck_not_found"
+
+
+def test_detail_and_decide_of_unreadable_candidate_return_422(
+    client: ApiTestClient, unreadable: list[Path]
+) -> None:
+    ctx = ctx_of(client)
+    write_deck(ctx, [MAGIC_SLIDE])
+    path = add_candidate(ctx, candidate(1, MAGIC_SLIDE, "Magic angle"))
+    sha = sha_of(ctx, path)
+    make_unreadable(ctx, path, unreadable)
+
+    detail = client.get(DETAIL, params={"path": path})
+    decided = client.post(
+        DECIDE, json={"path": path, "decision": "approved"}, headers=etag(sha)
+    )
+
+    assert (detail.status_code, code(detail)) == (422, "validation_error")
+    assert (decided.status_code, code(decided)) == (422, "validation_error")
+
+
+def test_list_with_unreadable_candidate_leaves_it_out(
+    client: ApiTestClient, unreadable: list[Path]
+) -> None:
+    ctx = ctx_of(client)
+    write_deck(ctx, [MAGIC_SLIDE, RAMAN_SLIDE])
+    kept = add_candidate(
+        ctx, candidate(2, RAMAN_SLIDE, "Raman 2D band", text=RAMAN_SLIDE)
+    )
+    hidden = add_candidate(ctx, candidate(1, MAGIC_SLIDE, "Magic angle"))
+    make_unreadable(ctx, hidden, unreadable)
+
+    response = client.get(LIST, params=OWN_DECK)
+
+    assert response.status_code == 200
+    assert [item["path"] for item in response.json()["items"]] == [kept]
+
+
+def test_detail_of_unreadable_target_note_returns_200_without_excerpt(
+    client: ApiTestClient, unreadable: list[Path]
+) -> None:
+    ctx = ctx_of(client)
+    write_deck(ctx, [MAGIC_SLIDE])
+    path = add_candidate(ctx, candidate(1, MAGIC_SLIDE, "Magic angle"))
+    make_unreadable(ctx, MAGIC_CONCEPT, unreadable)
+
+    response = client.get(DETAIL, params={"path": path})
+
+    assert response.status_code == 200
+    assert response.json()["target_excerpt"] is None
+
+
+def test_detail_of_folder_returns_400_path_is_directory(client: ApiTestClient) -> None:
+    ctx = ctx_of(client)
+    write_deck(ctx, [MAGIC_SLIDE])
+    path = add_candidate(ctx, candidate(1, MAGIC_SLIDE, "Magic angle"))
+    folder = path.rsplit("/", 1)[0]
+
+    response = client.get(DETAIL, params={"path": folder})
+
+    assert response.status_code == 400
+    assert code(response) == "path_is_directory"

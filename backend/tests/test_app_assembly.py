@@ -29,7 +29,13 @@ import pytest
 import uvicorn.config
 
 from backend import main
-from backend.app_context import NOTIFICATIONS, WORKERS, AppContext, build_context
+from backend.app_context import (
+    NOTIFICATIONS,
+    WORKERS,
+    AppContext,
+    ToolCapabilities,
+    build_context,
+)
 from backend.core import assistant, notifications
 from backend.core.assistant import ASSISTANT
 from backend.core.notifications import NotificationAction, NotificationService
@@ -110,6 +116,7 @@ FAKE_ANALYZER: Final = "fake_analyzer"
 
 CLONE_ID: Final = "my-lab"
 CLONE_ATTACHMENTS: Final = "_media"
+BROKEN_PROFILE: Final = "broken-lab"
 
 
 # --- helpers --------------------------------------------------------------------------
@@ -250,6 +257,53 @@ def test_default_app_registers_every_service_and_answers_health_and_status(
     assert HUMAN_EDIT in _git(settings.vault_path, "show", "--name-only", "HEAD")
     assert [r.getMessage() for r in caplog.records if r.levelno >= logging.ERROR] == []
     build_context(settings).close()  # the instance lock was released
+
+
+# --- start-up reports (03 1.4, 07 4.4, 01 1.2) ----------------------------------------
+
+
+def test_start_up_logs_one_capabilities_line_with_reasons(
+    app_settings: Settings, caplog: pytest.LogCaptureFixture
+) -> None:
+    tools = ToolCapabilities(
+        knap=True,
+        clip_bridge=False,
+        ppt_render=False,
+        reasons={"clip_bridge": "not_installed", "ppt_render": "timeout"},
+    )
+    app = main.create_app(app_settings, tool_probe=lambda knap: tools)
+
+    with caplog.at_level(logging.INFO):
+        with open_api_client(app) as client:
+            assert client.ctx.wait_index_ready(INDEX_READY_TIMEOUT_S)
+
+    lines = [
+        r.getMessage() for r in caplog.records if r.getMessage().startswith("capab")
+    ]
+    assert lines == [
+        "capabilities knap=true clip_bridge=false ppt_render=false"
+        " (clip_bridge: not_installed, ppt_render: timeout)"
+    ]
+
+
+def test_start_up_raises_profile_invalid_for_a_broken_user_profile(
+    app_settings: Settings,
+) -> None:
+    broken = app_settings.user_profiles_path / BROKEN_PROFILE / "profile.yaml"
+    broken.parent.mkdir(parents=True)
+    broken.write_text("id: [not closed\n", encoding="utf-8")
+    app = main.create_app(app_settings, service_installers=[notifications.install])
+
+    with open_api_client(app) as client:
+        assert client.ctx.wait_index_ready(INDEX_READY_TIMEOUT_S)
+        raised = _notification_service(client).list()
+
+    assert [(item.type, item.params) for item in raised] == [
+        (
+            "profile_invalid",
+            {"profile_id": BROKEN_PROFILE, "source": "user", "codes": ["yaml_error"]},
+        )
+    ]
 
 
 # --- confirm -> job (03 8.2) ----------------------------------------------------------

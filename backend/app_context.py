@@ -17,13 +17,15 @@ import graph) and re-exported here, so existing imports keep working.
 active profiles changed (docs 02 3.4, 03 1.3, 05 3.12): it rebuilds the policy,
 hands it and the attachment folders to the writer, recomputes the Git exclusion
 of generated attachment folders (02 7.2), starts the index rebuild, publishes
-``profiles.changed`` and calls the listeners added with
-``add_profile_listener()``. ``close()`` waits for a running rebuild.
+``profiles.changed``, updates the ``profile_invalid`` notifications
+(``report_profile_problems()``, 01 1.2, 03 8.2) and calls the listeners added
+with ``add_profile_listener()``. ``close()`` waits for a running rebuild.
 """
 
 from __future__ import annotations
 
 import dataclasses
+import json
 import logging
 import shutil
 import threading
@@ -49,6 +51,7 @@ from backend.core.knap_runner import (
 )
 from backend.core.paths import VaultPathConfig
 from backend.core.proc import ToolError, configure_tool_home, run_tool
+from backend.core.profile_model import ProfileLoadReport
 from backend.core.profile_registry import ProfileRegistry, ProfileRegistryError
 from backend.core.vault_indexer import Indexer
 from backend.core.vault_state import (
@@ -60,6 +63,7 @@ from backend.core.vault_state import (
     read_vault_config,
 )
 from backend.core.vault_writer import Notifier, VaultWriter
+from backend.plugin_api import JsonValue
 
 # Re-exported ("X as X") so that every existing import from here keeps working.
 from backend.services import ManagedService as ManagedService
@@ -129,6 +133,108 @@ WORKERS: Final = ServiceKey("workers", WorkerStatusSource)
 NOTIFICATIONS: Final = ServiceKey("notifications", NotificationCounter)
 
 
+# --- profile_invalid notifications (docs 01 1.2, 03 8.2) ------------------------------
+
+PROFILE_INVALID: Final = "profile_invalid"
+PROFILE_ID_PARAM: Final = "profile_id"
+PROFILE_SOURCE_PARAM: Final = "source"
+PROFILE_CODES_PARAM: Final = "codes"
+OPEN_NOTIFICATIONS: Final = "open"
+NOTIFICATION_PAGE_SIZE: Final = 500
+"""Rows read per ``list()`` call; ``NotificationService`` caps a page at 500."""
+
+
+class RaisedNotification(Protocol):
+    """The fields of a ``Notification`` (03 8.3) this module reads."""
+
+    @property
+    def id(self) -> str: ...
+
+    @property
+    def type(self) -> str: ...
+
+    @property
+    def params(self) -> Mapping[str, object]: ...
+
+
+@runtime_checkable
+class ProfileProblemNotifier(Protocol):
+    """The ``NotificationService`` calls that keep ``profile_invalid`` current."""
+
+    def notify(
+        self,
+        type: str,
+        params: Mapping[str, JsonValue],
+        fingerprint: str,
+        *,
+        path: str | None = None,
+    ) -> object: ...
+
+    def resolve_param(self, type: str, key: str, value: str) -> int: ...
+
+    def list(
+        self, *, state: str = ..., limit: int = ..., before: str | None = None
+    ) -> Sequence[RaisedNotification]: ...
+
+
+def profile_problem_params(report: ProfileLoadReport) -> dict[str, JsonValue]:
+    """``params`` of one invalid profile: its id, source and sorted error codes."""
+    codes: list[JsonValue] = sorted({error.code for error in report.errors})
+    return {
+        PROFILE_ID_PARAM: report.id,
+        PROFILE_SOURCE_PARAM: report.source,
+        PROFILE_CODES_PARAM: codes,
+    }
+
+
+def _open_profile_problems(
+    notifier: ProfileProblemNotifier,
+) -> dict[str, list[Mapping[str, object]]]:
+    """The params of every open ``profile_invalid`` row, by profile id."""
+    found: dict[str, list[Mapping[str, object]]] = {}
+    before: str | None = None
+    while True:
+        page = notifier.list(
+            state=OPEN_NOTIFICATIONS, limit=NOTIFICATION_PAGE_SIZE, before=before
+        )
+        for item in page:
+            profile_id = item.params.get(PROFILE_ID_PARAM)
+            if item.type == PROFILE_INVALID and isinstance(profile_id, str):
+                found.setdefault(profile_id, []).append(item.params)
+        if len(page) < NOTIFICATION_PAGE_SIZE:
+            return found
+        before = page[-1].id
+
+
+def sync_profile_problems(
+    notifier: ProfileProblemNotifier, reports: Sequence[ProfileLoadReport]
+) -> None:
+    """One open ``profile_invalid`` per invalid profile, none for the others.
+
+    A row whose profile became valid, was removed or now has other errors is
+    resolved; a profile without an open row with its current params is raised.
+    The fingerprint is the params, so a dismissal holds until the errors change.
+    """
+    current = {
+        report.id: profile_problem_params(report)
+        for report in reports
+        if not report.valid
+    }
+    raised = _open_profile_problems(notifier)
+    stale = {
+        profile_id
+        for profile_id, open_params in raised.items()
+        if any(params != current.get(profile_id) for params in open_params)
+    }
+    for profile_id in sorted(stale):
+        notifier.resolve_param(PROFILE_INVALID, PROFILE_ID_PARAM, profile_id)
+    for profile_id, params in current.items():
+        if profile_id in raised and profile_id not in stale:
+            continue
+        fingerprint = json.dumps(params, sort_keys=True, ensure_ascii=False)
+        notifier.notify(PROFILE_INVALID, params, fingerprint)
+
+
 # --- external tools (docs 03 1.4) -----------------------------------------------------
 
 
@@ -142,12 +248,31 @@ class ToolCapabilities:
     reasons: Mapping[str, str] = field(default_factory=dict)
 
     def to_dict(self) -> dict[str, object]:
+        return {**self._flags(), "reasons": dict(self.reasons)}
+
+    def _flags(self) -> dict[str, bool]:
         return {
             "knap": self.knap,
             "clip_bridge": self.clip_bridge,
             "ppt_render": self.ppt_render,
-            "reasons": dict(self.reasons),
         }
+
+    def log_line(self) -> str:
+        """The start-up line of docs 03 1.4 and 07 4.4.
+
+        ``capabilities knap=<bool> clip_bridge=<bool> ppt_render=<bool>``, then
+        the reason of each false item in parentheses, e.g.
+        ``(ppt_render: not_installed)``.
+        """
+        flags = self._flags()
+        states = " ".join(f"{name}={str(on).lower()}" for name, on in flags.items())
+        reasons = [
+            f"{name}: {self.reasons[name]}"
+            for name, on in flags.items()
+            if not on and name in self.reasons
+        ]
+        line = f"capabilities {states}"
+        return f"{line} ({', '.join(reasons)})" if reasons else line
 
 
 ToolProbe = Callable[[KnapRunner], ToolCapabilities]
@@ -364,8 +489,9 @@ class AppContext:
         Rebuilds the policy from the profile union, hands it to the writer,
         refreshes the writer's attachment folders and the Git exclusion of the
         generated attachment folders (02 7.2), starts the index rebuild,
-        publishes ``profiles.changed`` and then calls every listener. A listener
-        that raises is logged and does not stop the others.
+        publishes ``profiles.changed``, updates the ``profile_invalid``
+        notifications and then calls every listener. A listener that raises is
+        logged and does not stop the others.
         """
         policy = EffectivePolicy.load(DEFAULT_RULES_PATH, self.registry)
         self.policy = policy
@@ -376,7 +502,28 @@ class AppContext:
         self._refresh_git_excludes()
         self.start_index_rebuild()
         self.hub.publish_profiles_changed(self.registry.active_id())
+        self.report_profile_problems()
         self._call_profile_listeners()
+
+    def report_profile_problems(self) -> None:
+        """Bring the ``profile_invalid`` notifications in line with the registry.
+
+        One open notification per profile that fails validation (01 1.2, 03
+        8.2): ``path`` is empty and ``params`` are ``{profile_id, source,
+        codes}``. A profile that became valid or was removed has its
+        notification resolved. Called at start-up, after adoption and after
+        every profile change. Does nothing without the notification service or
+        before the vault exists (``app.sqlite`` is made with ``vault.yaml``).
+        """
+        notifier = self.services.find(NOTIFICATIONS)
+        if not isinstance(notifier, ProfileProblemNotifier):
+            return
+        if self.vault_state.config() is None:
+            return
+        try:
+            sync_profile_problems(notifier, self.registry.reports())
+        except Exception:  # a notification never stops a profile change
+            logger.exception("profile_invalid notifications were not updated")
 
     def _refresh_git_excludes(self) -> None:
         """A failure is logged: the change itself must still reach the listeners."""
@@ -461,6 +608,7 @@ class AppContext:
             self._open_vault_services()
             self._sync_active_profile()
         self.start_index()
+        self.report_profile_problems()
         return self.status()
 
     # --- index ------------------------------------------------------------------

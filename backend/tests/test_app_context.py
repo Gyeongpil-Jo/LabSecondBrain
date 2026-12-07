@@ -26,6 +26,7 @@ from backend.app_context import (
     build_context,
     probe_tools,
 )
+from backend.core import notifications
 from backend.core.guardrails import WriteOrigin
 from backend.core.knap_runner import KNAP_BIN, KnapRunner
 from backend.core.proc import KILL_GRACE_S
@@ -517,6 +518,26 @@ def test_probe_tools_reports_missing_knap_with_a_reason(tmp_path: Path) -> None:
     assert str(tmp_path) not in " ".join(tools.reasons.values())
 
 
+def test_capabilities_log_line_with_every_tool_has_no_reasons() -> None:
+    tools = ToolCapabilities(knap=True, clip_bridge=True, ppt_render=True)
+
+    assert tools.log_line() == "capabilities knap=true clip_bridge=true ppt_render=true"
+
+
+def test_capabilities_log_line_names_the_reason_of_each_false_item() -> None:
+    tools = ToolCapabilities(
+        knap=False,
+        clip_bridge=True,
+        ppt_render=False,
+        reasons={"ppt_render": "timeout", "knap": "not_installed"},
+    )
+
+    assert tools.log_line() == (
+        "capabilities knap=false clip_bridge=true ppt_render=false"
+        " (knap: not_installed, ppt_render: timeout)"
+    )
+
+
 def test_build_context_uses_the_given_tool_probe(tmp_path: Path) -> None:
     fixed = ToolCapabilities(knap=False, clip_bridge=True, ppt_render=False)
 
@@ -660,5 +681,161 @@ def test_apply_profile_change_without_vault_services_updates_policy_and_listener
         assert ctx.policy is not previous
         assert ctx.writer is None
         assert calls == ["called"]
+    finally:
+        ctx.close()
+
+
+# --- profile_invalid notifications (docs 01 1.2, 03 8.2) ------------------------------
+
+
+BROKEN_ID = "broken-lab"
+OTHER_BROKEN_ID = "other-broken-lab"
+BROKEN_YAML = "id: [not closed\n"
+
+
+def _notification_service(ctx: AppContext) -> notifications.NotificationService:
+    return notifications.register(ctx)
+
+
+def _write_profile(ctx: AppContext, profile_id: str, text: str) -> Path:
+    profile_yaml = ctx.settings.user_profiles_path / profile_id / "profile.yaml"
+    profile_yaml.parent.mkdir(parents=True, exist_ok=True)
+    profile_yaml.write_text(text, encoding="utf-8")
+    ctx.registry.reload()
+    return profile_yaml
+
+
+def _profile_problems(
+    service: notifications.NotificationService,
+) -> list[notifications.Notification]:
+    return [item for item in service.list() if item.type == "profile_invalid"]
+
+
+def test_report_profile_problems_raises_one_notification_per_invalid_profile(
+    app_ctx: AppContext,
+) -> None:
+    service = _notification_service(app_ctx)
+    _write_profile(app_ctx, BROKEN_ID, BROKEN_YAML)
+    _write_profile(app_ctx, OTHER_BROKEN_ID, BROKEN_YAML)
+
+    app_ctx.report_profile_problems()
+
+    raised = _profile_problems(service)
+    assert {str(item.params["profile_id"]) for item in raised} == {
+        BROKEN_ID,
+        OTHER_BROKEN_ID,
+    }
+    assert len(raised) == 2
+    for item in raised:
+        assert (item.severity, item.path) == ("warning", None)
+        assert item.actions == ["dismiss"]
+        assert item.params["source"] == "user"
+        assert item.params["codes"] == ["yaml_error"]
+
+
+def test_report_profile_problems_again_keeps_one_open_row_per_profile(
+    app_ctx: AppContext,
+) -> None:
+    service = _notification_service(app_ctx)
+    _write_profile(app_ctx, BROKEN_ID, BROKEN_YAML)
+
+    app_ctx.report_profile_problems()
+    app_ctx.report_profile_problems()
+
+    [raised] = _profile_problems(service)
+    assert raised.count == 1
+
+
+def test_fixed_profile_resolves_its_profile_invalid(app_ctx: AppContext) -> None:
+    service = _notification_service(app_ctx)
+    app_ctx.registry.clone("evidence-lab", CLONE_ID)
+    profile_yaml = app_ctx.settings.user_profiles_path / CLONE_ID / "profile.yaml"
+    valid_text = profile_yaml.read_text(encoding="utf-8")
+    _write_profile(app_ctx, CLONE_ID, BROKEN_YAML)
+    app_ctx.report_profile_problems()
+    [raised] = _profile_problems(service)
+
+    _write_profile(app_ctx, CLONE_ID, valid_text)
+    app_ctx.report_profile_problems()
+
+    assert _profile_problems(service) == []
+    assert service.get(raised.id).state == "resolved"
+
+
+def test_removed_profile_resolves_its_profile_invalid(app_ctx: AppContext) -> None:
+    service = _notification_service(app_ctx)
+    profile_yaml = _write_profile(app_ctx, BROKEN_ID, BROKEN_YAML)
+    app_ctx.report_profile_problems()
+
+    profile_yaml.unlink()
+    app_ctx.registry.reload()
+    app_ctx.report_profile_problems()
+
+    assert _profile_problems(service) == []
+
+
+def test_changed_errors_replace_the_open_profile_invalid(app_ctx: AppContext) -> None:
+    service = _notification_service(app_ctx)
+    _write_profile(app_ctx, BROKEN_ID, BROKEN_YAML)
+    app_ctx.report_profile_problems()
+    [first] = _profile_problems(service)
+
+    _write_profile(app_ctx, BROKEN_ID, "schema_version: 1\nid: broken-lab\n")
+    app_ctx.report_profile_problems()
+
+    [second] = _profile_problems(service)
+    assert second.id != first.id
+    assert second.params["codes"] != ["yaml_error"]
+    assert service.get(first.id).state == "resolved"
+
+
+def test_dismissed_profile_invalid_stays_silent_until_errors_change(
+    app_ctx: AppContext,
+) -> None:
+    service = _notification_service(app_ctx)
+    _write_profile(app_ctx, BROKEN_ID, BROKEN_YAML)
+    app_ctx.report_profile_problems()
+    [raised] = _profile_problems(service)
+    service.dismiss(raised.id)
+
+    app_ctx.report_profile_problems()
+
+    assert _profile_problems(service) == []
+
+
+def test_apply_profile_change_reports_profile_problems(app_ctx: AppContext) -> None:
+    service = _notification_service(app_ctx)
+    _write_profile(app_ctx, BROKEN_ID, BROKEN_YAML)
+
+    app_ctx.apply_profile_change()
+
+    assert [item.params["profile_id"] for item in _profile_problems(service)] == [
+        BROKEN_ID
+    ]
+    assert app_ctx.wait_index_ready(INDEX_READY_TIMEOUT_S)
+
+
+def test_report_profile_problems_without_a_notification_service_does_nothing(
+    app_ctx: AppContext,
+) -> None:
+    _write_profile(app_ctx, BROKEN_ID, BROKEN_YAML)
+
+    app_ctx.report_profile_problems()
+
+    assert NOTIFICATIONS not in app_ctx.services
+
+
+def test_report_profile_problems_before_the_vault_exists_does_nothing(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    ctx = build_context(_settings(tmp_path, vault_exists=False))
+    try:
+        _notification_service(ctx)
+        _write_profile(ctx, BROKEN_ID, BROKEN_YAML)
+
+        with caplog.at_level(logging.WARNING):
+            ctx.report_profile_problems()
+
+        assert [r for r in caplog.records if r.levelno >= logging.WARNING] == []
     finally:
         ctx.close()

@@ -7,7 +7,8 @@ folders of another profile keep being processed. Reading never writes: every
 change goes through ``VaultWriter`` in ``knowledge_linker``.
 
 A broken import note leaves its deck out (03 4.5) and a broken candidate is not
-applied (03 5.5 step 6); the vault auditor reports both.
+applied (03 5.5 step 6); the vault auditor reports both. A note the app may not
+read counts as broken, so one such file never fails a whole sync or a route.
 """
 
 from __future__ import annotations
@@ -62,6 +63,11 @@ SOURCE_PATH_KEY: Final = "source_path"
 TRACK_B_STATUS_KEY: Final = "track_b_status"
 TRACK_B_CONTENT_HASH_KEY: Final = "track_b_content_hash"
 TRACK_B_NOT_RUN: Final = "not_run"
+
+UNREADABLE_ERRNOS: Final = frozenset(
+    {errno.ELOOP, errno.EACCES, errno.EPERM, errno.EISDIR, errno.ENOTDIR}
+)
+"""Read failures that mean "not a note we can read", not a broken disk."""
 
 
 def nfc(text: str) -> str:
@@ -121,18 +127,22 @@ class NoteFile:
 
 
 def read_note_file(paths: VaultPathConfig, path: str) -> NoteFile | None:
-    """Read a note without following a symlink; ``None`` when it cannot be read."""
+    """Read a note without following a symlink; ``None`` when it cannot be read.
+
+    A symlink, a folder or a file the app may not read is treated like a missing
+    note; any other ``OSError`` (a failing disk) is raised.
+    """
     try:
         resolved = resolve_vault_path(path, purpose="read", config=paths)
         fd = os.open(resolved.abs_path, os.O_RDONLY | os.O_NOFOLLOW)
+        with open(fd, "rb") as handle:
+            data = handle.read()
     except (VaultPathError, FileNotFoundError):
         return None
     except OSError as error:
-        if error.errno == errno.ELOOP:
+        if error.errno in UNREADABLE_ERRNOS:
             return None
         raise
-    with open(fd, "rb") as handle:
-        data = handle.read()
     try:
         return NoteFile(resolved.rel, decode_note(data), sha256_hex(data))
     except NoteEncodingError:
